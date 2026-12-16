@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Layers, Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Layers, Minus, Pencil, Plus, RotateCcw, Shield, Trash2 } from 'lucide-react';
 import {
   ALL_STARTER_METRICS,
   BoardMetric,
@@ -12,6 +12,7 @@ interface ScoreRulesViewProps {
   board: ScoreBoard | null;
   metrics: BoardMetric[];
   currentAccountId: string | null;
+  isAdmin: boolean;
   onRequireLogin: (reason: string) => void;
   onAddMetric: (payload: {
     name: string;
@@ -36,10 +37,29 @@ interface ScoreRulesViewProps {
   }) => Promise<void>;
 }
 
+const NEGATIVE_TEMPLATES = [
+  {
+    name: 'Candidate No-Show',
+    defaultPoints: -10,
+    description: 'Scheduled candidate did not attend interview without prior notice.',
+  },
+  {
+    name: 'Offer Backout',
+    defaultPoints: -20,
+    description: 'Candidate declined or dropped out after offer acceptance.',
+  },
+  {
+    name: 'Missed Daily Update',
+    defaultPoints: -5,
+    description: 'Missed end-of-day pipeline or candidate status update.',
+  },
+];
+
 export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   board,
   metrics,
   currentAccountId,
+  isAdmin,
   onRequireLogin,
   onAddMetric,
   onUpdateMetric,
@@ -48,6 +68,8 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   onUpdateBoardDetails,
 }) => {
   const isSignedIn = Boolean(currentAccountId);
+  const canManageRules = isSignedIn && isAdmin;
+  const formRef = useRef<HTMLFormElement>(null);
 
   const [boardName, setBoardName] = useState(board?.name || '');
   const [boardDesc, setBoardDesc] = useState(board?.description || '');
@@ -88,11 +110,20 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
     );
   }, [metrics]);
 
+  const parsedPts = Number(defaultPoints);
+  const isNegativeMode = Number.isFinite(parsedPts) && parsedPts < 0;
+
+  const togglePointSign = (makeNegative: boolean) => {
+    const absVal = Math.abs(Number.isFinite(parsedPts) && parsedPts !== 0 ? parsedPts : 10);
+    setDefaultPoints(String(makeNegative ? -absVal : absVal));
+  };
+
   const handleApplyPresets = async () => {
     if (!isSignedIn) {
-      onRequireLogin('Sign in with your name and email to load the 4 recruitment stages.');
+      onRequireLogin('Sign in with your Admin account to manage scoring rules.');
       return;
     }
+    if (!isAdmin) return;
     setApplyingPresets(true);
     setPresetsApplied(false);
     try {
@@ -107,9 +138,10 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   const handleSaveBoardNotes = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSignedIn) {
-      onRequireLogin('Sign in with your name and email to update board settings.');
+      onRequireLogin('Sign in with your Admin account to update board settings.');
       return;
     }
+    if (!isAdmin) return;
     setSavingNotes(true);
     setNotesSaved(false);
     try {
@@ -127,15 +159,27 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   };
 
   const startEditMetric = (m: BoardMetric) => {
-    if (!isSignedIn) {
-      onRequireLogin('Sign in with your name and email to edit scoring categories.');
-      return;
-    }
+    if (!canManageRules) return;
     setEditingMetricId(m.id);
     setMetricName(m.name);
     setDefaultPoints(String(m.defaultPoints));
     setMultiplier(String(m.multiplier));
     setMetricDesc(m.description);
+    setMetricError(null);
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const applyNegativeTemplate = (tpl: {
+    name: string;
+    defaultPoints: number;
+    description: string;
+  }) => {
+    if (!canManageRules) return;
+    setEditingMetricId(null);
+    setMetricName(tpl.name);
+    setDefaultPoints(String(tpl.defaultPoints));
+    setMultiplier('1');
+    setMetricDesc(tpl.description);
     setMetricError(null);
   };
 
@@ -151,9 +195,10 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   const handleMetricSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSignedIn) {
-      onRequireLogin('Sign in with your name and email to add or edit scoring rules.');
+      onRequireLogin('Sign in with your Admin account to add or edit scoring rules.');
       return;
     }
+    if (!isAdmin) return;
 
     const cleanName = metricName.trim();
     const pts = Number(defaultPoints);
@@ -164,7 +209,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
       return;
     }
     if (!Number.isFinite(pts)) {
-      setMetricError('Default points must be a valid number.');
+      setMetricError('Base points must be a valid number.');
       return;
     }
     if (!Number.isFinite(mult) || mult <= 0) {
@@ -202,16 +247,16 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-7 space-y-6">
-        {!hasAllRecruitmentStages && (
+        {canManageRules && !hasAllRecruitmentStages && (
           <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <Layers className="w-4 h-4 text-[#C81E1E]" />
-                <span>Sync Recruitment, Source &amp; Review Rules</span>
+                <span>Sync Missing Default Rules</span>
               </p>
               <p className="text-xs text-slate-600">
-                Add missing rules: Stages (5 / 10 / 15 / 30), Naukri (+30), Shine (+50), LinkedIn
-                (+70), and Google Review (+5).
+                Restore missing starter rules: Stages (5 / 10 / 15 / 30), Naukri (+30), Shine
+                (+50), LinkedIn (+70), and Google Review (+5).
               </p>
             </div>
             <button
@@ -220,7 +265,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
               onClick={handleApplyPresets}
               className="px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
-              {applyingPresets ? 'Syncing...' : 'Sync All Rules'}
+              {applyingPresets ? 'Syncing...' : 'Sync Default Rules'}
             </button>
           </div>
         )}
@@ -232,35 +277,63 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
           >
             <Check className="w-4 h-4 shrink-0" />
             <span>
-              Synced Stages (5/10/15/30), Naukri (30), Shine (50), LinkedIn (70), and Google Review
-              (5).
+              Starter rules synced (Stages 5/10/15/30, Naukri 30, Shine 50, LinkedIn 70, Google
+              Review 5).
             </span>
           </div>
         )}
 
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200">
-            <h2 className="text-base font-semibold text-slate-900">Active Scoring Categories</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Point values used in 1-Tap Rules and Multi-Stage candidate scoring.
-            </p>
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Active Scoring Rules ({metrics.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {canManageRules
+                  ? 'Click Edit on any default or custom rule to change its points, or add positive/negative rules below.'
+                  : 'Positive bonuses and negative penalty rules configured for this board.'}
+              </p>
+            </div>
+            {canManageRules && hasAllRecruitmentStages && (
+              <button
+                type="button"
+                disabled={applyingPresets}
+                onClick={handleApplyPresets}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{applyingPresets ? 'Resetting...' : 'Reset Defaults'}</span>
+              </button>
+            )}
           </div>
 
           {metrics.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
-              No scoring categories configured yet. Load presets above or add one below.
+              No scoring rules configured yet.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
               {metrics.map((metric) => {
                 const net = Math.round(metric.defaultPoints * metric.multiplier * 100) / 100;
+                const isNeg = net < 0;
+                const isEditingThis = editingMetricId === metric.id;
                 return (
                   <div
                     key={metric.id}
-                    className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70"
+                    className={`px-5 py-3.5 flex items-center justify-between gap-4 transition-colors ${
+                      isEditingThis ? 'bg-slate-50' : 'hover:bg-slate-50/70'
+                    }`}
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">{metric.name}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium text-slate-900 truncate">{metric.name}</p>
+                        {isNeg && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded">
+                            Penalty
+                          </span>
+                        )}
+                      </div>
                       {metric.description && (
                         <p className="text-xs text-slate-500 truncate mt-0.5">
                           {metric.description}
@@ -269,20 +342,26 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
                     </div>
                     <div className="flex items-center gap-4 shrink-0">
                       <div className="text-right font-mono tabular-nums">
-                        <p className="text-sm font-semibold text-slate-900">
+                        <p
+                          className={`text-sm font-semibold ${
+                            isNeg ? 'text-[#C81E1E]' : 'text-emerald-700'
+                          }`}
+                        >
                           {net >= 0 ? `+${net}` : net} pts
                         </p>
-                        <p className="text-xs text-slate-400">
-                          {metric.defaultPoints} × {metric.multiplier}x
-                        </p>
+                        {metric.multiplier !== 1 && (
+                          <p className="text-xs text-slate-400">
+                            {metric.defaultPoints} × {metric.multiplier}x
+                          </p>
+                        )}
                       </div>
-                      {isSignedIn && (
+                      {canManageRules && (
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             aria-label={`Edit ${metric.name}`}
                             onClick={() => startEditMetric(metric)}
-                            className="p-1.5 text-slate-400 hover:text-slate-700 rounded"
+                            className="p-1.5 text-slate-400 hover:text-[#0F2942] hover:bg-slate-100 rounded transition-colors"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -290,7 +369,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
                             type="button"
                             aria-label={`Delete ${metric.name}`}
                             onClick={() => onDeleteMetric(metric.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 rounded"
+                            className="p-1.5 text-slate-400 hover:text-[#C81E1E] hover:bg-red-50 rounded transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -304,112 +383,182 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
           )}
         </div>
 
-        <form
-          onSubmit={handleMetricSubmit}
-          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">
-              {editingMetricId ? 'Edit Scoring Category' : 'Add Scoring Category'}
-            </h3>
-            {editingMetricId && (
-              <button
-                type="button"
-                onClick={resetMetricForm}
-                className="text-xs font-medium text-slate-500 hover:text-slate-900"
-              >
-                Cancel Edit
-              </button>
-            )}
-          </div>
-
-          {metricError && (
-            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-              {metricError}
+        {canManageRules ? (
+          <form
+            ref={formRef}
+            onSubmit={handleMetricSubmit}
+            className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">
+                {editingMetricId ? 'Edit Rule Points' : 'Add Bonus or Negative Rule'}
+              </h3>
+              {editingMetricId && (
+                <button
+                  type="button"
+                  onClick={resetMetricForm}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                >
+                  Cancel Edit
+                </button>
+              )}
             </div>
-          )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-6">
-              <label htmlFor="rule-name" className="block text-xs font-medium text-slate-700 mb-1">
-                Category Name
+            {!editingMetricId && (
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Quick negative penalty presets:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {NEGATIVE_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      onClick={() => applyNegativeTemplate(tpl)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors"
+                    >
+                      <Minus className="w-3 h-3" />
+                      <span>
+                        {tpl.name} ({tpl.defaultPoints})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {metricError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                {metricError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-5">
+                <label htmlFor="rule-name" className="block text-xs font-medium text-slate-700 mb-1">
+                  Rule Name
+                </label>
+                <input
+                  id="rule-name"
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.MAX_METRIC_NAME_LEN}
+                  value={metricName}
+                  onChange={(e) => setMetricName(e.target.value)}
+                  placeholder="e.g. Offer Backout, Urgent Closure"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label htmlFor="rule-pts" className="block text-xs font-medium text-slate-700 mb-1">
+                  Points (+ or −)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Point sign"
+                    className="inline-flex rounded-lg border border-slate-300 overflow-hidden shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => togglePointSign(false)}
+                      aria-label="Positive points"
+                      className={`px-2 py-2 text-xs font-bold transition-colors ${
+                        !isNegativeMode
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePointSign(true)}
+                      aria-label="Negative points"
+                      className={`px-2 py-2 text-xs font-bold transition-colors ${
+                        isNegativeMode
+                          ? 'bg-[#C81E1E] text-white'
+                          : 'bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      −
+                    </button>
+                  </div>
+                  <input
+                    id="rule-pts"
+                    type="number"
+                    step="any"
+                    min={VALIDATION_LIMITS.MIN_BASE_POINTS}
+                    max={VALIDATION_LIMITS.MAX_BASE_POINTS}
+                    value={defaultPoints}
+                    onChange={(e) => setDefaultPoints(e.target.value)}
+                    className="w-full min-w-0 px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                  />
+                </div>
+              </div>
+              <div className="sm:col-span-3">
+                <label htmlFor="rule-mult" className="block text-xs font-medium text-slate-700 mb-1">
+                  Multiplier
+                </label>
+                <input
+                  id="rule-mult"
+                  type="number"
+                  step="any"
+                  min={VALIDATION_LIMITS.MIN_MULTIPLIER}
+                  max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                  value={multiplier}
+                  onChange={(e) => setMultiplier(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="rule-desc" className="block text-xs font-medium text-slate-700 mb-1">
+                Rule Description <span className="text-slate-400 font-normal">(optional)</span>
               </label>
               <input
-                id="rule-name"
+                id="rule-desc"
                 type="text"
-                maxLength={VALIDATION_LIMITS.MAX_METRIC_NAME_LEN}
-                value={metricName}
-                onChange={(e) => setMetricName(e.target.value)}
-                placeholder="e.g. Candidate Joined, Offer Released"
+                maxLength={VALIDATION_LIMITS.MAX_METRIC_DESC_LEN}
+                value={metricDesc}
+                onChange={(e) => setMetricDesc(e.target.value)}
+                placeholder="When teammates should select this category"
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
               />
             </div>
-            <div className="sm:col-span-3">
-              <label htmlFor="rule-pts" className="block text-xs font-medium text-slate-700 mb-1">
-                Base Points
-              </label>
-              <input
-                id="rule-pts"
-                type="number"
-                step="any"
-                min={VALIDATION_LIMITS.MIN_BASE_POINTS}
-                max={VALIDATION_LIMITS.MAX_BASE_POINTS}
-                value={defaultPoints}
-                onChange={(e) => setDefaultPoints(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <label htmlFor="rule-mult" className="block text-xs font-medium text-slate-700 mb-1">
-                Multiplier
-              </label>
-              <input
-                id="rule-mult"
-                type="number"
-                step="any"
-                min={VALIDATION_LIMITS.MIN_MULTIPLIER}
-                max={VALIDATION_LIMITS.MAX_MULTIPLIER}
-                value={multiplier}
-                onChange={(e) => setMultiplier(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-              />
-            </div>
-          </div>
 
-          <div>
-            <label htmlFor="rule-desc" className="block text-xs font-medium text-slate-700 mb-1">
-              Rule Description <span className="text-slate-400 font-normal">(optional)</span>
-            </label>
-            <input
-              id="rule-desc"
-              type="text"
-              maxLength={VALIDATION_LIMITS.MAX_METRIC_DESC_LEN}
-              value={metricDesc}
-              onChange={(e) => setMetricDesc(e.target.value)}
-              placeholder="When teammates should select this category"
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-            />
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingMetric}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-60 transition-colors whitespace-nowrap ${
+                  isNegativeMode
+                    ? 'bg-[#C81E1E] hover:bg-[#A61717]'
+                    : 'bg-[#0F2942] hover:bg-[#163A5F]'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {savingMetric
+                    ? 'Saving...'
+                    : editingMetricId
+                      ? 'Save Rule Changes'
+                      : isNegativeMode
+                        ? 'Add Negative Rule'
+                        : 'Add Rule'}
+                </span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-start gap-3">
+            <Shield className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Only the Score Admin can edit default point values or add/remove scoring rules for
+              this board.
+            </p>
           </div>
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={savingMetric}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60 transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>
-                {savingMetric
-                  ? 'Saving...'
-                  : editingMetricId
-                    ? 'Save Category'
-                    : isSignedIn
-                      ? 'Add Category'
-                      : 'Sign In to Add Category'}
-              </span>
-            </button>
-          </div>
-        </form>
+        )}
       </div>
 
       <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
@@ -430,7 +579,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
             <div className="space-y-2">
               <button
                 type="button"
-                disabled={!isSignedIn}
+                disabled={!canManageRules}
                 onClick={() => setScoringPolicy('cumulative')}
                 className={`w-full text-left p-3 rounded-lg border transition-colors ${
                   scoringPolicy === 'cumulative'
@@ -448,7 +597,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
 
               <button
                 type="button"
-                disabled={!isSignedIn}
+                disabled={!canManageRules}
                 onClick={() => setScoringPolicy('stage_specific')}
                 className={`w-full text-left p-3 rounded-lg border transition-colors ${
                   scoringPolicy === 'stage_specific'
@@ -473,7 +622,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
             <input
               id="board-title"
               type="text"
-              disabled={!isSignedIn}
+              disabled={!canManageRules}
               maxLength={VALIDATION_LIMITS.MAX_BOARD_NAME_LEN}
               value={boardName}
               onChange={(e) => setBoardName(e.target.value)}
@@ -488,7 +637,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
             <textarea
               id="board-desc"
               rows={2}
-              disabled={!isSignedIn}
+              disabled={!canManageRules}
               maxLength={VALIDATION_LIMITS.MAX_BOARD_DESC_LEN}
               value={boardDesc}
               onChange={(e) => setBoardDesc(e.target.value)}
@@ -503,36 +652,34 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
             <textarea
               id="board-notes"
               rows={4}
-              disabled={!isSignedIn}
+              disabled={!canManageRules}
               maxLength={VALIDATION_LIMITS.MAX_SCORING_NOTES_LEN}
               value={scoringNotes}
               onChange={(e) => setScoringNotes(e.target.value)}
-              placeholder="Explain how points, cumulative stages, or adjustments apply for your RK HR team..."
+              placeholder="Explain how points, cumulative stages, or penalties apply for your RK HR team..."
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-emerald-700 font-medium flex items-center gap-1">
-              {notesSaved && (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Saved</span>
-                </>
-              )}
-            </span>
-            <button
-              type="submit"
-              disabled={savingNotes}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60 transition-colors"
-            >
-              {savingNotes
-                ? 'Saving...'
-                : isSignedIn
-                  ? 'Save Policy & Settings'
-                  : 'Sign In to Edit'}
-            </button>
-          </div>
+          {canManageRules && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-emerald-700 font-medium flex items-center gap-1">
+                {notesSaved && (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Saved</span>
+                  </>
+                )}
+              </span>
+              <button
+                type="submit"
+                disabled={savingNotes}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60 transition-colors"
+              >
+                {savingNotes ? 'Saving...' : 'Save Policy & Settings'}
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

@@ -774,6 +774,7 @@ function MainApp() {
                 board={board}
                 metrics={metrics}
                 currentAccountId={session?.accountId || null}
+                isAdmin={isAdmin}
                 onRequireLogin={(reason) => requireLogin(reason)}
                 onAddMetric={(payload) =>
                   addBoardMetric({

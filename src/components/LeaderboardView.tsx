@@ -563,10 +563,19 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <div className="min-w-0 truncate text-slate-600">
                       <span
                         className={`font-mono tabular-nums font-semibold ${
-                          item.todayPoints > 0 ? 'text-emerald-700' : 'text-slate-500'
+                          item.todayPoints > 0
+                            ? 'text-emerald-700'
+                            : item.todayPoints < 0
+                              ? 'text-red-700'
+                              : 'text-slate-500'
                         }`}
                       >
-                        Today {item.todayPoints > 0 ? `+${formatPoints(item.todayPoints)}` : '0'}
+                        Today{' '}
+                        {item.todayPoints > 0
+                          ? `+${formatPoints(item.todayPoints)}`
+                          : item.todayPoints < 0
+                            ? formatPoints(item.todayPoints)
+                            : '0'}
                       </span>
                       {topSources.length > 0 && (
                         <span className="text-slate-500">
@@ -574,7 +583,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           {topSources
                             .map(
                               ([name, pts]) =>
-                                `${name.replace(/\s*Candidate$/i, '')} +${formatPoints(pts)}`
+                                `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
                             )
                             .join(' · ')}
                         </span>
@@ -824,7 +833,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                     .slice(0, 2)
                                     .map(
                                       ([name, pts]) =>
-                                        `${name.replace(/\s*Candidate$/i, '')} +${formatPoints(pts)}`
+                                        `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
                                     )
                                     .join(' · ')}
                                 </span>

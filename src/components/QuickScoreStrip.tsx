@@ -183,7 +183,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         })),
       });
       setFlashMsg(
-        `+${bundle.totalPoints} pts added to ${effectiveMember.name}`
+        `${bundle.totalPoints >= 0 ? `+${bundle.totalPoints}` : bundle.totalPoints} pts logged for ${effectiveMember.name}`
       );
       setQuantities({});
       setCandidateNote('');
@@ -218,26 +218,37 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
     );
   }
 
+  const formatSigned = (val: number) => {
+    const rounded = Math.round(val * 100) / 100;
+    return rounded >= 0 ? `+${rounded}` : String(rounded);
+  };
+
+  const positiveCustomMetrics = customMetrics.filter((m) => m.points >= 0);
+  const negativeCustomMetrics = customMetrics.filter((m) => m.points < 0);
+
   const renderCard = (
     item: RecruitmentStageDef,
     label: string,
-    accent: 'navy' | 'crimson' | 'amber',
+    accent: 'navy' | 'crimson' | 'amber' | 'penalty',
     showStar = false
   ) => {
     const qty = getQtyNum(item.id);
     const active = qty > 0;
     const lineTotal = Math.round(item.points * qty * 100) / 100;
+    const isNeg = item.points < 0;
 
     const borderClass = active
-      ? accent === 'crimson'
-        ? 'border-[#C81E1E] bg-red-50/40'
+      ? accent === 'crimson' || accent === 'penalty' || isNeg
+        ? 'border-[#C81E1E] bg-red-50/45'
         : accent === 'amber'
           ? 'border-amber-500 bg-amber-50/50'
           : 'border-[#0F2942] bg-slate-100/80'
-      : 'border-slate-200 bg-white hover:border-slate-300';
+      : isNeg
+        ? 'border-red-200/80 bg-red-50/15 hover:border-red-300'
+        : 'border-slate-200 bg-white hover:border-slate-300';
 
     const ptsColor =
-      accent === 'crimson'
+      isNeg || accent === 'crimson' || accent === 'penalty'
         ? 'text-[#C81E1E]'
         : accent === 'amber'
           ? 'text-amber-700'
@@ -257,7 +268,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             <span className="truncate">{label}</span>
           </p>
           <p className={`text-[11px] font-mono tabular-nums font-semibold ${ptsColor}`}>
-            +{item.points} pts{active ? ` · +${lineTotal}` : ''}
+            {formatSigned(item.points)} pts{active ? ` · ${formatSigned(lineTotal)}` : ''}
           </p>
         </div>
 
@@ -334,7 +345,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Custom</span>
+            <span>Custom / −</span>
           </button>
         </div>
       </div>
@@ -361,9 +372,15 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
           {renderCard(activeGoogleReview, activeGoogleReview.name, 'amber', true)}
         </div>
 
-        {customMetrics.length > 0 && (
+        {positiveCustomMetrics.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {customMetrics.map((m) => renderCard(m, m.name, 'navy'))}
+            {positiveCustomMetrics.map((m) => renderCard(m, m.name, 'navy'))}
+          </div>
+        )}
+
+        {negativeCustomMetrics.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {negativeCustomMetrics.map((m) => renderCard(m, m.name, 'penalty'))}
           </div>
         )}
 
@@ -412,9 +429,9 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               <Plus className="w-3.5 h-3.5" />
               <span>
                 {submitting
-                  ? 'Adding...'
+                  ? 'Saving...'
                   : bundle.hasSelection
-                    ? `Add +${bundle.totalPoints} pts`
+                    ? `Add ${formatSigned(bundle.totalPoints)} pts`
                     : 'Tap or Enter Qty'}
               </span>
             </button>

@@ -165,16 +165,33 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
     [metrics]
   );
 
+  const customMetrics = useMemo(() => {
+    const starterIds = new Set(ALL_STARTER_METRICS.map((d) => d.id));
+    const starterNames = new Set(ALL_STARTER_METRICS.map((d) => d.name.trim().toLowerCase()));
+    return metrics
+      .filter(
+        (m) =>
+          !starterIds.has(m.id) &&
+          !starterNames.has(m.name.trim().toLowerCase())
+      )
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        points: Math.round(m.defaultPoints * m.multiplier * 100) / 100,
+        description: m.description,
+      }));
+  }, [metrics]);
+
   const stageBundle = useMemo(
     () =>
       calculateItemizedBundle({
         quantities,
         stages: activeStages,
-        sources: activeSources,
+        sources: [...activeSources, ...customMetrics],
         googleReview: activeGoogleReview,
         policy: scoringPolicy,
       }),
-    [activeGoogleReview, activeSources, activeStages, quantities, scoringPolicy]
+    [activeGoogleReview, activeSources, activeStages, customMetrics, quantities, scoringPolicy]
   );
 
   const availableSingleMetrics: BoardMetric[] = useMemo(() => {
@@ -359,7 +376,7 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
         setBatchNote('');
         setQuantities({});
         setSuccessMsg(
-          `Logged +${stageBundle.totalPoints} pts (${stageBundle.lines.length} ${
+          `Logged ${stageBundle.totalPoints >= 0 ? `+${stageBundle.totalPoints}` : stageBundle.totalPoints} pts (${stageBundle.lines.length} ${
             stageBundle.lines.length === 1 ? 'item' : 'items'
           }) for ${targetMember.name}.`
         );
@@ -649,8 +666,13 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                       <p className="text-xs font-semibold text-slate-900 truncate">
                         {idx + 1}. {stage.name}
                       </p>
-                      <p className="text-[11px] font-mono tabular-nums text-emerald-700 font-semibold">
-                        +{stage.points} each{active ? ` · +${linePts}` : ''}
+                      <p
+                        className={`text-[11px] font-mono tabular-nums font-semibold ${
+                          stage.points < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                        }`}
+                      >
+                        {stage.points >= 0 ? `+${stage.points}` : stage.points} each
+                        {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
                       </p>
                     </div>
                     <div
@@ -724,10 +746,15 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                         </p>
                         <p
                           className={`text-[11px] font-mono tabular-nums font-semibold ${
-                            isReview ? 'text-amber-700' : 'text-[#C81E1E]'
+                            item.points < 0
+                              ? 'text-[#C81E1E]'
+                              : isReview
+                                ? 'text-amber-700'
+                                : 'text-[#C81E1E]'
                           }`}
                         >
-                          +{item.points} each{active ? ` · +${linePts}` : ''}
+                          {item.points >= 0 ? `+${item.points}` : item.points} each
+                          {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
                         </p>
                       </div>
                       <div
@@ -769,6 +796,86 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
               </div>
             </div>
 
+            {customMetrics.length > 0 && (
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-700">
+                  3. Custom &amp; Negative Rules (Set Count Each)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {customMetrics.map((item) => {
+                    const isNeg = item.points < 0;
+                    const qty = getQtyNum(item.id);
+                    const active = qty > 0;
+                    const linePts = Math.round(item.points * qty * 100) / 100;
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => {
+                          if (qty === 0) setItemQty(item.id, '1');
+                        }}
+                        className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? isNeg
+                              ? 'border-[#C81E1E] bg-red-50/45'
+                              : 'border-[#0F2942] bg-[#0F2942]/5'
+                            : isNeg
+                              ? 'border-red-200/80 bg-red-50/15 hover:border-red-300'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {item.name}
+                          </p>
+                          <p
+                            className={`text-[11px] font-mono tabular-nums font-semibold ${
+                              isNeg ? 'text-[#C81E1E]' : 'text-emerald-700'
+                            }`}
+                          >
+                            {item.points >= 0 ? `+${item.points}` : item.points} each
+                            {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
+                          </p>
+                        </div>
+                        <div
+                          className="inline-flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            aria-label={`Decrease ${item.name}`}
+                            disabled={qty <= 0}
+                            onClick={() => stepItemQty(item.id, -1)}
+                            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                            aria-label={`${item.name} count`}
+                            value={quantities[item.id] ?? ''}
+                            placeholder="0"
+                            onChange={(e) => setItemQty(item.id, e.target.value)}
+                            className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Increase ${item.name}`}
+                            onClick={() => stepItemQty(item.id, 1)}
+                            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="candidate-label"
@@ -798,8 +905,15 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                       } · ${stageBundle.totalQuantity} total qty`}
                 </span>
               </span>
-              <span className="text-base font-bold font-mono tabular-nums text-emerald-700 shrink-0">
-                +{stageBundle.totalPoints} pts
+              <span
+                className={`text-base font-bold font-mono tabular-nums shrink-0 ${
+                  stageBundle.totalPoints < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                }`}
+              >
+                {stageBundle.totalPoints >= 0
+                  ? `+${stageBundle.totalPoints}`
+                  : stageBundle.totalPoints}{' '}
+                pts
               </span>
             </div>
           </div>
@@ -863,18 +977,54 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                   htmlFor="base-points"
                   className="block text-xs font-semibold text-slate-700 mb-1.5"
                 >
-                  Base Points
+                  Base Points (+ / −)
                 </label>
-                <input
-                  id="base-points"
-                  type="number"
-                  step="any"
-                  min={VALIDATION_LIMITS.MIN_BASE_POINTS}
-                  max={VALIDATION_LIMITS.MAX_BASE_POINTS}
-                  value={basePoints}
-                  onChange={(e) => setBasePoints(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                />
+                <div className="flex items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Base point sign"
+                    className="inline-flex rounded-lg border border-slate-300 overflow-hidden shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBasePoints(String(Math.abs(Number.isFinite(parsedBase) && parsedBase !== 0 ? parsedBase : 10)))
+                      }
+                      aria-label="Positive points"
+                      className={`px-2 py-2.5 text-xs font-bold transition-colors ${
+                        !Number.isFinite(parsedBase) || parsedBase >= 0
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBasePoints(String(-Math.abs(Number.isFinite(parsedBase) && parsedBase !== 0 ? parsedBase : 10)))
+                      }
+                      aria-label="Negative points"
+                      className={`px-2 py-2.5 text-xs font-bold transition-colors ${
+                        Number.isFinite(parsedBase) && parsedBase < 0
+                          ? 'bg-[#C81E1E] text-white'
+                          : 'bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      −
+                    </button>
+                  </div>
+                  <input
+                    id="base-points"
+                    type="number"
+                    step="any"
+                    min={VALIDATION_LIMITS.MIN_BASE_POINTS}
+                    max={VALIDATION_LIMITS.MAX_BASE_POINTS}
+                    value={basePoints}
+                    onChange={(e) => setBasePoints(e.target.value)}
+                    className="w-full min-w-0 px-2.5 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                  />
+                </div>
               </div>
 
               <div className="sm:col-span-4">
@@ -979,7 +1129,11 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                 : isEditing
                   ? 'Save Changes'
                   : loggerMode === 'stages'
-                    ? `Record +${stageBundle.totalPoints} pts`
+                    ? `Record ${
+                        stageBundle.totalPoints >= 0
+                          ? `+${stageBundle.totalPoints}`
+                          : stageBundle.totalPoints
+                      } pts`
                     : 'Record Score'}
             </span>
           </button>
