@@ -1,0 +1,1083 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  Check,
+  Copy,
+  FolderPlus,
+  LogIn,
+  Menu,
+  Plus,
+  SlidersHorizontal,
+  Trophy,
+  UserCog,
+  Users,
+  X,
+} from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LoginModal } from './components/LoginModal';
+import { AccountModal } from './components/AccountModal';
+import { QuickScoreStrip } from './components/QuickScoreStrip';
+import { LeaderboardView } from './components/LeaderboardView';
+import { ScoreLoggerPanel } from './components/ScoreLoggerPanel';
+import { ActivityFeed } from './components/ActivityFeed';
+import { ScoreRulesView } from './components/ScoreRulesView';
+import { TeamMembersView } from './components/TeamMembersView';
+import {
+  addBoardMember,
+  addBoardMetric,
+  applyRecruitmentStagePresets,
+  createNewBoard,
+  deleteAccountAndAllData,
+  deleteBoardMember,
+  deleteBoardMetric,
+  deleteScoreEntry,
+  ensureBoardInitialized,
+  loadStoredSession,
+  loginWithEmailAndName,
+  logScoreBatch,
+  logScoreEntry,
+  sanitizeId,
+  saveStoredSession,
+  subscribeToBoard,
+  subscribeToEntries,
+  subscribeToMembers,
+  subscribeToMetrics,
+  subscribeToSharedBoards,
+  updateAccountProfile,
+  updateBoardDetails,
+  updateBoardMetric,
+  updateScoreEntry,
+  verifySessionExists,
+} from './services/boardService';
+import {
+  AccountSession,
+  ActiveTab,
+  BoardMember,
+  BoardMetric,
+  DEFAULT_BOARD_ID,
+  isScoreAdmin,
+  ScoreBoard,
+  ScoreEntry,
+  VALIDATION_LIMITS,
+} from './types';
+import { getCurrentMonthKey } from './utils/dateUtils';
+
+function readBoardIdFromUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('board');
+  return raw ? sanitizeId(raw) : DEFAULT_BOARD_ID;
+}
+
+type ManageSection = 'rules' | 'team';
+
+function MainApp() {
+  const [session, setSession] = useState<AccountSession | null>(() => loadStoredSession());
+  const isAdmin = useMemo(() => isScoreAdmin(session), [session]);
+
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginPromptReason, setLoginPromptReason] = useState<string | undefined>(undefined);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+
+  const [boardId, setBoardId] = useState<string>(() => readBoardIdFromUrl());
+  const [boardInitializing, setBoardInitializing] = useState(true);
+  const [board, setBoard] = useState<ScoreBoard | null>(null);
+  const [sharedBoards, setSharedBoards] = useState<ScoreBoard[]>([]);
+  const [metrics, setMetrics] = useState<BoardMetric[]>([]);
+  const [members, setMembers] = useState<BoardMember[]>([]);
+  const [entries, setEntries] = useState<ScoreEntry[]>([]);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('leaderboard');
+  const [manageSection, setManageSection] = useState<ManageSection>('rules');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [scoreModalMemberId, setScoreModalMemberId] = useState<string | undefined>(undefined);
+  const [editingEntry, setEditingEntry] = useState<ScoreEntry | null>(null);
+  const [showScoreModal, setShowScoreModal] = useState(false);
+  const [showAddMemberModal, setShowAddMemberModal] = useState(false);
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberRole, setNewMemberRole] = useState('');
+  const [addingMemberModal, setAddingMemberModal] = useState(false);
+
+  const [showNewBoardModal, setShowNewBoardModal] = useState(false);
+  const [newBoardName, setNewBoardName] = useState('');
+  const [newBoardDesc, setNewBoardDesc] = useState('');
+  const [creatingBoard, setCreatingBoard] = useState(false);
+
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  useEffect(() => {
+    const onPopState = () => setBoardId(readBoardIdFromUrl());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    verifySessionExists(session.accountId)
+      .then((record) => {
+        if (!active) return;
+        if (!record) {
+          saveStoredSession(null);
+          setSession(null);
+        }
+      })
+      .catch(() => {
+        // Keep session on transient read failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [session?.accountId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unsubBoard: (() => void) | undefined;
+    let unsubSharedBoards: (() => void) | undefined;
+    let unsubMetrics: (() => void) | undefined;
+    let unsubMembers: (() => void) | undefined;
+    let unsubEntries: (() => void) | undefined;
+
+    const startSync = async () => {
+      setBoardInitializing(true);
+      setDataError(null);
+      try {
+        const activeBoardId = await ensureBoardInitialized(
+          boardId,
+          session?.accountId || 'system-workspace',
+          session?.name || 'RK HR Management'
+        );
+        if (cancelled) return;
+
+        unsubBoard = subscribeToBoard(
+          activeBoardId,
+          (b) => setBoard(b),
+          (err) => setDataError(err.message)
+        );
+        unsubSharedBoards = subscribeToSharedBoards(
+          (list) => setSharedBoards(list),
+          (err) => setDataError(err.message)
+        );
+        unsubMetrics = subscribeToMetrics(
+          activeBoardId,
+          (list) => setMetrics(list),
+          (err) => setDataError(err.message)
+        );
+        unsubMembers = subscribeToMembers(
+          activeBoardId,
+          (list) => setMembers(list),
+          (err) => setDataError(err.message)
+        );
+        unsubEntries = subscribeToEntries(
+          activeBoardId,
+          (list) => setEntries(list),
+          (err) => setDataError(err.message)
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setDataError(err instanceof Error ? err.message : 'Unable to connect to board.');
+        }
+      } finally {
+        if (!cancelled) setBoardInitializing(false);
+      }
+    };
+
+    startSync();
+
+    return () => {
+      cancelled = true;
+      unsubBoard?.();
+      unsubSharedBoards?.();
+      unsubMetrics?.();
+      unsubMembers?.();
+      unsubEntries?.();
+    };
+  }, [boardId]);
+
+  const requireLogin = (reason: string, afterLogin?: () => void) => {
+    setLoginPromptReason(reason);
+    setPendingAction(() => afterLogin || null);
+    setShowLoginModal(true);
+  };
+
+  const handleLogin = async (data: { name: string; email: string; department: string }) => {
+    const loggedIn = await loginWithEmailAndName({
+      ...data,
+      currentBoardId: boardId,
+    });
+    setSession(loggedIn);
+    setShowLoginModal(false);
+    setLoginPromptReason(undefined);
+    if (pendingAction) {
+      const action = pendingAction;
+      setPendingAction(null);
+      action();
+    }
+  };
+
+  const handleSignOut = () => {
+    saveStoredSession(null);
+    setSession(null);
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!session) return;
+    await deleteAccountAndAllData({
+      accountId: session.accountId,
+      currentBoardId: boardId,
+    });
+    setSession(null);
+  };
+
+  const switchBoard = (nextId: string) => {
+    if (nextId === '__new__') {
+      openNewBoardFlow();
+      return;
+    }
+    const clean = sanitizeId(nextId);
+    const url = new URL(window.location.href);
+    url.searchParams.set('board', clean);
+    window.history.pushState({}, '', url.toString());
+    setBoardId(clean);
+    setActiveTab('leaderboard');
+    setMobileMenuOpen(false);
+  };
+
+  const shareUrl = useMemo(() => {
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('board', boardId);
+    return url.toString();
+  }, [boardId]);
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  const isCurrentUserOnBoard = useMemo(() => {
+    if (!session) return false;
+    return members.some(
+      (m) => m.linkedAccountId === session.accountId || m.id === `member-${session.accountId}`
+    );
+  }, [members, session]);
+
+  const handleJoinBoard = async () => {
+    if (!session) {
+      requireLogin('Sign in with your name and email to join this leaderboard.');
+      return;
+    }
+    if (isCurrentUserOnBoard) return;
+    await addBoardMember({
+      boardId,
+      name: session.name,
+      role: session.department || 'Consultant',
+      addedByAccountId: session.accountId,
+      linkedAccountId: session.accountId,
+    });
+  };
+
+  const openLogScoreFlow = (memberId?: string) => {
+    if (!session) {
+      requireLogin('Enter your name and email to add a score.', () => {
+        setEditingEntry(null);
+        setScoreModalMemberId(memberId);
+        setShowScoreModal(true);
+      });
+      return;
+    }
+    setEditingEntry(null);
+    setScoreModalMemberId(isScoreAdmin(session) ? memberId : `member-${session.accountId}`);
+    setShowScoreModal(true);
+  };
+
+  const openEditEntryFlow = (entry: ScoreEntry) => {
+    if (!session) {
+      requireLogin('Sign in with your name and email to edit scores.');
+      return;
+    }
+    const isOwn =
+      entry.memberId === `member-${session.accountId}` &&
+      entry.submittedByAccountId === session.accountId;
+    if (!isAdmin && !isOwn) {
+      return;
+    }
+    setEditingEntry(entry);
+    setScoreModalMemberId(entry.memberId);
+    setShowScoreModal(true);
+  };
+
+  const openAddMemberFlow = () => {
+    if (!session) {
+      requireLogin('Enter your name and email to continue.');
+      return;
+    }
+    if (!isAdmin) return;
+    setShowAddMemberModal(true);
+  };
+
+  const openNewBoardFlow = () => {
+    if (!session) {
+      requireLogin('Enter your name and email to create a new board.', () => {
+        setShowNewBoardModal(true);
+      });
+      return;
+    }
+    setShowNewBoardModal(true);
+  };
+
+  const handleAddMemberModalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !isAdmin || !newMemberName.trim()) return;
+    setAddingMemberModal(true);
+    try {
+      await addBoardMember({
+        boardId,
+        name: newMemberName.trim(),
+        role: newMemberRole.trim(),
+        addedByAccountId: session.accountId,
+      });
+      setNewMemberName('');
+      setNewMemberRole('');
+      setShowAddMemberModal(false);
+    } finally {
+      setAddingMemberModal(false);
+    }
+  };
+
+  const handleCreateNewBoard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !newBoardName.trim()) return;
+    setCreatingBoard(true);
+    try {
+      const createdId = await createNewBoard({
+        name: newBoardName.trim(),
+        description: newBoardDesc.trim(),
+        accountId: session.accountId,
+        userName: session.name,
+        userDepartment: session.department,
+      });
+      setNewBoardName('');
+      setNewBoardDesc('');
+      setShowNewBoardModal(false);
+      switchBoard(createdId);
+    } finally {
+      setCreatingBoard(false);
+    }
+  };
+
+  const handleQuickLogBatch = async (payload: {
+    memberId: string;
+    memberName: string;
+    items: Array<{
+      metricId: string;
+      metricName: string;
+      basePoints: number;
+      multiplier: number;
+      note: string;
+    }>;
+  }) => {
+    if (!session) return;
+    await logScoreBatch({
+      boardId,
+      ...payload,
+      submittedByAccountId: session.accountId,
+      submittedByName: session.name,
+    });
+  };
+
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
+    { id: 'activity', label: 'Activity', icon: Activity },
+    { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal },
+  ];
+
+  const availableBoards = useMemo(() => {
+    const others = sharedBoards.filter((b) => b.id !== DEFAULT_BOARD_ID);
+    return [
+      {
+        id: DEFAULT_BOARD_ID,
+        label: boardId === DEFAULT_BOARD_ID && board?.name ? board.name : 'RK HR Team Scoreboard',
+      },
+      ...others.map((b) => ({ id: b.id, label: b.name })),
+    ];
+  }, [board?.name, boardId, sharedBoards]);
+
+  return (
+    <div className="min-h-screen bg-[#F6F8FB] flex flex-col">
+      {/* RK HR Management Executive Top Bar */}
+      <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-6">
+          {/* Zone 1: RK HR Management Wordmark */}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Open menu"
+              onClick={() => setMobileMenuOpen(true)}
+              className="md:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('leaderboard')}
+              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-left"
+            >
+              <span className="w-7 h-7 rounded-md bg-[#0F2942] text-white font-display text-xs font-bold flex items-center justify-center border-b-2 border-[#C81E1E]">
+                RK
+              </span>
+              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[#0F2942]">
+                RK HR Management
+              </span>
+            </button>
+          </div>
+
+          {/* Zone 2: Clean Single-Line Navigation */}
+          <nav
+            aria-label="Main navigation"
+            className="hidden md:flex items-center gap-6 shrink-0"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 py-5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'border-[#C81E1E] text-[#0F2942]'
+                      : 'border-transparent text-slate-500 hover:text-[#0F2942]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Share, Account, and Score CTA */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              {linkCopied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-700" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{linkCopied ? 'Copied' : 'Share'}</span>
+            </button>
+
+            {session ? (
+              <button
+                type="button"
+                onClick={() => setShowAccountModal(true)}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 max-w-44 truncate"
+              >
+                <UserCog className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {session.name}
+                  {isAdmin ? ' (Admin)' : ''}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => requireLogin('Enter your name and email to sign in.')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => openLogScoreFlow()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Score</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative z-50 w-72 max-w-full bg-white h-full flex flex-col border-r border-slate-200">
+            <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
+              <span className="font-display text-base font-bold text-[#0F2942]">
+                RK HR Management
+              </span>
+              <button
+                type="button"
+                aria-label="Close navigation"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 p-4 space-y-5 overflow-y-auto">
+              <nav className="space-y-1">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg ${
+                        active ? 'bg-[#0F2942] text-white' : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="pt-4 border-t border-slate-200 space-y-2">
+                <div className="flex items-center justify-between px-2">
+                  <span className="text-xs font-semibold text-slate-500">Boards</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      openNewBoardFlow();
+                    }}
+                    className="text-xs font-semibold text-[#C81E1E]"
+                  >
+                    + New
+                  </button>
+                </div>
+                {availableBoards.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => switchBoard(b.id)}
+                    className={`w-full text-left px-3 py-1.5 text-xs font-medium rounded truncate ${
+                      boardId === b.id
+                        ? 'bg-slate-100 text-slate-900'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="p-4 border-t border-slate-200 space-y-2">
+              {session ? (
+                <>
+                  <p className="text-sm font-semibold text-slate-900 truncate">{session.name}</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {session.email}
+                    {isAdmin ? ' · Score Admin' : ''}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setShowAccountModal(true);
+                    }}
+                    className="w-full mt-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg"
+                  >
+                    Account &amp; Delete
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    requireLogin('Sign in with your name and email to add scores.');
+                  }}
+                  className="w-full px-3 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg"
+                >
+                  Sign In (Email &amp; Name)
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+        {dataError && (
+          <div
+            role="alert"
+            className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800"
+          >
+            {dataError}
+          </div>
+        )}
+
+        {activeTab === 'leaderboard' && (
+          <>
+            {/* Compact Executive Board Header */}
+            <div className="bg-[#0F2942] text-white rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-300 font-medium">
+                  Right Candidate at Right Place · Monthly Board
+                </p>
+                <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white truncate">
+                  {board?.name || (boardInitializing ? 'Loading board...' : boardId)}
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <select
+                  aria-label="Switch scoreboard"
+                  value={boardId}
+                  onChange={(e) => switchBoard(e.target.value)}
+                  className="max-w-52 text-xs font-semibold text-white bg-[#163A5F] border border-white/15 rounded-lg px-3 py-2 truncate focus:outline-none focus:ring-2 focus:ring-white/40"
+                >
+                  {availableBoards.map((b) => (
+                    <option key={b.id} value={b.id} className="text-slate-900 bg-white">
+                      {b.label}
+                    </option>
+                  ))}
+                  {!availableBoards.some((b) => b.id === boardId) && (
+                    <option value={boardId} className="text-slate-900 bg-white">
+                      {board?.name || (boardInitializing ? 'Loading...' : boardId)}
+                    </option>
+                  )}
+                  <option value="__new__" className="text-slate-900 bg-white">
+                    + New Board...
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <QuickScoreStrip
+              metrics={metrics}
+              members={members}
+              scoringPolicy={board?.scoringPolicy || 'cumulative'}
+              currentAccountId={session?.accountId || null}
+              currentUserName={session?.name || null}
+              isAdmin={isAdmin}
+              onRequireLogin={(reason) => requireLogin(reason)}
+              onQuickLogBatch={handleQuickLogBatch}
+              onOpenCustomScore={(memberId) => openLogScoreFlow(memberId)}
+            />
+
+            <LeaderboardView
+              members={members}
+              entries={entries}
+              loading={boardInitializing}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              currentAccountId={session?.accountId || null}
+              isAdmin={isAdmin}
+              isCurrentUserOnBoard={isCurrentUserOnBoard}
+              onJoinBoard={handleJoinBoard}
+              onQuickAddScore={(memberId) => openLogScoreFlow(memberId)}
+              onEditEntry={openEditEntryFlow}
+              onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
+              onDeleteMember={(memberId) => deleteBoardMember(boardId, memberId)}
+              onOpenAddMember={openAddMemberFlow}
+            />
+          </>
+        )}
+
+        {activeTab === 'activity' && (
+          <ActivityFeed
+            entries={entries}
+            members={members}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+            currentAccountId={session?.accountId || null}
+            isAdmin={isAdmin}
+            onEditEntry={openEditEntryFlow}
+            onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
+          />
+        )}
+
+        {activeTab === 'manage' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div
+                role="group"
+                aria-label="Management section"
+                className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start"
+              >
+                <button
+                  type="button"
+                  onClick={() => setManageSection('rules')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    manageSection === 'rules'
+                      ? 'bg-white text-[#0F2942] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Score Rules &amp; Board Info</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManageSection('team')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    manageSection === 'team'
+                      ? 'bg-white text-[#0F2942] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Teammates &amp; Boards</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={openNewBoardFlow}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors self-start sm:self-auto whitespace-nowrap"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>Create New Board</span>
+              </button>
+            </div>
+
+            {manageSection === 'rules' ? (
+              <ScoreRulesView
+                board={board}
+                metrics={metrics}
+                currentAccountId={session?.accountId || null}
+                onRequireLogin={(reason) => requireLogin(reason)}
+                onAddMetric={(payload) =>
+                  addBoardMetric({
+                    boardId,
+                    ...payload,
+                    createdByAccountId: session?.accountId || 'system',
+                  })
+                }
+                onUpdateMetric={(payload) =>
+                  updateBoardMetric({
+                    boardId,
+                    ...payload,
+                  })
+                }
+                onDeleteMetric={(metricId) => deleteBoardMetric(boardId, metricId)}
+                onApplyRecruitmentPresets={() =>
+                  applyRecruitmentStagePresets({
+                    boardId,
+                    existingMetrics: metrics,
+                    actorAccountId: session?.accountId || 'system',
+                  })
+                }
+                onUpdateBoardDetails={(payload) =>
+                  updateBoardDetails({
+                    boardId,
+                    ...payload,
+                  })
+                }
+              />
+            ) : (
+              <TeamMembersView
+                members={members}
+                currentAccountId={session?.accountId || null}
+                isAdmin={isAdmin}
+                shareUrl={shareUrl}
+                onAddMember={(name, role) =>
+                  addBoardMember({
+                    boardId,
+                    name,
+                    role,
+                    addedByAccountId: session?.accountId || 'system',
+                  })
+                }
+                onDeleteMember={(memberId) => deleteBoardMember(boardId, memberId)}
+              />
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Quiet RK HR Management Footer */}
+      <footer className="border-t border-slate-200 bg-white mt-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#0F2942]">RK HR Management</span>
+            <span aria-hidden="true">·</span>
+            <span>Clients &amp; candidates happiness is our prime motto.</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Integrity · Customer Focus · Ownership · Collaboration</span>
+            <span aria-hidden="true">·</span>
+            <a
+              href="https://rkhrm.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#0F2942] hover:text-[#C81E1E] transition-colors"
+            >
+              rkhrm.com
+            </a>
+          </div>
+        </div>
+      </footer>
+
+      {/* Log / Edit Score Modal */}
+      {showScoreModal && session && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 overflow-y-auto"
+        >
+          <div className="w-full max-w-xl my-auto">
+            <ScoreLoggerPanel
+              boardId={boardId}
+              members={members}
+              metrics={metrics}
+              scoringPolicy={board?.scoringPolicy || 'cumulative'}
+              currentAccountId={session.accountId}
+              isAdmin={isAdmin}
+              initialMemberId={scoreModalMemberId}
+              editingEntry={editingEntry}
+              isModal
+              onClose={() => {
+                setShowScoreModal(false);
+                setEditingEntry(null);
+              }}
+              onAddMember={(name, role) =>
+                addBoardMember({
+                  boardId,
+                  name,
+                  role,
+                  addedByAccountId: session.accountId,
+                })
+              }
+              onSubmitScore={(payload) =>
+                logScoreEntry({
+                  boardId,
+                  ...payload,
+                  submittedByAccountId: session.accountId,
+                  submittedByName: session.name,
+                })
+              }
+              onSubmitBatch={handleQuickLogBatch}
+              onUpdateScore={(payload) =>
+                updateScoreEntry({
+                  boardId,
+                  ...payload,
+                  editedByAccountId: session.accountId,
+                })
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Add Teammate Modal (Admin only) */}
+      {showAddMemberModal && session && isAdmin && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+        >
+          <form
+            onSubmit={handleAddMemberModalSubmit}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">Add Teammate to Board</h2>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setShowAddMemberModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label htmlFor="modal-member-name" className="block text-xs font-medium text-slate-700 mb-1">
+                Name <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="modal-member-name"
+                type="text"
+                required
+                maxLength={VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN}
+                value={newMemberName}
+                onChange={(e) => setNewMemberName(e.target.value)}
+                placeholder="e.g. Rohan Mehta"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+            </div>
+            <div>
+              <label htmlFor="modal-member-role" className="block text-xs font-medium text-slate-700 mb-1">
+                Desk or Role <span className="text-slate-400 font-normal">(optional)</span>
+              </label>
+              <input
+                id="modal-member-role"
+                type="text"
+                maxLength={VALIDATION_LIMITS.MAX_ROLE_LEN}
+                value={newMemberRole}
+                onChange={(e) => setNewMemberRole(e.target.value)}
+                placeholder="e.g. Executive Search, GCC Desk"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+            </div>
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddMemberModal(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={addingMemberModal}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60"
+              >
+                {addingMemberModal ? 'Adding...' : 'Add Teammate'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create New Board Modal */}
+      {showNewBoardModal && session && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+        >
+          <form
+            onSubmit={handleCreateNewBoard}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">Create New Board</h2>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setShowNewBoardModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label htmlFor="new-board-name" className="block text-xs font-medium text-slate-700 mb-1">
+                Board Name <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="new-board-name"
+                type="text"
+                required
+                maxLength={VALIDATION_LIMITS.MAX_BOARD_NAME_LEN}
+                value={newBoardName}
+                onChange={(e) => setNewBoardName(e.target.value)}
+                placeholder="e.g. Executive Search Desk, GCC Hiring Pod"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-board-desc" className="block text-xs font-medium text-slate-700 mb-1">
+                Description <span className="text-slate-400 font-normal">(optional)</span>
+              </label>
+              <textarea
+                id="new-board-desc"
+                rows={2}
+                maxLength={VALIDATION_LIMITS.MAX_BOARD_DESC_LEN}
+                value={newBoardDesc}
+                onChange={(e) => setNewBoardDesc(e.target.value)}
+                placeholder="Short summary for teammates who open the link"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+            </div>
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewBoardModal(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingBoard}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60"
+              >
+                {creatingBoard ? 'Creating...' : 'Create Board'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Email + Name Login Modal */}
+      {showLoginModal && (
+        <LoginModal
+          promptReason={loginPromptReason}
+          onClose={() => {
+            setShowLoginModal(false);
+            setPendingAction(null);
+          }}
+          onLogin={handleLogin}
+        />
+      )}
+
+      {/* Account Settings & Delete Account Modal */}
+      {showAccountModal && session && (
+        <AccountModal
+          session={session}
+          onClose={() => setShowAccountModal(false)}
+          onUpdateProfile={async ({ name, department }) => {
+            const updated = await updateAccountProfile({
+              session,
+              name,
+              department,
+              currentBoardId: boardId,
+            });
+            setSession(updated);
+          }}
+          onSignOut={handleSignOut}
+          onDeleteAccount={handleDeleteAccount}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MainApp />
+    </ErrorBoundary>
+  );
+}

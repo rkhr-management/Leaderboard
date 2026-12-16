@@ -1,0 +1,6 @@
+{
+  "name": "PointLedger",
+  "description": "Real-time team point calculator, score logger, and live leaderboard with verified member access and shareable board links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

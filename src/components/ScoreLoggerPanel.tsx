@@ -1,0 +1,990 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Calculator,
+  Check,
+  Layers,
+  Minus,
+  Plus,
+  Save,
+  Star,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  ADMIN_EMAIL,
+  ALL_STARTER_METRICS,
+  BoardMember,
+  BoardMetric,
+  calculateItemizedBundle,
+  CANDIDATE_SOURCES,
+  GOOGLE_REVIEW_BONUS,
+  RECRUITMENT_STAGES,
+  RecruitmentStageDef,
+  ScoreEntry,
+  ScoringPolicy,
+  VALIDATION_LIMITS,
+} from '../types';
+
+interface ScoreLoggerPanelProps {
+  boardId: string;
+  members: BoardMember[];
+  metrics: BoardMetric[];
+  scoringPolicy?: ScoringPolicy;
+  currentAccountId: string;
+  isAdmin: boolean;
+  initialMemberId?: string;
+  editingEntry?: ScoreEntry | null;
+  isModal?: boolean;
+  onClose?: () => void;
+  onAddMember: (name: string, role: string) => Promise<BoardMember>;
+  onSubmitScore: (payload: {
+    memberId: string;
+    memberName: string;
+    metricId: string;
+    metricName: string;
+    basePoints: number;
+    multiplier: number;
+    note: string;
+  }) => Promise<void>;
+  onSubmitBatch?: (payload: {
+    memberId: string;
+    memberName: string;
+    items: Array<{
+      metricId: string;
+      metricName: string;
+      basePoints: number;
+      multiplier: number;
+      note: string;
+    }>;
+  }) => Promise<void>;
+  onUpdateScore?: (payload: {
+    entryId: string;
+    metricId: string;
+    metricName: string;
+    basePoints: number;
+    multiplier: number;
+    note: string;
+  }) => Promise<void>;
+}
+
+const QUICK_MULTIPLIERS = [0.5, 1, 1.5, 2, 3, 5];
+type LoggerMode = 'stages' | 'custom';
+
+function resolveDefFromMetrics(
+  def: RecruitmentStageDef,
+  metrics: BoardMetric[]
+): RecruitmentStageDef {
+  const matched = metrics.find(
+    (m) =>
+      m.id === def.id ||
+      m.name.trim().toLowerCase() === def.name.trim().toLowerCase()
+  );
+  return matched
+    ? {
+        id: def.id,
+        name: matched.name,
+        points: Math.round(matched.defaultPoints * matched.multiplier * 100) / 100,
+        description: matched.description || def.description,
+      }
+    : def;
+}
+
+export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
+  members,
+  metrics,
+  scoringPolicy = 'cumulative',
+  currentAccountId,
+  isAdmin,
+  initialMemberId,
+  editingEntry = null,
+  isModal = false,
+  onClose,
+  onAddMember,
+  onSubmitScore,
+  onSubmitBatch,
+  onUpdateScore,
+}) => {
+  const ownMemberId = `member-${currentAccountId}`;
+  const isEditing = Boolean(editingEntry);
+
+  const [loggerMode, setLoggerMode] = useState<LoggerMode>(() =>
+    editingEntry ? 'custom' : 'stages'
+  );
+
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(() => {
+    if (editingEntry) return editingEntry.memberId;
+    if (!isAdmin) return ownMemberId;
+    return initialMemberId || members[0]?.id || '';
+  });
+
+  // Per-item quantity multiplier state
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [batchNote, setBatchNote] = useState('');
+
+  // Single / Custom state
+  const [selectedMetricId, setSelectedMetricId] = useState<string>(() => {
+    if (editingEntry) return editingEntry.metricId || 'custom';
+    return metrics[0]?.id || 'custom';
+  });
+  const [basePoints, setBasePoints] = useState<string>(() => {
+    if (editingEntry) return String(editingEntry.basePoints);
+    return metrics[0] ? String(metrics[0].defaultPoints) : '5';
+  });
+  const [multiplier, setMultiplier] = useState<string>(() => {
+    if (editingEntry) return String(editingEntry.multiplier);
+    return metrics[0] ? String(metrics[0].multiplier) : '1';
+  });
+  const [customMetricName, setCustomMetricName] = useState<string>(
+    editingEntry && !metrics.some((m) => m.id === editingEntry.metricId)
+      ? editingEntry.metricName
+      : 'Custom Points'
+  );
+  const [note, setNote] = useState<string>(editingEntry?.note || '');
+
+  const [showNewMember, setShowNewMember] = useState(isAdmin && members.length === 0);
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberRole, setNewMemberRole] = useState('');
+  const [addingMember, setAddingMember] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const activeStages = useMemo(
+    () => RECRUITMENT_STAGES.map((s) => resolveDefFromMetrics(s, metrics)),
+    [metrics]
+  );
+
+  const activeSources = useMemo(
+    () => CANDIDATE_SOURCES.map((s) => resolveDefFromMetrics(s, metrics)),
+    [metrics]
+  );
+
+  const activeGoogleReview = useMemo(
+    () => resolveDefFromMetrics(GOOGLE_REVIEW_BONUS, metrics),
+    [metrics]
+  );
+
+  const stageBundle = useMemo(
+    () =>
+      calculateItemizedBundle({
+        quantities,
+        stages: activeStages,
+        sources: activeSources,
+        googleReview: activeGoogleReview,
+        policy: scoringPolicy,
+      }),
+    [activeGoogleReview, activeSources, activeStages, quantities, scoringPolicy]
+  );
+
+  const availableSingleMetrics: BoardMetric[] = useMemo(() => {
+    const combined = [...metrics];
+    for (const def of ALL_STARTER_METRICS) {
+      const exists = combined.some(
+        (m) =>
+          m.id === def.id ||
+          m.name.trim().toLowerCase() === def.name.trim().toLowerCase()
+      );
+      if (!exists) {
+        combined.push({
+          id: def.id,
+          boardId: '',
+          name: def.name,
+          defaultPoints: def.points,
+          multiplier: 1,
+          description: def.description,
+          isShared: true,
+          createdByAccountId: '',
+          createdAt: null as unknown as BoardMetric['createdAt'],
+          updatedAt: null as unknown as BoardMetric['updatedAt'],
+        });
+      }
+    }
+    return combined;
+  }, [metrics]);
+
+  useEffect(() => {
+    if (editingEntry) {
+      setLoggerMode('custom');
+      setSelectedMemberId(editingEntry.memberId);
+      const matchedMetric = metrics.find((m) => m.id === editingEntry.metricId);
+      setSelectedMetricId(matchedMetric ? matchedMetric.id : 'custom');
+      if (!matchedMetric) {
+        setCustomMetricName(editingEntry.metricName);
+      }
+      setBasePoints(String(editingEntry.basePoints));
+      setMultiplier(String(editingEntry.multiplier));
+      setNote(editingEntry.note);
+      return;
+    }
+
+    if (!isAdmin) {
+      setSelectedMemberId(ownMemberId);
+      return;
+    }
+
+    if (initialMemberId) {
+      setSelectedMemberId(initialMemberId);
+    } else if (!selectedMemberId && members.length > 0) {
+      setSelectedMemberId(members[0].id);
+    }
+  }, [editingEntry, initialMemberId, isAdmin, members, metrics, ownMemberId, selectedMemberId]);
+
+  const handleSelectMetric = (metric: BoardMetric | 'custom') => {
+    if (metric === 'custom') {
+      setSelectedMetricId('custom');
+      if (!isEditing) {
+        setBasePoints('10');
+        setMultiplier('1');
+      }
+      return;
+    }
+    setSelectedMetricId(metric.id);
+    setBasePoints(String(metric.defaultPoints));
+    setMultiplier(String(metric.multiplier));
+  };
+
+  const getQtyNum = (id: string): number => {
+    const n = Number(quantities[id] ?? '0');
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+
+  const setItemQty = (id: string, raw: string) => {
+    setQuantities((prev) => ({ ...prev, [id]: raw }));
+  };
+
+  const stepItemQty = (id: string, delta: number) => {
+    const current = getQtyNum(id);
+    const next = Math.max(0, Math.min(100, Math.round((current + delta) * 100) / 100));
+    setQuantities((prev) => ({ ...prev, [id]: next === 0 ? '' : String(next) }));
+  };
+
+  const applyStagePreset = (stageIds: string[]) => {
+    setQuantities((prev) => {
+      const next = { ...prev };
+      for (const id of stageIds) {
+        const cur = Number(next[id] ?? '0');
+        if (!Number.isFinite(cur) || cur <= 0) {
+          next[id] = '1';
+        }
+      }
+      return next;
+    });
+  };
+
+  const parsedBase = Number(basePoints);
+  const parsedMult = Number(multiplier);
+  const validBase = Number.isFinite(parsedBase)
+    ? Math.max(
+        VALIDATION_LIMITS.MIN_BASE_POINTS,
+        Math.min(VALIDATION_LIMITS.MAX_BASE_POINTS, parsedBase)
+      )
+    : 0;
+  const validMult =
+    Number.isFinite(parsedMult) && parsedMult > 0
+      ? Math.max(
+          VALIDATION_LIMITS.MIN_MULTIPLIER,
+          Math.min(VALIDATION_LIMITS.MAX_MULTIPLIER, parsedMult)
+        )
+      : 1;
+  const calculatedTotal = Math.round(validBase * validMult * 100) / 100;
+
+  const handleCreateInlineMember = async () => {
+    if (!isAdmin) return;
+    const cleanName = newMemberName.trim();
+    if (!cleanName) {
+      setErrorMsg('Enter a teammate name before adding.');
+      return;
+    }
+    setAddingMember(true);
+    setErrorMsg(null);
+    try {
+      const created = await onAddMember(cleanName, newMemberRole.trim());
+      setSelectedMemberId(created.id);
+      setNewMemberName('');
+      setNewMemberRole('');
+      setShowNewMember(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to add teammate.');
+    } finally {
+      setAddingMember(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!isEditing && loggerMode === 'stages') {
+      if (!stageBundle.hasSelection) {
+        setErrorMsg('Enter a count for at least one stage, source, or Google Review.');
+        return;
+      }
+      const effectiveMemberId = isAdmin ? selectedMemberId : ownMemberId;
+      const targetMember = members.find((m) => m.id === effectiveMemberId);
+      if (!targetMember) {
+        setErrorMsg('Please select or add a teammate to score.');
+        return;
+      }
+
+      const cleanNote = batchNote.trim();
+      setSubmitting(true);
+      try {
+        if (onSubmitBatch) {
+          await onSubmitBatch({
+            memberId: targetMember.id,
+            memberName: targetMember.name,
+            items: stageBundle.lines.map((line) => ({
+              metricId: line.id,
+              metricName: line.name,
+              basePoints: line.unitPoints,
+              multiplier: line.quantity,
+              note: cleanNote,
+            })),
+          });
+        } else {
+          for (const line of stageBundle.lines) {
+            await onSubmitScore({
+              memberId: targetMember.id,
+              memberName: targetMember.name,
+              metricId: line.id,
+              metricName: line.name,
+              basePoints: line.unitPoints,
+              multiplier: line.quantity,
+              note: cleanNote,
+            });
+          }
+        }
+        setBatchNote('');
+        setQuantities({});
+        setSuccessMsg(
+          `Logged +${stageBundle.totalPoints} pts (${stageBundle.lines.length} ${
+            stageBundle.lines.length === 1 ? 'item' : 'items'
+          }) for ${targetMember.name}.`
+        );
+        if (isModal && onClose) {
+          setTimeout(() => onClose(), 400);
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to save score.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (!Number.isFinite(parsedBase)) {
+      setErrorMsg('Please enter a valid number for base points.');
+      return;
+    }
+    if (!Number.isFinite(parsedMult) || parsedMult <= 0) {
+      setErrorMsg('Multiplier must be greater than 0.');
+      return;
+    }
+
+    const activeMetric = availableSingleMetrics.find((m) => m.id === selectedMetricId);
+    const metricId = activeMetric ? activeMetric.id : 'custom';
+    const metricName = activeMetric
+      ? activeMetric.name
+      : customMetricName.trim() || 'Custom Points';
+
+    setSubmitting(true);
+    try {
+      if (editingEntry && onUpdateScore) {
+        await onUpdateScore({
+          entryId: editingEntry.id,
+          metricId,
+          metricName,
+          basePoints: validBase,
+          multiplier: validMult,
+          note: note.trim(),
+        });
+        setSuccessMsg(`Updated score entry for ${editingEntry.memberName}.`);
+        if (isModal && onClose) {
+          setTimeout(() => onClose(), 350);
+        }
+      } else {
+        const effectiveMemberId = isAdmin ? selectedMemberId : ownMemberId;
+        const targetMember = members.find((m) => m.id === effectiveMemberId);
+        if (!targetMember) {
+          setErrorMsg('Please select or add a teammate to score.');
+          setSubmitting(false);
+          return;
+        }
+        await onSubmitScore({
+          memberId: targetMember.id,
+          memberName: targetMember.name,
+          metricId,
+          metricName,
+          basePoints: validBase,
+          multiplier: validMult,
+          note: note.trim(),
+        });
+        setNote('');
+        setSuccessMsg(
+          `Logged ${calculatedTotal >= 0 ? '+' : ''}${calculatedTotal} pts for ${targetMember.name}.`
+        );
+        if (isModal && onClose) {
+          setTimeout(() => onClose(), 450);
+        }
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save score.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const ownMember = members.find((m) => m.id === ownMemberId);
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">
+            {isEditing ? 'Edit Score Entry' : 'Add Recruitment Score'}
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {isEditing
+              ? `Updating entry for ${editingEntry?.memberName}.`
+              : isAdmin
+                ? 'Signed in as score editor — you can log or edit scores for any teammate.'
+                : `Log your own candidate milestones. Only ${ADMIN_EMAIL} can edit other teammates' scores.`}
+          </p>
+        </div>
+        {isModal && onClose && (
+          <button
+            type="button"
+            aria-label="Close score logger"
+            onClick={onClose}
+            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      {!isEditing && (
+        <div
+          role="group"
+          aria-label="Score entry mode"
+          className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+        >
+          <button
+            type="button"
+            onClick={() => setLoggerMode('stages')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              loggerMode === 'stages'
+                ? 'bg-white text-[#0F2942] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Candidate Stages (One Go)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLoggerMode('custom')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              loggerMode === 'custom'
+                ? 'bg-white text-[#0F2942] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Single Rule / Custom
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {successMsg && (
+        <div
+          role="status"
+          className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2"
+        >
+          <Check className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Teammate Selector */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label htmlFor="score-member" className="text-xs font-semibold text-slate-700">
+              Teammate
+            </label>
+            {isAdmin && !isEditing && (
+              <button
+                type="button"
+                onClick={() => setShowNewMember(!showNewMember)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#0F2942] hover:text-[#C81E1E]"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{showNewMember ? 'Select Existing' : '+ Add New Teammate'}</span>
+              </button>
+            )}
+          </div>
+
+          {isEditing ? (
+            <div className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium">
+              {editingEntry?.memberName}
+            </div>
+          ) : !isAdmin ? (
+            <div className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium">
+              {ownMember
+                ? `${ownMember.name}${ownMember.role ? ` — ${ownMember.role}` : ''}`
+                : 'Your Teammate Profile'}
+            </div>
+          ) : !showNewMember ? (
+            <select
+              id="score-member"
+              value={selectedMemberId}
+              onChange={(e) => setSelectedMemberId(e.target.value)}
+              className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+            >
+              {members.length === 0 && <option value="">No teammates yet</option>}
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.role ? ` — ${m.role}` : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN}
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="Teammate name *"
+                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+                <input
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.MAX_ROLE_LEN}
+                  value={newMemberRole}
+                  onChange={(e) => setNewMemberRole(e.target.value)}
+                  placeholder="Desk / Role (optional)"
+                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                {members.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewMember(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCreateInlineMember}
+                  disabled={addingMember}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{addingMember ? 'Adding...' : 'Add & Select'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {!isEditing && loggerMode === 'stages' ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                1. Recruitment Stages (Set Count Each)
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => applyStagePreset([activeStages[0].id, activeStages[1].id])}
+                  className="px-2 py-0.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
+                >
+                  +1 Shortlist &amp; Interview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyStagePreset(activeStages.map((s) => s.id))}
+                  className="px-2 py-0.5 text-[11px] font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded"
+                >
+                  +1 All 4
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {activeStages.map((stage, idx) => {
+                const qty = getQtyNum(stage.id);
+                const active = qty > 0;
+                const linePts = Math.round(stage.points * qty * 100) / 100;
+                return (
+                  <div
+                    key={stage.id}
+                    onClick={() => {
+                      if (qty === 0) setItemQty(stage.id, '1');
+                    }}
+                    className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      active
+                        ? 'border-[#0F2942] bg-[#0F2942]/5'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 truncate">
+                        {idx + 1}. {stage.name}
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-emerald-700 font-semibold">
+                        +{stage.points} each{active ? ` · +${linePts}` : ''}
+                      </p>
+                    </div>
+                    <div
+                      className="inline-flex items-center gap-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Decrease ${stage.name}`}
+                        disabled={qty <= 0}
+                        onClick={() => stepItemQty(stage.id, -1)}
+                        className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        step="any"
+                        min={0}
+                        max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                        aria-label={`${stage.name} count`}
+                        value={quantities[stage.id] ?? ''}
+                        placeholder="0"
+                        onChange={(e) => setItemQty(stage.id, e.target.value)}
+                        className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Increase ${stage.name}`}
+                        onClick={() => stepItemQty(stage.id, 1)}
+                        className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-slate-700">
+                2. Candidate Source &amp; Google Review (Set Count Each)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[...activeSources, activeGoogleReview].map((item) => {
+                  const isReview = item.id === activeGoogleReview.id;
+                  const qty = getQtyNum(item.id);
+                  const active = qty > 0;
+                  const linePts = Math.round(item.points * qty * 100) / 100;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        if (qty === 0) setItemQty(item.id, '1');
+                      }}
+                      className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        active
+                          ? isReview
+                            ? 'border-amber-500 bg-amber-50/50'
+                            : 'border-[#C81E1E] bg-red-50/40'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
+                          {isReview && <Star className="w-3 h-3 text-amber-500 shrink-0" />}
+                          <span className="truncate">
+                            {isReview ? item.name : item.name.replace(/\s*Candidate$/i, '')}
+                          </span>
+                        </p>
+                        <p
+                          className={`text-[11px] font-mono tabular-nums font-semibold ${
+                            isReview ? 'text-amber-700' : 'text-[#C81E1E]'
+                          }`}
+                        >
+                          +{item.points} each{active ? ` · +${linePts}` : ''}
+                        </p>
+                      </div>
+                      <div
+                        className="inline-flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${item.name}`}
+                          disabled={qty <= 0}
+                          onClick={() => stepItemQty(item.id, -1)}
+                          className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <input
+                          type="number"
+                          step="any"
+                          min={0}
+                          max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                          aria-label={`${item.name} count`}
+                          value={quantities[item.id] ?? ''}
+                          placeholder="0"
+                          onChange={(e) => setItemQty(item.id, e.target.value)}
+                          className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Increase ${item.name}`}
+                          onClick={() => stepItemQty(item.id, 1)}
+                          className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="candidate-label"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Note / Mandate <span className="text-slate-400 font-normal">(optional)</span>
+              </label>
+              <input
+                id="candidate-label"
+                type="text"
+                maxLength={VALIDATION_LIMITS.MAX_NOTE_LEN}
+                value={batchNote}
+                onChange={(e) => setBatchNote(e.target.value)}
+                placeholder="e.g. Today's sourcing & 4 Google reviews"
+                className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+            </div>
+
+            <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-3">
+              <span className="text-xs text-slate-600 flex items-center gap-1.5">
+                <Calculator className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>
+                  {!stageBundle.hasSelection
+                    ? 'Enter counts above to auto-calculate'
+                    : `${stageBundle.lines.length} ${
+                        stageBundle.lines.length === 1 ? 'category' : 'categories'
+                      } · ${stageBundle.totalQuantity} total qty`}
+                </span>
+              </span>
+              <span className="text-base font-bold font-mono tabular-nums text-emerald-700 shrink-0">
+                +{stageBundle.totalPoints} pts
+              </span>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-slate-700">Scoring Category</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-0.5">
+                {availableSingleMetrics.map((metric) => {
+                  const active = selectedMetricId === metric.id;
+                  return (
+                    <button
+                      key={metric.id}
+                      type="button"
+                      onClick={() => handleSelectMetric(metric)}
+                      className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 ${
+                        active
+                          ? 'border-[#0F2942] bg-[#0F2942]/5 text-slate-900'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="text-xs font-medium truncate">{metric.name}</span>
+                      <span className="font-mono tabular-nums text-xs font-semibold shrink-0 text-slate-900">
+                        {metric.defaultPoints >= 0
+                          ? `+${metric.defaultPoints}`
+                          : metric.defaultPoints}
+                        {metric.multiplier !== 1 ? ` × ${metric.multiplier}` : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => handleSelectMetric('custom')}
+                  className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 ${
+                    selectedMetricId === 'custom'
+                      ? 'border-[#0F2942] bg-[#0F2942]/5 text-slate-900'
+                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <span className="text-xs font-medium">Custom Category</span>
+                  <span className="font-mono text-xs text-slate-500">Manual</span>
+                </button>
+              </div>
+
+              {selectedMetricId === 'custom' && (
+                <input
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.MAX_METRIC_NAME_LEN}
+                  value={customMetricName}
+                  onChange={(e) => setCustomMetricName(e.target.value)}
+                  placeholder="Category name (e.g. Executive Closure)"
+                  className="w-full mt-2 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+              <div className="sm:col-span-4">
+                <label
+                  htmlFor="base-points"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Base Points
+                </label>
+                <input
+                  id="base-points"
+                  type="number"
+                  step="any"
+                  min={VALIDATION_LIMITS.MIN_BASE_POINTS}
+                  max={VALIDATION_LIMITS.MAX_BASE_POINTS}
+                  value={basePoints}
+                  onChange={(e) => setBasePoints(e.target.value)}
+                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
+                <label
+                  htmlFor="multiplier"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Multiplier
+                </label>
+                <input
+                  id="multiplier"
+                  type="number"
+                  step="any"
+                  min={VALIDATION_LIMITS.MIN_MULTIPLIER}
+                  max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                  value={multiplier}
+                  onChange={(e) => setMultiplier(e.target.value)}
+                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
+                <div className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between">
+                  <span className="text-xs text-slate-500 flex items-center gap-1.5">
+                    <Calculator className="w-3.5 h-3.5" />
+                    <span>Total</span>
+                  </span>
+                  <span
+                    className={`text-base font-bold font-mono tabular-nums ${
+                      calculatedTotal >= 0 ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {calculatedTotal >= 0 ? `+${calculatedTotal}` : calculatedTotal} pts
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-slate-500 mr-1">Quick multiplier:</span>
+              {QUICK_MULTIPLIERS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMultiplier(String(m))}
+                  className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors ${
+                    Number(multiplier) === m
+                      ? 'border-[#0F2942] bg-[#0F2942]/10 text-[#0F2942] font-semibold'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {m}x
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label
+                htmlFor="score-note"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Note / Reason <span className="text-slate-400 font-normal">(optional)</span>
+              </label>
+              <input
+                id="score-note"
+                type="text"
+                maxLength={VALIDATION_LIMITS.MAX_NOTE_LEN}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. Closed Senior Plant Head mandate ahead of target"
+                className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+            </div>
+          </>
+        )}
+
+        <div className="pt-2 flex items-center justify-end gap-3">
+          {isModal && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
+            >
+              Cancel
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={
+              submitting ||
+              (!isEditing && !isAdmin && !ownMember) ||
+              (!isEditing && loggerMode === 'stages' && !stageBundle.hasSelection)
+            }
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-60 transition-colors whitespace-nowrap"
+          >
+            {isEditing ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>
+              {submitting
+                ? isEditing
+                  ? 'Saving...'
+                  : 'Recording...'
+                : isEditing
+                  ? 'Save Changes'
+                  : loggerMode === 'stages'
+                    ? `Record +${stageBundle.totalPoints} pts`
+                    : 'Record Score'}
+            </span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

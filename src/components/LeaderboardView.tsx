@@ -1,0 +1,1199 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowUpDown,
+  Award,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Crown,
+  Flame,
+  Medal,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  BoardMember,
+  LeaderboardMode,
+  LeaderboardRow,
+  ScoreEntry,
+  SortMode,
+  TimeframeFilter,
+} from '../types';
+import {
+  formatDateKeyLabel,
+  formatMonthLabel,
+  formatShortMonthLabel,
+  formatUpdatedTimestamp,
+  getCurrentMonthKey,
+  shiftMonthKey,
+  toDateKey,
+  toMonthKey,
+} from '../utils/dateUtils';
+
+interface LeaderboardViewProps {
+  members: BoardMember[];
+  entries: ScoreEntry[];
+  loading: boolean;
+  selectedMonth: string;
+  onChangeMonth: (nextMonth: string) => void;
+  currentAccountId: string | null;
+  isAdmin: boolean;
+  isCurrentUserOnBoard: boolean;
+  onJoinBoard: () => Promise<void>;
+  onQuickAddScore: (memberId?: string) => void;
+  onEditEntry: (entry: ScoreEntry) => void;
+  onDeleteEntry: (entryId: string) => Promise<void>;
+  onDeleteMember: (memberId: string) => Promise<void>;
+  onOpenAddMember: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatPoints(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? rounded.toLocaleString() : rounded.toFixed(1);
+}
+
+export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
+  members,
+  entries,
+  loading,
+  selectedMonth,
+  onChangeMonth,
+  currentAccountId,
+  isAdmin,
+  isCurrentUserOnBoard,
+  onJoinBoard,
+  onQuickAddScore,
+  onEditEntry,
+  onDeleteEntry,
+  onDeleteMember,
+  onOpenAddMember,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [timeframe, setTimeframe] = useState<TimeframeFilter>('month');
+  const [sortMode, setSortMode] = useState<SortMode>('points_desc');
+  const [viewMode, setViewMode] = useState<LeaderboardMode>('overall');
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
+  const [confirmRemoveMember, setConfirmRemoveMember] = useState(false);
+  const [removingMember, setRemovingMember] = useState(false);
+
+  const isSignedIn = Boolean(currentAccountId);
+  const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
+  const isViewingCurrentMonth = selectedMonth === currentMonthKey;
+  const todayKey = useMemo(() => toDateKey(Date.now()), []);
+  const yesterdayKey = useMemo(() => toDateKey(Date.now() - 86400000), []);
+
+  const monthEntries = useMemo(() => {
+    return entries.filter((entry) => {
+      const ms = entry.createdAt?.toMillis?.() ?? Date.now();
+      return toMonthKey(ms) === selectedMonth;
+    });
+  }, [entries, selectedMonth]);
+
+  const filteredEntries = useMemo(() => {
+    if (timeframe === 'month') return monthEntries;
+    return monthEntries.filter((entry) => {
+      const ms = entry.createdAt?.toMillis?.() ?? Date.now();
+      return toDateKey(ms) === todayKey;
+    });
+  }, [monthEntries, timeframe, todayKey]);
+
+  const activeDates = useMemo(() => {
+    const keys = new Set<string>();
+    if (isViewingCurrentMonth) {
+      keys.add(todayKey);
+    }
+    for (const entry of filteredEntries) {
+      const ms = entry.createdAt?.toMillis?.() ?? Date.now();
+      keys.add(toDateKey(ms));
+    }
+    return Array.from(keys).sort((a, b) => b.localeCompare(a)).slice(0, 7);
+  }, [filteredEntries, isViewingCurrentMonth, todayKey]);
+
+  const rows: LeaderboardRow[] = useMemo(() => {
+    const byMember = new Map<
+      string,
+      {
+        totalPoints: number;
+        todayPoints: number;
+        entryCount: number;
+        lastEntryAt: number;
+        categoryTotals: Record<string, number>;
+        categoryCounts: Record<string, number>;
+        dailyTotals: Record<string, number>;
+      }
+    >();
+
+    for (const m of members) {
+      byMember.set(m.id, {
+        totalPoints: 0,
+        todayPoints: 0,
+        entryCount: 0,
+        lastEntryAt: 0,
+        categoryTotals: {},
+        categoryCounts: {},
+        dailyTotals: {},
+      });
+    }
+
+    for (const entry of filteredEntries) {
+      const bucket = byMember.get(entry.memberId);
+      if (!bucket) continue;
+      bucket.totalPoints += entry.totalPoints;
+      bucket.entryCount += 1;
+
+      const ms = entry.createdAt?.toMillis?.() ?? Date.now();
+      const dKey = toDateKey(ms);
+      if (dKey === todayKey) {
+        bucket.todayPoints += entry.totalPoints;
+      }
+      bucket.dailyTotals[dKey] = (bucket.dailyTotals[dKey] ?? 0) + entry.totalPoints;
+      if (ms > bucket.lastEntryAt) bucket.lastEntryAt = ms;
+      bucket.categoryTotals[entry.metricName] =
+        (bucket.categoryTotals[entry.metricName] ?? 0) + entry.totalPoints;
+      bucket.categoryCounts[entry.metricName] =
+        (bucket.categoryCounts[entry.metricName] ?? 0) + (entry.multiplier || 1);
+    }
+
+    const baseRows: LeaderboardRow[] = members.map((member) => {
+      const stats = byMember.get(member.id) ?? {
+        totalPoints: 0,
+        todayPoints: 0,
+        entryCount: 0,
+        lastEntryAt: 0,
+        categoryTotals: {},
+        categoryCounts: {},
+        dailyTotals: {},
+      };
+      return {
+        member,
+        totalPoints: Math.round(stats.totalPoints * 100) / 100,
+        todayPoints: Math.round(stats.todayPoints * 100) / 100,
+        entryCount: stats.entryCount,
+        averagePoints:
+          stats.entryCount > 0
+            ? Math.round((stats.totalPoints / stats.entryCount) * 10) / 10
+            : 0,
+        lastEntryAt: stats.lastEntryAt,
+        rank: 0,
+        categoryTotals: stats.categoryTotals,
+        dailyTotals: stats.dailyTotals,
+      };
+    });
+
+    const sortedForRank = [...baseRows].sort((a, b) => {
+      if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+      if (b.entryCount !== a.entryCount) return b.entryCount - a.entryCount;
+      return a.member.name.localeCompare(b.member.name);
+    });
+
+    let currentRank = 1;
+    sortedForRank.forEach((row, idx) => {
+      if (idx > 0 && row.totalPoints < sortedForRank[idx - 1].totalPoints) {
+        currentRank = idx + 1;
+      }
+      row.rank = currentRank;
+    });
+
+    const queryLower = searchQuery.trim().toLowerCase();
+    const visible = queryLower
+      ? sortedForRank.filter(
+          (r) =>
+            r.member.name.toLowerCase().includes(queryLower) ||
+            r.member.role.toLowerCase().includes(queryLower)
+        )
+      : sortedForRank;
+
+    if (sortMode === 'entries_desc') {
+      return [...visible].sort(
+        (a, b) => b.entryCount - a.entryCount || b.totalPoints - a.totalPoints
+      );
+    }
+    if (sortMode === 'name_asc') {
+      return [...visible].sort((a, b) => a.member.name.localeCompare(b.member.name));
+    }
+    return visible;
+  }, [members, filteredEntries, searchQuery, sortMode, todayKey]);
+
+  const rankedAllRows = useMemo(() => {
+    return [...rows].sort((a, b) => a.rank - b.rank || b.totalPoints - a.totalPoints);
+  }, [rows]);
+
+  const topThree = useMemo(() => {
+    return rankedAllRows.slice(0, 3);
+  }, [rankedAllRows]);
+
+  const topPositiveScore = useMemo(() => {
+    const highest = rankedAllRows.reduce((max, r) => Math.max(max, r.totalPoints), 0);
+    return highest > 0 ? highest : 1;
+  }, [rankedAllRows]);
+
+  const totalMonthPoints = useMemo(() => {
+    return filteredEntries.reduce((acc, e) => acc + e.totalPoints, 0);
+  }, [filteredEntries]);
+
+  const latestMonthUpdateMs = useMemo(() => {
+    if (filteredEntries.length === 0) return 0;
+    return Math.max(...filteredEntries.map((e) => e.createdAt?.toMillis?.() ?? 0));
+  }, [filteredEntries]);
+
+  const inspectedMember = useMemo(() => {
+    if (!selectedMemberId) return null;
+    return rows.find((r) => r.member.id === selectedMemberId) ?? null;
+  }, [rows, selectedMemberId]);
+
+  const inspectedEntries = useMemo(() => {
+    if (!selectedMemberId) return [];
+    return filteredEntries.filter((e) => e.memberId === selectedMemberId);
+  }, [filteredEntries, selectedMemberId]);
+
+  const inspectedSources = useMemo(() => {
+    if (!inspectedMember) return [];
+    const map = new Map<string, { name: string; points: number; qty: number; entries: number }>();
+    for (const entry of inspectedEntries) {
+      const key = entry.metricName;
+      const cur = map.get(key) ?? { name: key, points: 0, qty: 0, entries: 0 };
+      cur.points = Math.round((cur.points + entry.totalPoints) * 100) / 100;
+      cur.qty = Math.round((cur.qty + (entry.multiplier || 1)) * 100) / 100;
+      cur.entries += 1;
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.points - a.points);
+  }, [inspectedEntries, inspectedMember]);
+
+  const handleJoin = async () => {
+    setJoining(true);
+    try {
+      await onJoinBoard();
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const openMemberDrawer = (memberId: string | null) => {
+    setConfirmRemoveMember(false);
+    setSelectedMemberId(memberId);
+  };
+
+  const handleRemoveInspectedMember = async () => {
+    if (!inspectedMember || !isAdmin) return;
+    setRemovingMember(true);
+    try {
+      await onDeleteMember(inspectedMember.member.id);
+      setConfirmRemoveMember(false);
+      setSelectedMemberId(null);
+    } finally {
+      setRemovingMember(false);
+    }
+  };
+
+  const canModifyMemberScore = (member: BoardMember): boolean => {
+    if (!currentAccountId) return false;
+    if (isAdmin) return true;
+    return member.linkedAccountId === currentAccountId || member.id === `member-${currentAccountId}`;
+  };
+
+  const canEditEntry = (entry: ScoreEntry): boolean => {
+    if (!currentAccountId) return false;
+    if (isAdmin) return true;
+    return (
+      entry.memberId === `member-${currentAccountId}` &&
+      entry.submittedByAccountId === currentAccountId
+    );
+  };
+
+  const monthLabel = formatMonthLabel(selectedMonth);
+
+  return (
+    <div className="space-y-5">
+      {/* Compact Month Switcher & Inline Summary */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-label="Previous month"
+            onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
+            className="p-1.5 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <span className="px-1 text-sm font-bold text-slate-900 font-display min-w-32 text-center">
+            {monthLabel}
+          </span>
+          <button
+            type="button"
+            aria-label="Next month"
+            onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
+            className="p-1.5 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          {!isViewingCurrentMonth && (
+            <button
+              type="button"
+              onClick={() => onChangeMonth(currentMonthKey)}
+              className="px-2.5 py-1 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
+            >
+              Current Month
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 sm:gap-5">
+          <div className="flex items-center gap-4 text-xs">
+            <div>
+              <span className="text-slate-500">
+                {timeframe === 'today' ? 'Today Total: ' : `${formatShortMonthLabel(selectedMonth)} Total: `}
+              </span>
+              <span className="font-mono tabular-nums font-bold text-slate-900">
+                {loading ? '—' : `${formatPoints(totalMonthPoints)} pts`}
+              </span>
+            </div>
+            <div className="hidden sm:block text-slate-500">
+              <span>Updated </span>
+              <span className="font-medium text-slate-700">
+                {loading ? '—' : formatUpdatedTimestamp(latestMonthUpdateMs)}
+              </span>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Monthly timeframe filter"
+            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+          >
+            <button
+              type="button"
+              onClick={() => setTimeframe('month')}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                timeframe === 'month'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {formatShortMonthLabel(selectedMonth)}
+            </button>
+            {isViewingCurrentMonth && (
+              <button
+                type="button"
+                onClick={() => setTimeframe('today')}
+                className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  timeframe === 'today'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5 text-amber-600" />
+                <span>Today</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Stepped 1 · 2 · 3 Podium */}
+      {!loading && topThree.length > 0 && (
+        <section aria-label="Monthly Top 3 podium" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-500" />
+              <span>Top 3 Podium · {formatShortMonthLabel(selectedMonth)}</span>
+            </h2>
+            <span className="text-xs text-slate-500">Tap any card to see score breakdown</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            {topThree.map((item, idx) => {
+              const isFirst = idx === 0;
+              const isSecond = idx === 1;
+
+              const orderClass = isFirst
+                ? 'md:order-2'
+                : isSecond
+                  ? 'md:order-1'
+                  : 'md:order-3';
+
+              const heightClass = isFirst
+                ? 'md:min-h-[254px]'
+                : isSecond
+                  ? 'md:min-h-[220px]'
+                  : 'md:min-h-[196px]';
+
+              const cardStyle = isFirst
+                ? 'border-amber-300 bg-gradient-to-b from-amber-50/70 via-white to-white shadow-sm'
+                : isSecond
+                  ? 'border-slate-300 bg-white'
+                  : 'border-red-200 bg-gradient-to-b from-red-50/25 via-white to-white';
+
+              const topBarColor = isFirst
+                ? 'bg-amber-400'
+                : isSecond
+                  ? 'bg-[#0F2942]'
+                  : 'bg-[#C81E1E]';
+
+              const badgeStyle = isFirst
+                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                : isSecond
+                  ? 'bg-[#0F2942] text-white'
+                  : 'bg-[#C81E1E] text-white';
+
+              const RankIcon = isFirst ? Crown : isSecond ? Medal : Award;
+              const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
+
+              const gapFromFirst =
+                idx === 0 || topThree[0].totalPoints <= 0
+                  ? 0
+                  : Math.max(0, Math.round((topThree[0].totalPoints - item.totalPoints) * 100) / 100);
+
+              const topSources = Object.entries(item.categoryTotals)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 2);
+
+              return (
+                <div
+                  key={item.member.id}
+                  onClick={() => openMemberDrawer(item.member.id)}
+                  className={`border rounded-xl overflow-hidden cursor-pointer hover:border-[#0F2942] transition-all flex flex-col justify-between ${orderClass} ${heightClass} ${cardStyle}`}
+                >
+                  <div>
+                    <div className={`h-1.5 w-full ${topBarColor}`} />
+
+                    <div className="p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeStyle}`}
+                        >
+                          <RankIcon className="w-3.5 h-3.5" />
+                          <span>
+                            #{item.rank} {rankText}
+                          </span>
+                        </span>
+
+                        {gapFromFirst > 0 ? (
+                          <span className="text-xs font-mono tabular-nums text-slate-500">
+                            -{formatPoints(gapFromFirst)} behind #1
+                          </span>
+                        ) : item.totalPoints > 0 ? (
+                          <span className="text-xs font-semibold text-amber-700">Leader</span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`${
+                              isFirst ? 'w-12 h-12 text-base' : 'w-10 h-10 text-xs'
+                            } rounded-xl flex items-center justify-center font-bold text-white shrink-0`}
+                            style={{ backgroundColor: item.member.avatarColor || '#0F2942' }}
+                          >
+                            {getInitials(item.member.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-base font-bold text-slate-900 truncate">
+                              {item.member.name}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">
+                              {item.member.role || 'Teammate'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`font-mono tabular-nums font-bold text-slate-900 ${
+                              isFirst ? 'text-3xl' : isSecond ? 'text-2xl' : 'text-xl'
+                            }`}
+                          >
+                            {formatPoints(item.totalPoints)}
+                          </span>
+                          <p className="text-[11px] text-slate-400 font-medium">pts</p>
+                        </div>
+                      </div>
+
+                      <div className="h-2 w-full bg-slate-100 rounded-sm overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            isFirst
+                              ? 'bg-amber-400'
+                              : isSecond
+                                ? 'bg-[#0F2942]'
+                                : 'bg-[#C81E1E]'
+                          }`}
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.max(
+                                item.totalPoints > 0 ? 8 : 0,
+                                (item.totalPoints / topPositiveScore) * 100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="px-5 py-3 border-t border-slate-100 bg-white/60 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 truncate text-slate-600">
+                      <span
+                        className={`font-mono tabular-nums font-semibold ${
+                          item.todayPoints > 0 ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        Today {item.todayPoints > 0 ? `+${formatPoints(item.todayPoints)}` : '0'}
+                      </span>
+                      {topSources.length > 0 && (
+                        <span className="text-slate-500">
+                          {' · '}
+                          {topSources
+                            .map(
+                              ([name, pts]) =>
+                                `${name.replace(/\s*Candidate$/i, '')} +${formatPoints(pts)}`
+                            )
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-[#0F2942] shrink-0">Breakdown →</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Join Prompt if signed in and not yet on the board */}
+      {!loading && isSignedIn && !isCurrentUserOnBoard && (
+        <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-slate-900">
+              Join the {formatShortMonthLabel(selectedMonth)} race
+            </p>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Add yourself to the roster so your points appear on the live podium and leaderboard.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleJoin}
+            disabled={joining}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0"
+          >
+            <UserPlus className="w-4 h-4 shrink-0" />
+            <span>{joining ? 'Joining...' : 'Join Leaderboard'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Search & View Toolbar */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-56">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find teammate..."
+              className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+            />
+          </div>
+
+          <div
+            role="group"
+            aria-label="Leaderboard view mode"
+            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('overall')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'overall'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Rankings
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('daily')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'daily'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>Day-Wise Grid</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <div className="inline-flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <select
+              aria-label="Sort leaderboard"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              className="text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
+            >
+              <option value="points_desc">Highest Points</option>
+              <option value="entries_desc">Most Updates</option>
+              <option value="name_asc">Name (A–Z)</option>
+            </select>
+          </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAddMember}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="w-3.5 h-3.5 shrink-0" />
+              <span>Add Teammate</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Full-Width Rankings / Day-Wise Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {loading ? (
+          <div className="divide-y divide-slate-100">
+            {[1, 2, 3, 4].map((skeleton) => (
+              <div key={skeleton} className="px-5 py-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-6 h-4 bg-slate-100 rounded animate-pulse" />
+                  <div className="w-8 h-8 bg-slate-100 rounded-lg animate-pulse" />
+                  <div className="w-32 h-4 bg-slate-100 rounded animate-pulse" />
+                </div>
+                <div className="w-20 h-4 bg-slate-100 rounded animate-pulse" />
+              </div>
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="p-12 text-center">
+            <Award className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+            <h3 className="text-base font-semibold text-slate-900">
+              {searchQuery ? 'No matching teammates' : 'No teammates on this board yet'}
+            </h3>
+            <p className="text-sm text-slate-600 mt-1 max-w-md mx-auto">
+              {searchQuery
+                ? 'Try clearing your search filter.'
+                : 'Sign in with your name and email to join the board and score points.'}
+            </p>
+            {isAdmin && !searchQuery && (
+              <div className="mt-5 flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={onOpenAddMember}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors whitespace-nowrap"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Add First Teammate</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : viewMode === 'overall' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                  <th className="py-3 pl-5 pr-3 w-14">Rank</th>
+                  <th className="py-3 px-3">Teammate</th>
+                  <th className="py-3 px-3 text-right">Today</th>
+                  <th className="py-3 px-3 text-right">Month Pts</th>
+                  <th className="py-3 pl-3 pr-5 text-right w-40">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {rows.map((row) => {
+                  const isSelected = selectedMemberId === row.member.id;
+                  const allowRowScore = canModifyMemberScore(row.member);
+                  const pct =
+                    row.totalPoints > 0
+                      ? Math.min(100, Math.max(4, (row.totalPoints / topPositiveScore) * 100))
+                      : 0;
+                  const isSelf =
+                    Boolean(currentAccountId) &&
+                    (row.member.linkedAccountId === currentAccountId ||
+                      row.member.id === `member-${currentAccountId}`);
+
+                  return (
+                    <tr
+                      key={row.member.id}
+                      onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-slate-100/80'
+                          : isSelf
+                            ? 'bg-slate-50/70 hover:bg-slate-100/60'
+                            : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <td className="py-3 pl-5 pr-3 font-mono tabular-nums text-xs font-bold">
+                        <span
+                          className={
+                            row.rank === 1 && row.totalPoints > 0
+                              ? 'text-amber-600'
+                              : row.rank === 2 && row.totalPoints > 0
+                                ? 'text-[#0F2942]'
+                                : row.rank === 3 && row.totalPoints > 0
+                                  ? 'text-[#C81E1E]'
+                                  : 'text-slate-400'
+                          }
+                        >
+                          #{row.rank}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0"
+                            style={{ backgroundColor: row.member.avatarColor || '#0F2942' }}
+                          >
+                            {getInitials(row.member.name)}
+                          </div>
+                          <div className="min-w-0 flex-1 max-w-md">
+                            <p className="font-semibold text-slate-900 truncate">
+                              {row.member.name}
+                              {isSelf && (
+                                <span className="ml-1.5 text-xs font-medium text-[#C81E1E]">
+                                  · You
+                                </span>
+                              )}
+                            </p>
+                            <div className="mt-1 flex items-center gap-2">
+                              <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
+                                <div
+                                  className={`h-full transition-all duration-300 ${
+                                    row.rank === 1
+                                      ? 'bg-amber-400'
+                                      : row.rank === 2
+                                        ? 'bg-[#0F2942]'
+                                        : row.rank === 3
+                                          ? 'bg-[#C81E1E]'
+                                          : 'bg-slate-400'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              {Object.keys(row.categoryTotals).length > 0 && (
+                                <span className="text-[11px] text-slate-500 truncate hidden sm:inline">
+                                  {Object.entries(row.categoryTotals)
+                                    .sort((a, b) => b[1] - a[1])
+                                    .slice(0, 2)
+                                    .map(
+                                      ([name, pts]) =>
+                                        `${name.replace(/\s*Candidate$/i, '')} +${formatPoints(pts)}`
+                                    )
+                                    .join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td
+                        className={`py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold ${
+                          row.todayPoints > 0
+                            ? 'text-emerald-700'
+                            : row.todayPoints < 0
+                              ? 'text-red-700'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {row.todayPoints !== 0
+                          ? row.todayPoints > 0
+                            ? `+${formatPoints(row.todayPoints)}`
+                            : formatPoints(row.todayPoints)
+                          : '0'}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
+                        {formatPoints(row.totalPoints)}
+                      </td>
+                      <td
+                        className="py-3 pl-3 pr-5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMemberDrawer(isSelected ? null : row.member.id)
+                            }
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                              isSelected
+                                ? 'bg-[#0F2942] text-white'
+                                : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
+                            }`}
+                          >
+                            Breakdown
+                          </button>
+                          {allowRowScore && (
+                            <button
+                              type="button"
+                              onClick={() => onQuickAddScore(row.member.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md transition-colors whitespace-nowrap shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Score</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                  <th className="py-3 pl-5 pr-3 w-14">Rank</th>
+                  <th className="py-3 px-3">Teammate</th>
+                  {activeDates.map((dk) => (
+                    <th key={dk} className="py-3 px-3 text-right whitespace-nowrap">
+                      {formatDateKeyLabel(dk, todayKey, yesterdayKey)}
+                    </th>
+                  ))}
+                  <th className="py-3 px-3 text-right">Month Pts</th>
+                  <th className="py-3 pl-3 pr-5 whitespace-nowrap">Last Updated</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {rows.map((row) => {
+                  const isSelected = selectedMemberId === row.member.id;
+                  return (
+                    <tr
+                      key={row.member.id}
+                      onClick={() =>
+                        openMemberDrawer(isSelected ? null : row.member.id)
+                      }
+                      className={`cursor-pointer transition-colors ${
+                        isSelected ? 'bg-slate-100/80' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <td className="py-2.5 pl-5 pr-3 font-mono tabular-nums text-xs font-semibold text-slate-600">
+                        #{row.rank}
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
+                        {row.member.name}
+                      </td>
+                      {activeDates.map((dk) => {
+                        const dayVal = row.dailyTotals[dk];
+                        return (
+                          <td
+                            key={dk}
+                            className={`py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap ${
+                              dayVal && dayVal > 0
+                                ? 'text-emerald-700 font-semibold'
+                                : dayVal && dayVal < 0
+                                  ? 'text-red-700 font-semibold'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {dayVal === undefined
+                              ? '—'
+                              : dayVal > 0
+                                ? `+${formatPoints(dayVal)}`
+                                : formatPoints(dayVal)}
+                          </td>
+                        );
+                      })}
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                        {formatPoints(row.totalPoints)}
+                      </td>
+                      <td className="py-2.5 pl-3 pr-5 text-xs text-slate-500 whitespace-nowrap">
+                        {formatUpdatedTimestamp(row.lastEntryAt)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Instant Slide-Over Score Breakdown Drawer */}
+      {inspectedMember && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${inspectedMember.member.name} score breakdown`}
+          className="fixed inset-0 z-40 flex justify-end bg-slate-900/35"
+          onClick={() => openMemberDrawer(null)}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl"
+          >
+            <div className="p-5 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-11 h-11 rounded-xl flex items-center justify-center text-sm font-bold text-white shrink-0"
+                  style={{ backgroundColor: inspectedMember.member.avatarColor || '#0F2942' }}
+                >
+                  {getInitials(inspectedMember.member.name)}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">
+                    {inspectedMember.member.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate">
+                    Rank #{inspectedMember.rank} · {formatShortMonthLabel(selectedMonth)}
+                    {inspectedMember.member.role ? ` · ${inspectedMember.member.role}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close score breakdown"
+                onClick={() => openMemberDrawer(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-slate-500">
+                    {formatShortMonthLabel(selectedMonth)} Total
+                  </p>
+                  <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                    {formatPoints(inspectedMember.totalPoints)} pts
+                  </p>
+                </div>
+                <div className="text-right text-xs text-slate-500">
+                  <p className="inline-flex items-center gap-1 font-medium text-slate-700">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    <span>{formatUpdatedTimestamp(inspectedMember.lastEntryAt)}</span>
+                  </p>
+                  <p className="mt-0.5 font-mono tabular-nums">
+                    Today{' '}
+                    {inspectedMember.todayPoints > 0
+                      ? `+${formatPoints(inspectedMember.todayPoints)}`
+                      : formatPoints(inspectedMember.todayPoints)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-700">Where Points Came From</p>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    {inspectedSources.length}{' '}
+                    {inspectedSources.length === 1 ? 'category' : 'categories'}
+                  </span>
+                </div>
+                {inspectedSources.length === 0 ? (
+                  <p className="text-xs text-slate-500">No point categories recorded yet.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {inspectedSources.map((src) => {
+                      const sharePct =
+                        inspectedMember.totalPoints > 0 && src.points > 0
+                          ? Math.min(
+                              100,
+                              Math.round((src.points / inspectedMember.totalPoints) * 100)
+                            )
+                          : 0;
+                      return (
+                        <div key={src.name} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-slate-800 truncate">
+                              {src.name}{' '}
+                              <span className="font-mono tabular-nums text-slate-400">
+                                ({src.qty}x)
+                              </span>
+                            </span>
+                            <span
+                              className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                src.points >= 0 ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                            >
+                              {src.points >= 0
+                                ? `+${formatPoints(src.points)}`
+                                : formatPoints(src.points)}{' '}
+                              <span className="text-slate-400 font-normal">({sharePct}%)</span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
+                            <div
+                              className="h-full bg-[#0F2942] transition-all duration-300"
+                              style={{ width: `${Math.max(src.points > 0 ? 4 : 0, sharePct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <p className="text-xs font-semibold text-slate-700">Day-Wise Totals</p>
+                {Object.keys(inspectedMember.dailyTotals).length === 0 ? (
+                  <p className="text-xs text-slate-500">No daily scores recorded this month.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {Object.entries(inspectedMember.dailyTotals)
+                      .sort((a, b) => b[0].localeCompare(a[0]))
+                      .map(([dk, pts]) => (
+                        <div key={dk} className="flex items-center justify-between text-xs">
+                          <span className="text-slate-700">
+                            {formatDateKeyLabel(dk, todayKey, yesterdayKey)} ({dk})
+                          </span>
+                          <span className="font-mono tabular-nums font-medium text-slate-900">
+                            {pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Every Score Entry ({inspectedEntries.length})
+                  </p>
+                  {canModifyMemberScore(inspectedMember.member) && (
+                    <button
+                      type="button"
+                      onClick={() => onQuickAddScore(inspectedMember.member.id)}
+                      className="text-xs font-semibold text-[#C81E1E] hover:text-[#A61717]"
+                    >
+                      + Add Score
+                    </button>
+                  )}
+                </div>
+                {inspectedEntries.length === 0 ? (
+                  <p className="text-xs text-slate-500">No entries this month.</p>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {inspectedEntries.map((entry) => {
+                      const ms = entry.createdAt?.toMillis?.() ?? 0;
+                      const editable = canEditEntry(entry);
+                      return (
+                        <li key={entry.id} className="py-2.5 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-slate-900 truncate">
+                              {entry.metricName}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`font-mono tabular-nums font-semibold ${
+                                  entry.totalPoints >= 0 ? 'text-emerald-700' : 'text-red-700'
+                                }`}
+                              >
+                                {entry.totalPoints >= 0
+                                  ? `+${formatPoints(entry.totalPoints)}`
+                                  : formatPoints(entry.totalPoints)}
+                              </span>
+                              {editable && (
+                                <>
+                                  <button
+                                    type="button"
+                                    aria-label="Edit score entry"
+                                    onClick={() => onEditEntry(entry)}
+                                    className="p-1 text-slate-400 hover:text-[#0F2942] rounded"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Delete score entry"
+                                    onClick={() => onDeleteEntry(entry.id)}
+                                    className="p-1 text-slate-400 hover:text-red-700 rounded"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-[11px] font-mono tabular-nums text-slate-500">
+                            {entry.basePoints} pts × {entry.multiplier}x ={' '}
+                            {entry.totalPoints >= 0
+                              ? `+${formatPoints(entry.totalPoints)}`
+                              : formatPoints(entry.totalPoints)}
+                          </p>
+                          {entry.note && <p className="text-slate-600 truncate">{entry.note}</p>}
+                          <p className="text-slate-400">
+                            {formatUpdatedTimestamp(ms)} · by {entry.submittedByName}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {isAdmin && (
+              <div className="p-4 border-t border-slate-200 bg-slate-50">
+                {!confirmRemoveMember ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRemoveMember(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Teammate from Board</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-red-800 font-medium">
+                      Remove {inspectedMember.member.name} and delete all their scores on this board?
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={removingMember}
+                        onClick={() => setConfirmRemoveMember(false)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={removingMember}
+                        onClick={handleRemoveInspectedMember}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                      >
+                        {removingMember ? 'Removing...' : 'Remove + Delete Scores'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+};

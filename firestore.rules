@@ -1,0 +1,242 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core validation primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    // Deterministic accountId for hello@rkhrm.com (regardless of display name)
+    function isScoreAdminAccountId(accountId) {
+      return accountId == 'acct-03e7a334817970f5dbb6893ef12e665e';
+    }
+
+    function isBoardActive(boardId) {
+      return exists(/databases/$(database)/documents/boards/$(boardId))
+        && get(/databases/$(database)/documents/boards/$(boardId)).data.status == 'active';
+    }
+
+    // Strict entity schema validators (no resource/existing references)
+    function isValidAccount(data) {
+      return data.keys().hasAll(['accountId', 'name', 'emailHash', 'department', 'joinedBoardIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['accountId', 'name', 'emailHash', 'department', 'joinedBoardIds', 'createdAt', 'updatedAt'])
+        && isValidId(data.accountId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.emailHash is string && data.emailHash.size() == 64 && data.emailHash.matches('^[a-f0-9]+$')
+        && data.department is string && data.department.size() <= 60
+        && data.joinedBoardIds is list && data.joinedBoardIds.size() <= 20
+        && (data.joinedBoardIds.size() == 0 || data.joinedBoardIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScoreBoard(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'scoringNotes', 'ownerId', 'ownerName', 'isShared', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'scoringNotes', 'scoringPolicy', 'ownerId', 'ownerName', 'isShared', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 300
+        && data.scoringNotes is string && data.scoringNotes.size() <= 1000
+        && (!('scoringPolicy' in data) || data.scoringPolicy in ['cumulative', 'stage_specific'])
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.isShared is bool
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardMetric(data) {
+      return data.keys().hasAll(['boardId', 'name', 'defaultPoints', 'multiplier', 'description', 'isShared', 'createdByAccountId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'name', 'defaultPoints', 'multiplier', 'description', 'isShared', 'createdByAccountId', 'createdAt', 'updatedAt'])
+        && isValidId(data.boardId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && isNum(data.defaultPoints) && data.defaultPoints >= -10000 && data.defaultPoints <= 10000
+        && isNum(data.multiplier) && data.multiplier > 0 && data.multiplier <= 100
+        && data.description is string && data.description.size() <= 200
+        && data.isShared is bool
+        && isValidId(data.createdByAccountId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardMember(data) {
+      return data.keys().hasAll(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.boardId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.role is string && data.role.size() <= 60
+        && data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20
+        && isValidId(data.addedByAccountId)
+        && data.linkedAccountId is string && data.linkedAccountId.size() <= 128
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScoreEntry(data) {
+      return data.keys().hasAll(['boardId', 'memberId', 'memberName', 'metricId', 'metricName', 'basePoints', 'multiplier', 'totalPoints', 'note', 'submittedByAccountId', 'submittedByName', 'lastEditedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'memberId', 'memberName', 'metricId', 'metricName', 'basePoints', 'multiplier', 'totalPoints', 'note', 'submittedByAccountId', 'submittedByName', 'lastEditedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.boardId)
+        && isValidId(data.memberId)
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
+        && isValidId(data.metricId)
+        && data.metricName is string && data.metricName.size() >= 1 && data.metricName.size() <= 60
+        && isNum(data.basePoints) && data.basePoints >= -10000 && data.basePoints <= 10000
+        && isNum(data.multiplier) && data.multiplier > 0 && data.multiplier <= 100
+        && isNum(data.totalPoints) && data.totalPoints >= -1000000 && data.totalPoints <= 1000000
+        && data.note is string && data.note.size() <= 240
+        && isValidId(data.submittedByAccountId)
+        && data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 80
+        && isValidId(data.lastEditedByAccountId)
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Email-hashed accounts (no plaintext email PII)
+    match /accounts/{accountId} {
+      allow get: if isValidId(accountId);
+      allow list: if false;
+      allow create: if isValidId(accountId)
+        && isValidAccount(incoming())
+        && incoming().accountId == accountId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(accountId)
+        && isValidAccount(incoming())
+        && incoming().accountId == existing().accountId
+        && incoming().emailHash == existing().emailHash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'joinedBoardIds', 'updatedAt']);
+      allow delete: if isValidId(accountId);
+    }
+
+    // Shareable team scoreboards (publicly viewable via link)
+    match /boards/{boardId} {
+      allow get: if isValidId(boardId);
+      allow list: if resource.data.isShared == true;
+      allow create: if isValidId(boardId)
+        && isValidScoreBoard(incoming())
+        && incoming().id == boardId
+        && incoming().isShared == true
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(boardId)
+        && isValidScoreBoard(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'active'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'scoringNotes', 'scoringPolicy', 'status', 'updatedAt']);
+      allow delete: if false;
+
+      // Scoring metrics / rules
+      match /metrics/{metricId} {
+        allow get: if isValidId(boardId) && isValidId(metricId);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidId(metricId)
+          && isValidBoardMetric(incoming())
+          && incoming().boardId == boardId
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId);
+        allow update: if isValidId(boardId)
+          && isValidId(metricId)
+          && isValidBoardMetric(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().createdByAccountId == existing().createdByAccountId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'defaultPoints', 'multiplier', 'description', 'updatedAt']);
+        allow delete: if isValidId(boardId) && isValidId(metricId) && isBoardActive(boardId);
+      }
+
+      // Team members tracked on the board
+      match /members/{memberId} {
+        allow get: if isValidId(boardId) && isValidId(memberId);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidId(memberId)
+          && isValidBoardMember(incoming())
+          && incoming().boardId == boardId
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId);
+        allow update: if isValidId(boardId)
+          && isValidId(memberId)
+          && isValidBoardMember(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().addedByAccountId == existing().addedByAccountId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'avatarColor', 'linkedAccountId', 'updatedAt']);
+        allow delete: if isValidId(boardId) && isValidId(memberId) && isBoardActive(boardId);
+      }
+
+      // Score log entries: regular teammates can only create/update their own scores;
+      // only hello@rkhrm.com (acct-03e7a334817970f5dbb6893ef12e665e) can create/update any teammate's score.
+      match /entries/{entryId} {
+        allow get: if isValidId(boardId) && isValidId(entryId);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidId(entryId)
+          && isValidScoreEntry(incoming())
+          && incoming().boardId == boardId
+          && incoming().isShared == true
+          && incoming().lastEditedByAccountId == incoming().submittedByAccountId
+          && (
+            isScoreAdminAccountId(incoming().submittedByAccountId)
+            || incoming().memberId == ('member-' + incoming().submittedByAccountId)
+          )
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && exists(/databases/$(database)/documents/boards/$(boardId)/members/$(incoming().memberId));
+        allow update: if isValidId(boardId)
+          && isValidId(entryId)
+          && isValidScoreEntry(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().submittedByAccountId == existing().submittedByAccountId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['basePoints', 'multiplier', 'totalPoints', 'note', 'metricId', 'metricName', 'lastEditedByAccountId', 'updatedAt'])
+          && (
+            isScoreAdminAccountId(incoming().lastEditedByAccountId)
+            || (
+              incoming().lastEditedByAccountId == existing().submittedByAccountId
+              && existing().memberId == ('member-' + existing().submittedByAccountId)
+            )
+          );
+        allow delete: if isValidId(boardId) && isValidId(entryId) && isBoardActive(boardId);
+      }
+    }
+  }
+}

@@ -1,0 +1,1074 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  Unsubscribe,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  AccountRecord,
+  AccountSession,
+  ALL_STARTER_METRICS,
+  BoardMember,
+  BoardMetric,
+  MEMBER_COLOR_PALETTE,
+  ScoreBoard,
+  ScoreEntry,
+  ScoringPolicy,
+  VALIDATION_LIMITS,
+} from '../types';
+
+const SESSION_STORAGE_KEY = 'pointledger_account_session_v1';
+
+export function sanitizeId(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9_\-]/g, '-')
+    .slice(0, VALIDATION_LIMITS.MAX_ID_LEN);
+  return cleaned || 'board-1';
+}
+
+export function generateId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  const ts = Date.now().toString(36);
+  return sanitizeId(`${prefix}-${ts}-${rand}`);
+}
+
+export function pickMemberColor(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return MEMBER_COLOR_PALETTE[Math.abs(hash) % MEMBER_COLOR_PALETTE.length];
+}
+
+function clampString(val: string, maxLen: number): string {
+  return val.trim().slice(0, maxLen);
+}
+
+function clampNumber(val: number, min: number, max: number): number {
+  if (!Number.isFinite(val)) return 0;
+  return Math.min(max, Math.max(min, val));
+}
+
+export async function hashEmail(email: string): Promise<string> {
+  const normalized = email.trim().toLowerCase();
+  const encoder = new TextEncoder();
+  const data = encoder.encode(normalized);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback deterministic 64-hex digest if SubtleCrypto unavailable
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const parts: string[] = [];
+  for (let round = 0; round < 8; round++) {
+    for (let i = 0; i < normalized.length; i++) {
+      h1 ^= normalized.charCodeAt(i) + round;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= h1 >>> 13;
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    parts.push((h1 >>> 0).toString(16).padStart(8, '0'));
+  }
+  return parts.join('').slice(0, 64);
+}
+
+export function loadStoredSession(): AccountSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AccountSession;
+    if (!parsed?.accountId || !parsed?.name || !parsed?.email) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredSession(session: AccountSession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function loginWithEmailAndName(params: {
+  name: string;
+  email: string;
+  department: string;
+  currentBoardId: string;
+}): Promise<AccountSession> {
+  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
+  const cleanDept = clampString(params.department, VALIDATION_LIMITS.MAX_DEPARTMENT_LEN);
+
+  if (!cleanName) throw new Error('Please enter your name.');
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  const emailHash = await hashEmail(cleanEmail);
+  const accountId = sanitizeId(`acct-${emailHash.slice(0, 32)}`);
+  const accountRef = doc(db, 'accounts', accountId);
+  const accountPath = `accounts/${accountId}`;
+
+  let existingAccount: AccountRecord | null = null;
+  try {
+    const snap = await getDoc(accountRef);
+    if (snap.exists()) {
+      existingAccount = snap.data() as AccountRecord;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, accountPath);
+  }
+
+  const joined = existingAccount?.joinedBoardIds ? [...existingAccount.joinedBoardIds] : [];
+  if (!joined.includes(params.currentBoardId)) {
+    joined.unshift(params.currentBoardId);
+  }
+  const boundedJoined = joined.slice(0, 20);
+
+  try {
+    if (existingAccount) {
+      await updateDoc(accountRef, {
+        name: cleanName,
+        department: cleanDept || existingAccount.department || '',
+        joinedBoardIds: boundedJoined,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(accountRef, {
+        accountId,
+        name: cleanName,
+        emailHash,
+        department: cleanDept,
+        joinedBoardIds: boundedJoined,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existingAccount ? OperationType.UPDATE : OperationType.CREATE,
+      accountPath
+    );
+  }
+
+  // Ensure the signed-in user is also listed or updated on the current board
+  const memberId = sanitizeId(`member-${accountId}`);
+  const memberRef = doc(db, 'boards', params.currentBoardId, 'members', memberId);
+  const memberPath = `boards/${params.currentBoardId}/members/${memberId}`;
+
+  try {
+    const memberSnap = await getDoc(memberRef);
+    if (memberSnap.exists()) {
+      await updateDoc(memberRef, {
+        name: cleanName,
+        role: cleanDept || (memberSnap.data()?.role as string) || '',
+        linkedAccountId: accountId,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(memberRef, {
+        boardId: params.currentBoardId,
+        name: cleanName,
+        role: cleanDept || 'Teammate',
+        avatarColor: pickMemberColor(cleanName),
+        addedByAccountId: accountId,
+        linkedAccountId: accountId,
+        isShared: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, memberPath);
+  }
+
+  const session: AccountSession = {
+    accountId,
+    name: cleanName,
+    email: cleanEmail,
+    department: cleanDept,
+  };
+  saveStoredSession(session);
+  return session;
+}
+
+export async function verifySessionExists(accountId: string): Promise<AccountRecord | null> {
+  const path = `accounts/${accountId}`;
+  try {
+    const snap = await getDoc(doc(db, 'accounts', accountId));
+    return snap.exists() ? (snap.data() as AccountRecord) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateAccountProfile(params: {
+  session: AccountSession;
+  name: string;
+  department: string;
+  currentBoardId: string;
+}): Promise<AccountSession> {
+  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  const cleanDept = clampString(params.department, VALIDATION_LIMITS.MAX_DEPARTMENT_LEN);
+  if (!cleanName) throw new Error('Name is required.');
+
+  const accountRef = doc(db, 'accounts', params.session.accountId);
+  try {
+    await updateDoc(accountRef, {
+      name: cleanName,
+      department: cleanDept,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `accounts/${params.session.accountId}`);
+  }
+
+  const memberId = sanitizeId(`member-${params.session.accountId}`);
+  const memberRef = doc(db, 'boards', params.currentBoardId, 'members', memberId);
+  try {
+    const snap = await getDoc(memberRef);
+    if (snap.exists()) {
+      await updateDoc(memberRef, {
+        name: cleanName,
+        role: cleanDept || 'Teammate',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `boards/${params.currentBoardId}/members/${memberId}`);
+  }
+
+  const updated: AccountSession = {
+    ...params.session,
+    name: cleanName,
+    department: cleanDept,
+  };
+  saveStoredSession(updated);
+  return updated;
+}
+
+export async function deleteAccountAndAllData(params: {
+  accountId: string;
+  currentBoardId: string;
+}): Promise<void> {
+  const accountPath = `accounts/${params.accountId}`;
+  let joinedBoardIds: string[] = [];
+
+  try {
+    const snap = await getDoc(doc(db, 'accounts', params.accountId));
+    if (snap.exists()) {
+      const data = snap.data() as AccountRecord;
+      joinedBoardIds = Array.isArray(data.joinedBoardIds) ? data.joinedBoardIds : [];
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, accountPath);
+  }
+
+  const boardIdsToClean = Array.from(new Set([params.currentBoardId, ...joinedBoardIds]));
+
+  for (const bId of boardIdsToClean) {
+    const membersPath = `boards/${bId}/members`;
+    const entriesPath = `boards/${bId}/entries`;
+
+    let memberDocs: Array<{ id: string; linkedAccountId?: string }> = [];
+    let entryDocs: Array<{ id: string; memberId?: string; submittedByAccountId?: string }> = [];
+
+    try {
+      const [mSnap, eSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'boards', bId, 'members'),
+            where('boardId', '==', bId),
+            where('isShared', '==', true)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'boards', bId, 'entries'),
+            where('boardId', '==', bId),
+            where('isShared', '==', true)
+          )
+        ),
+      ]);
+      memberDocs = mSnap.docs.map((d) => ({
+        id: d.id,
+        linkedAccountId: (d.data() as BoardMember).linkedAccountId,
+      }));
+      entryDocs = eSnap.docs.map((d) => ({
+        id: d.id,
+        memberId: (d.data() as ScoreEntry).memberId,
+        submittedByAccountId: (d.data() as ScoreEntry).submittedByAccountId,
+      }));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `${membersPath} / ${entriesPath}`);
+    }
+
+    const myMemberIds = new Set(
+      memberDocs
+        .filter(
+          (m) =>
+            m.linkedAccountId === params.accountId ||
+            m.id === sanitizeId(`member-${params.accountId}`)
+        )
+        .map((m) => m.id)
+    );
+
+    const refsToDelete = [
+      ...entryDocs
+        .filter(
+          (e) =>
+            (e.memberId && myMemberIds.has(e.memberId)) ||
+            e.submittedByAccountId === params.accountId
+        )
+        .map((e) => doc(db, 'boards', bId, 'entries', e.id)),
+      ...Array.from(myMemberIds).map((mId) => doc(db, 'boards', bId, 'members', mId)),
+    ];
+
+    // Commit deletions in batches of 400
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const slice = refsToDelete.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const ref of slice) {
+        batch.delete(ref);
+      }
+      try {
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, entriesPath);
+      }
+    }
+  }
+
+  try {
+    await deleteDoc(doc(db, 'accounts', params.accountId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, accountPath);
+  }
+
+  saveStoredSession(null);
+}
+
+const STARTER_METRICS = ALL_STARTER_METRICS.map((item) => ({
+  id: item.id,
+  name: item.name,
+  defaultPoints: item.points,
+  multiplier: 1,
+  description: item.description,
+}));
+
+export async function ensureBoardInitialized(
+  rawBoardId: string,
+  actorAccountId: string,
+  actorName: string
+): Promise<string> {
+  const boardId = sanitizeId(rawBoardId);
+  const boardRef = doc(db, 'boards', boardId);
+  const boardPath = `boards/${boardId}`;
+
+  let exists = false;
+  try {
+    const snap = await getDoc(boardRef);
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, boardPath);
+  }
+
+  if (!exists) {
+    const cleanOwnerName =
+      clampString(actorName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) || 'RK HR Management';
+    const boardTitle = boardId === 'team-main' ? 'RK HR Team Scoreboard' : `Board ${boardId}`;
+
+    try {
+      await setDoc(boardRef, {
+        id: boardId,
+        name: boardTitle,
+        description:
+          'Building high-performing teams together — transparent monthly milestones, daily updates, and shared ownership.',
+        scoringNotes:
+          'Stages: CV Shortlisted (5), Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
+        scoringPolicy: 'cumulative',
+        ownerId: sanitizeId(actorAccountId || 'system-workspace'),
+        ownerName: cleanOwnerName,
+        isShared: true,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, boardPath);
+    }
+
+    try {
+      const batch = writeBatch(db);
+      for (const m of STARTER_METRICS) {
+        const mRef = doc(db, 'boards', boardId, 'metrics', m.id);
+        batch.set(mRef, {
+          boardId,
+          name: m.name,
+          defaultPoints: m.defaultPoints,
+          multiplier: m.multiplier,
+          description: m.description,
+          isShared: true,
+          createdByAccountId: sanitizeId(actorAccountId || 'system-workspace'),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `boards/${boardId}/metrics`);
+    }
+  }
+
+  return boardId;
+}
+
+export async function createNewBoard(params: {
+  name: string;
+  description: string;
+  accountId: string;
+  userName: string;
+  userDepartment: string;
+}): Promise<string> {
+  const boardId = generateId('board');
+  const boardRef = doc(db, 'boards', boardId);
+  const cleanName =
+    clampString(params.name, VALIDATION_LIMITS.MAX_BOARD_NAME_LEN) || 'New Team Board';
+  const cleanDesc = clampString(params.description, VALIDATION_LIMITS.MAX_BOARD_DESC_LEN);
+  const cleanOwner =
+    clampString(params.userName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) || 'Team Member';
+
+  try {
+    await setDoc(boardRef, {
+      id: boardId,
+      name: cleanName,
+      description: cleanDesc || 'Shared team point leaderboard.',
+      scoringNotes:
+        'Stages: CV Shortlisted (5), Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
+      scoringPolicy: 'cumulative',
+      ownerId: params.accountId,
+      ownerName: cleanOwner,
+      isShared: true,
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `boards/${boardId}`);
+  }
+
+  try {
+    const batch = writeBatch(db);
+    for (const m of STARTER_METRICS) {
+      const mRef = doc(db, 'boards', boardId, 'metrics', m.id);
+      batch.set(mRef, {
+        boardId,
+        name: m.name,
+        defaultPoints: m.defaultPoints,
+        multiplier: m.multiplier,
+        description: m.description,
+        isShared: true,
+        createdByAccountId: params.accountId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const memberId = sanitizeId(`member-${params.accountId}`);
+    batch.set(doc(db, 'boards', boardId, 'members', memberId), {
+      boardId,
+      name: cleanOwner,
+      role: clampString(params.userDepartment || 'Board Owner', VALIDATION_LIMITS.MAX_ROLE_LEN),
+      avatarColor: pickMemberColor(cleanOwner),
+      addedByAccountId: params.accountId,
+      linkedAccountId: params.accountId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `boards/${boardId}/metrics`);
+  }
+
+  // Track board in account joinedBoardIds
+  try {
+    const accSnap = await getDoc(doc(db, 'accounts', params.accountId));
+    if (accSnap.exists()) {
+      const existingJoined = (accSnap.data() as AccountRecord).joinedBoardIds || [];
+      if (!existingJoined.includes(boardId)) {
+        await updateDoc(doc(db, 'accounts', params.accountId), {
+          joinedBoardIds: [boardId, ...existingJoined].slice(0, 20),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-critical if account doc update fails
+  }
+
+  return boardId;
+}
+
+export function subscribeToBoard(
+  boardId: string,
+  onData: (board: ScoreBoard | null) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `boards/${boardId}`;
+  return onSnapshot(
+    doc(db, 'boards', boardId),
+    (snap) => {
+      if (snap.exists()) {
+        onData({ ...(snap.data() as Omit<ScoreBoard, 'id'>), id: snap.id });
+      } else {
+        onData(null);
+      }
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToSharedBoards(
+  onData: (boards: ScoreBoard[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'boards';
+  const q = query(collection(db, 'boards'), where('isShared', '==', true));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<ScoreBoard, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToMetrics(
+  boardId: string,
+  onData: (metrics: BoardMetric[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `boards/${boardId}/metrics`;
+  const q = query(
+    collection(db, 'boards', boardId, 'metrics'),
+    where('boardId', '==', boardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<BoardMetric, 'id'>), id: d.id }));
+      list.sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToMembers(
+  boardId: string,
+  onData: (members: BoardMember[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `boards/${boardId}/members`;
+  const q = query(
+    collection(db, 'boards', boardId, 'members'),
+    where('boardId', '==', boardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<BoardMember, 'id'>), id: d.id }));
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToEntries(
+  boardId: string,
+  onData: (entries: ScoreEntry[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `boards/${boardId}/entries`;
+  const q = query(
+    collection(db, 'boards', boardId, 'entries'),
+    where('boardId', '==', boardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<ScoreEntry, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export async function addBoardMember(params: {
+  boardId: string;
+  name: string;
+  role: string;
+  addedByAccountId: string;
+  linkedAccountId?: string;
+  avatarColor?: string;
+}): Promise<BoardMember> {
+  const memberId = params.linkedAccountId
+    ? sanitizeId(`member-${params.linkedAccountId}`)
+    : generateId('member');
+  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  const cleanRole = clampString(params.role, VALIDATION_LIMITS.MAX_ROLE_LEN);
+  const avatarColor = params.avatarColor || pickMemberColor(cleanName);
+
+  if (!cleanName) {
+    throw new Error('Member name is required.');
+  }
+
+  const path = `boards/${params.boardId}/members/${memberId}`;
+  const payload = {
+    boardId: params.boardId,
+    name: cleanName,
+    role: cleanRole,
+    avatarColor,
+    addedByAccountId: params.addedByAccountId,
+    linkedAccountId: params.linkedAccountId ?? '',
+    isShared: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'boards', params.boardId, 'members', memberId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  return {
+    id: memberId,
+    boardId: params.boardId,
+    name: cleanName,
+    role: cleanRole,
+    avatarColor,
+    addedByAccountId: params.addedByAccountId,
+    linkedAccountId: params.linkedAccountId ?? '',
+    isShared: true,
+    createdAt: null as unknown as BoardMember['createdAt'],
+    updatedAt: null as unknown as BoardMember['updatedAt'],
+  };
+}
+
+export async function deleteBoardMember(boardId: string, memberId: string): Promise<void> {
+  const entriesPath = `boards/${boardId}/entries`;
+  let entryIdsToDelete: string[] = [];
+
+  try {
+    const eSnap = await getDocs(
+      query(
+        collection(db, 'boards', boardId, 'entries'),
+        where('boardId', '==', boardId),
+        where('isShared', '==', true)
+      )
+    );
+    entryIdsToDelete = eSnap.docs
+      .filter((d) => (d.data() as ScoreEntry).memberId === memberId)
+      .map((d) => d.id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, entriesPath);
+  }
+
+  const refsToDelete = [
+    ...entryIdsToDelete.map((eId) => doc(db, 'boards', boardId, 'entries', eId)),
+    doc(db, 'boards', boardId, 'members', memberId),
+  ];
+
+  for (let i = 0; i < refsToDelete.length; i += 400) {
+    const slice = refsToDelete.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const ref of slice) {
+      batch.delete(ref);
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `boards/${boardId}/members/${memberId}`);
+    }
+  }
+}
+
+export async function logScoreEntry(params: {
+  boardId: string;
+  memberId: string;
+  memberName: string;
+  metricId: string;
+  metricName: string;
+  basePoints: number;
+  multiplier: number;
+  note: string;
+  submittedByAccountId: string;
+  submittedByName: string;
+}): Promise<void> {
+  const entryId = generateId('score');
+  const basePoints = clampNumber(
+    params.basePoints,
+    VALIDATION_LIMITS.MIN_BASE_POINTS,
+    VALIDATION_LIMITS.MAX_BASE_POINTS
+  );
+  const multiplier = clampNumber(
+    params.multiplier,
+    VALIDATION_LIMITS.MIN_MULTIPLIER,
+    VALIDATION_LIMITS.MAX_MULTIPLIER
+  );
+  const totalPoints = clampNumber(
+    Math.round(basePoints * multiplier * 100) / 100,
+    VALIDATION_LIMITS.MIN_TOTAL_POINTS,
+    VALIDATION_LIMITS.MAX_TOTAL_POINTS
+  );
+
+  const path = `boards/${params.boardId}/entries/${entryId}`;
+  try {
+    await setDoc(doc(db, 'boards', params.boardId, 'entries', entryId), {
+      boardId: params.boardId,
+      memberId: params.memberId,
+      memberName:
+        clampString(params.memberName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) || 'Member',
+      metricId: sanitizeId(params.metricId),
+      metricName:
+        clampString(params.metricName, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN) || 'Score',
+      basePoints,
+      multiplier,
+      totalPoints,
+      note: clampString(params.note, VALIDATION_LIMITS.MAX_NOTE_LEN),
+      submittedByAccountId: params.submittedByAccountId,
+      submittedByName:
+        clampString(params.submittedByName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) || 'Teammate',
+      lastEditedByAccountId: params.submittedByAccountId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function logScoreBatch(params: {
+  boardId: string;
+  memberId: string;
+  memberName: string;
+  items: Array<{
+    metricId: string;
+    metricName: string;
+    basePoints: number;
+    multiplier: number;
+    note: string;
+  }>;
+  submittedByAccountId: string;
+  submittedByName: string;
+}): Promise<void> {
+  if (params.items.length === 0) return;
+
+  const cleanMemberName =
+    clampString(params.memberName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) || 'Member';
+  const cleanSubmittedBy =
+    clampString(params.submittedByName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) || 'Teammate';
+
+  const batch = writeBatch(db);
+  for (const item of params.items) {
+    const entryId = generateId('score');
+    const basePoints = clampNumber(
+      item.basePoints,
+      VALIDATION_LIMITS.MIN_BASE_POINTS,
+      VALIDATION_LIMITS.MAX_BASE_POINTS
+    );
+    const multiplier = clampNumber(
+      item.multiplier,
+      VALIDATION_LIMITS.MIN_MULTIPLIER,
+      VALIDATION_LIMITS.MAX_MULTIPLIER
+    );
+    const totalPoints = clampNumber(
+      Math.round(basePoints * multiplier * 100) / 100,
+      VALIDATION_LIMITS.MIN_TOTAL_POINTS,
+      VALIDATION_LIMITS.MAX_TOTAL_POINTS
+    );
+
+    batch.set(doc(db, 'boards', params.boardId, 'entries', entryId), {
+      boardId: params.boardId,
+      memberId: params.memberId,
+      memberName: cleanMemberName,
+      metricId: sanitizeId(item.metricId),
+      metricName:
+        clampString(item.metricName, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN) || 'Score',
+      basePoints,
+      multiplier,
+      totalPoints,
+      note: clampString(item.note, VALIDATION_LIMITS.MAX_NOTE_LEN),
+      submittedByAccountId: params.submittedByAccountId,
+      submittedByName: cleanSubmittedBy,
+      lastEditedByAccountId: params.submittedByAccountId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const path = `boards/${params.boardId}/entries`;
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateScoreEntry(params: {
+  boardId: string;
+  entryId: string;
+  metricId: string;
+  metricName: string;
+  basePoints: number;
+  multiplier: number;
+  note: string;
+  editedByAccountId: string;
+}): Promise<void> {
+  const basePoints = clampNumber(
+    params.basePoints,
+    VALIDATION_LIMITS.MIN_BASE_POINTS,
+    VALIDATION_LIMITS.MAX_BASE_POINTS
+  );
+  const multiplier = clampNumber(
+    params.multiplier,
+    VALIDATION_LIMITS.MIN_MULTIPLIER,
+    VALIDATION_LIMITS.MAX_MULTIPLIER
+  );
+  const totalPoints = clampNumber(
+    Math.round(basePoints * multiplier * 100) / 100,
+    VALIDATION_LIMITS.MIN_TOTAL_POINTS,
+    VALIDATION_LIMITS.MAX_TOTAL_POINTS
+  );
+
+  const path = `boards/${params.boardId}/entries/${params.entryId}`;
+  try {
+    await updateDoc(doc(db, 'boards', params.boardId, 'entries', params.entryId), {
+      metricId: sanitizeId(params.metricId),
+      metricName:
+        clampString(params.metricName, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN) || 'Score',
+      basePoints,
+      multiplier,
+      totalPoints,
+      note: clampString(params.note, VALIDATION_LIMITS.MAX_NOTE_LEN),
+      lastEditedByAccountId: params.editedByAccountId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteScoreEntry(boardId: string, entryId: string): Promise<void> {
+  const path = `boards/${boardId}/entries/${entryId}`;
+  try {
+    await deleteDoc(doc(db, 'boards', boardId, 'entries', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function addBoardMetric(params: {
+  boardId: string;
+  name: string;
+  defaultPoints: number;
+  multiplier: number;
+  description: string;
+  createdByAccountId: string;
+}): Promise<void> {
+  const metricId = generateId('metric');
+  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN);
+  if (!cleanName) throw new Error('Rule name is required.');
+
+  const path = `boards/${params.boardId}/metrics/${metricId}`;
+  try {
+    await setDoc(doc(db, 'boards', params.boardId, 'metrics', metricId), {
+      boardId: params.boardId,
+      name: cleanName,
+      defaultPoints: clampNumber(
+        params.defaultPoints,
+        VALIDATION_LIMITS.MIN_BASE_POINTS,
+        VALIDATION_LIMITS.MAX_BASE_POINTS
+      ),
+      multiplier: clampNumber(
+        params.multiplier,
+        VALIDATION_LIMITS.MIN_MULTIPLIER,
+        VALIDATION_LIMITS.MAX_MULTIPLIER
+      ),
+      description: clampString(params.description, VALIDATION_LIMITS.MAX_METRIC_DESC_LEN),
+      isShared: true,
+      createdByAccountId: params.createdByAccountId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBoardMetric(params: {
+  boardId: string;
+  metricId: string;
+  name: string;
+  defaultPoints: number;
+  multiplier: number;
+  description: string;
+}): Promise<void> {
+  const path = `boards/${params.boardId}/metrics/${params.metricId}`;
+  try {
+    await updateDoc(doc(db, 'boards', params.boardId, 'metrics', params.metricId), {
+      name: clampString(params.name, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN),
+      defaultPoints: clampNumber(
+        params.defaultPoints,
+        VALIDATION_LIMITS.MIN_BASE_POINTS,
+        VALIDATION_LIMITS.MAX_BASE_POINTS
+      ),
+      multiplier: clampNumber(
+        params.multiplier,
+        VALIDATION_LIMITS.MIN_MULTIPLIER,
+        VALIDATION_LIMITS.MAX_MULTIPLIER
+      ),
+      description: clampString(params.description, VALIDATION_LIMITS.MAX_METRIC_DESC_LEN),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBoardMetric(boardId: string, metricId: string): Promise<void> {
+  const path = `boards/${boardId}/metrics/${metricId}`;
+  try {
+    await deleteDoc(doc(db, 'boards', boardId, 'metrics', metricId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function applyRecruitmentStagePresets(params: {
+  boardId: string;
+  existingMetrics: BoardMetric[];
+  actorAccountId: string;
+}): Promise<void> {
+  const path = `boards/${params.boardId}/metrics`;
+  try {
+    const batch = writeBatch(db);
+    const existingById = new Map(params.existingMetrics.map((m) => [m.id, m]));
+    for (const m of STARTER_METRICS) {
+      const existingByName = params.existingMetrics.find(
+        (ex) => ex.id === m.id || ex.name.trim().toLowerCase() === m.name.trim().toLowerCase()
+      );
+      const targetId = existingByName ? existingByName.id : m.id;
+      const existsAlready = existingById.has(targetId) || Boolean(existingByName);
+      if (existsAlready) {
+        batch.update(doc(db, 'boards', params.boardId, 'metrics', targetId), {
+          name: m.name,
+          defaultPoints: m.defaultPoints,
+          multiplier: m.multiplier,
+          description: m.description,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(doc(db, 'boards', params.boardId, 'metrics', targetId), {
+          boardId: params.boardId,
+          name: m.name,
+          defaultPoints: m.defaultPoints,
+          multiplier: m.multiplier,
+          description: m.description,
+          isShared: true,
+          createdByAccountId: sanitizeId(params.actorAccountId || 'system-workspace'),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateBoardDetails(params: {
+  boardId: string;
+  name: string;
+  description: string;
+  scoringNotes: string;
+  scoringPolicy?: ScoringPolicy;
+}): Promise<void> {
+  const path = `boards/${params.boardId}`;
+  const updates: Record<string, unknown> = {
+    name: clampString(params.name, VALIDATION_LIMITS.MAX_BOARD_NAME_LEN) || 'RK HR Team Scoreboard',
+    description: clampString(params.description, VALIDATION_LIMITS.MAX_BOARD_DESC_LEN),
+    scoringNotes: clampString(params.scoringNotes, VALIDATION_LIMITS.MAX_SCORING_NOTES_LEN),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.scoringPolicy) {
+    updates.scoringPolicy = params.scoringPolicy;
+  }
+  try {
+    await updateDoc(doc(db, 'boards', params.boardId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}

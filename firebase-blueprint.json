@@ -1,0 +1,320 @@
+{
+  "entities": {
+    "Account": {
+      "title": "Account",
+      "description": "Email-hashed user account profile without storing plaintext email PII in Firestore.",
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "department": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "joinedBoardIds": {
+          "type": "array",
+          "description": "Bounded list of board IDs the account has joined (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["accountId", "name", "emailHash", "department", "joinedBoardIds", "createdAt", "updatedAt"]
+    },
+    "ScoreBoard": {
+      "title": "ScoreBoard",
+      "description": "A shareable team scoreboard container readable publicly via link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "scoringNotes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "scoringPolicy": {
+          "type": "string",
+          "enum": ["cumulative", "stage_specific"],
+          "description": "Defines whether multi-stage candidate milestones sum cumulatively or count only the highest achieved stage."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "description", "scoringNotes", "ownerId", "ownerName", "isShared", "status", "createdAt", "updatedAt"]
+    },
+    "BoardMetric": {
+      "title": "BoardMetric",
+      "description": "A scoring category/rule inside a scoreboard.",
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "defaultPoints": {
+          "type": "number"
+        },
+        "multiplier": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["boardId", "name", "defaultPoints", "multiplier", "description", "isShared", "createdByAccountId", "createdAt", "updatedAt"]
+    },
+    "BoardMember": {
+      "title": "BoardMember",
+      "description": "A team participant tracked on a scoreboard (no PII stored).",
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "addedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "linkedAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["boardId", "name", "role", "avatarColor", "addedByAccountId", "linkedAccountId", "isShared", "createdAt", "updatedAt"]
+    },
+    "ScoreEntry": {
+      "title": "ScoreEntry",
+      "description": "A real-time point transaction logged for a team member.",
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "metricId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "metricName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "basePoints": {
+          "type": "number"
+        },
+        "multiplier": {
+          "type": "number"
+        },
+        "totalPoints": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "submittedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "submittedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lastEditedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "boardId",
+        "memberId",
+        "memberName",
+        "metricId",
+        "metricName",
+        "basePoints",
+        "multiplier",
+        "totalPoints",
+        "note",
+        "submittedByAccountId",
+        "submittedByName",
+        "lastEditedByAccountId",
+        "isShared",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "Email-hashed user account records (no plaintext email PII stored)."
+    },
+    "/boards/{boardId}": {
+      "schema": { "$ref": "#/entities/ScoreBoard" },
+      "description": "Publicly readable shareable team scoreboards."
+    },
+    "/boards/{boardId}/metrics/{metricId}": {
+      "schema": { "$ref": "#/entities/BoardMetric" },
+      "description": "Scoring categories and point mechanics for a board."
+    },
+    "/boards/{boardId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/BoardMember" },
+      "description": "Participants on a board's leaderboard."
+    },
+    "/boards/{boardId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/ScoreEntry" },
+      "description": "Real-time score log entries for a board."
+    }
+  }
+}
