@@ -145,7 +145,7 @@ export function calculateItemizedBundle(params: {
   quantities: Record<string, string | number>;
   stages: RecruitmentStageDef[];
   sources: RecruitmentStageDef[];
-  googleReview: RecruitmentStageDef;
+  googleReview?: RecruitmentStageDef | null;
   policy: ScoringPolicy;
 }): {
   lines: ItemizedBundleLine[];
@@ -186,8 +186,12 @@ export function calculateItemizedBundle(params: {
     skippedStageCount = rawStageLines.length - 1;
   }
 
+  const otherItems = params.googleReview
+    ? [...params.sources, params.googleReview]
+    : [...params.sources];
+
   const otherLines: ItemizedBundleLine[] = [];
-  for (const item of [...params.sources, params.googleReview]) {
+  for (const item of otherItems) {
     const qty = parseQty(params.quantities[item.id]);
     if (qty > 0) {
       otherLines.push({

@@ -43,10 +43,10 @@ interface QuickScoreStripProps {
   onOpenCustomScore: (memberId?: string) => void;
 }
 
-function resolveDefFromMetrics(
+function findMetricDef(
   def: RecruitmentStageDef,
   metrics: BoardMetric[]
-): RecruitmentStageDef {
+): RecruitmentStageDef | null {
   const matched = metrics.find(
     (m) =>
       m.id === def.id ||
@@ -54,12 +54,12 @@ function resolveDefFromMetrics(
   );
   return matched
     ? {
-        id: def.id,
+        id: matched.id,
         name: matched.name,
         points: Math.round(matched.defaultPoints * matched.multiplier * 100) / 100,
         description: matched.description || def.description,
       }
-    : def;
+    : null;
 }
 
 export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
@@ -85,17 +85,23 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
     : members.find((m) => m.id === ownMemberId || m.linkedAccountId === currentAccountId);
 
   const activeStages = useMemo(
-    () => RECRUITMENT_STAGES.map((s) => resolveDefFromMetrics(s, metrics)),
+    () =>
+      RECRUITMENT_STAGES.map((s) => findMetricDef(s, metrics)).filter(
+        (item): item is RecruitmentStageDef => item !== null
+      ),
     [metrics]
   );
 
   const activeSources = useMemo(
-    () => CANDIDATE_SOURCES.map((s) => resolveDefFromMetrics(s, metrics)),
+    () =>
+      CANDIDATE_SOURCES.map((s) => findMetricDef(s, metrics)).filter(
+        (item): item is RecruitmentStageDef => item !== null
+      ),
     [metrics]
   );
 
   const activeGoogleReview = useMemo(
-    () => resolveDefFromMetrics(GOOGLE_REVIEW_BONUS, metrics),
+    () => findMetricDef(GOOGLE_REVIEW_BONUS, metrics),
     [metrics]
   );
 
@@ -203,7 +209,15 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
           </div>
           <p className="text-xs text-slate-600 truncate">
             <span className="font-semibold text-slate-900">Score rules:</span>{' '}
-            Stages 5–30 · Naukri 30 · Shine 50 · LinkedIn 70 · Google Review 5
+            {metrics.length > 0
+              ? metrics
+                  .slice(0, 5)
+                  .map((m) => {
+                    const net = Math.round(m.defaultPoints * m.multiplier * 100) / 100;
+                    return `${m.name.replace(/\s*Candidate$/i, '')} ${net >= 0 ? `+${net}` : net}`;
+                  })
+                  .join(' · ')
+              : 'Sign in with your name and email to view and log points.'}
           </p>
         </div>
         <button
@@ -361,16 +375,21 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-2.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          {activeStages.map((stage) => renderCard(stage, stage.name, 'navy'))}
-        </div>
+        {activeStages.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {activeStages.map((stage) => renderCard(stage, stage.name, 'navy'))}
+          </div>
+        )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          {activeSources.map((src) =>
-            renderCard(src, src.name.replace(/\s*Candidate$/i, ''), 'crimson')
-          )}
-          {renderCard(activeGoogleReview, activeGoogleReview.name, 'amber', true)}
-        </div>
+        {(activeSources.length > 0 || activeGoogleReview) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {activeSources.map((src) =>
+              renderCard(src, src.name.replace(/\s*Candidate$/i, ''), 'crimson')
+            )}
+            {activeGoogleReview &&
+              renderCard(activeGoogleReview, activeGoogleReview.name, 'amber', true)}
+          </div>
+        )}
 
         {positiveCustomMetrics.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -386,20 +405,24 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => applyStagePreset([activeStages[0].id, activeStages[1].id])}
-              className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
-            >
-              +1 Shortlist &amp; Interview
-            </button>
-            <button
-              type="button"
-              onClick={() => applyStagePreset(activeStages.map((s) => s.id))}
-              className="px-2.5 py-1 text-xs font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
-            >
-              +1 All Stages
-            </button>
+            {activeStages.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => applyStagePreset([activeStages[0].id, activeStages[1].id])}
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+              >
+                +1 {activeStages[0].name.split(' ')[0]} &amp; {activeStages[1].name.split(' ')[0]}
+              </button>
+            )}
+            {activeStages.length >= 1 && (
+              <button
+                type="button"
+                onClick={() => applyStagePreset(activeStages.map((s) => s.id))}
+                className="px-2.5 py-1 text-xs font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+              >
+                +1 All Stages
+              </button>
+            )}
             {bundle.hasSelection && (
               <button
                 type="button"

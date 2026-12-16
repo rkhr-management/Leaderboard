@@ -70,10 +70,10 @@ interface ScoreLoggerPanelProps {
 const QUICK_MULTIPLIERS = [0.5, 1, 1.5, 2, 3, 5];
 type LoggerMode = 'stages' | 'custom';
 
-function resolveDefFromMetrics(
+function findMetricDef(
   def: RecruitmentStageDef,
   metrics: BoardMetric[]
-): RecruitmentStageDef {
+): RecruitmentStageDef | null {
   const matched = metrics.find(
     (m) =>
       m.id === def.id ||
@@ -81,12 +81,12 @@ function resolveDefFromMetrics(
   );
   return matched
     ? {
-        id: def.id,
+        id: matched.id,
         name: matched.name,
         points: Math.round(matched.defaultPoints * matched.multiplier * 100) / 100,
         description: matched.description || def.description,
       }
-    : def;
+    : null;
 }
 
 export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
@@ -151,17 +151,23 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const activeStages = useMemo(
-    () => RECRUITMENT_STAGES.map((s) => resolveDefFromMetrics(s, metrics)),
+    () =>
+      RECRUITMENT_STAGES.map((s) => findMetricDef(s, metrics)).filter(
+        (item): item is RecruitmentStageDef => item !== null
+      ),
     [metrics]
   );
 
   const activeSources = useMemo(
-    () => CANDIDATE_SOURCES.map((s) => resolveDefFromMetrics(s, metrics)),
+    () =>
+      CANDIDATE_SOURCES.map((s) => findMetricDef(s, metrics)).filter(
+        (item): item is RecruitmentStageDef => item !== null
+      ),
     [metrics]
   );
 
   const activeGoogleReview = useMemo(
-    () => resolveDefFromMetrics(GOOGLE_REVIEW_BONUS, metrics),
+    () => findMetricDef(GOOGLE_REVIEW_BONUS, metrics),
     [metrics]
   );
 
@@ -194,31 +200,7 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
     [activeGoogleReview, activeSources, activeStages, customMetrics, quantities, scoringPolicy]
   );
 
-  const availableSingleMetrics: BoardMetric[] = useMemo(() => {
-    const combined = [...metrics];
-    for (const def of ALL_STARTER_METRICS) {
-      const exists = combined.some(
-        (m) =>
-          m.id === def.id ||
-          m.name.trim().toLowerCase() === def.name.trim().toLowerCase()
-      );
-      if (!exists) {
-        combined.push({
-          id: def.id,
-          boardId: '',
-          name: def.name,
-          defaultPoints: def.points,
-          multiplier: 1,
-          description: def.description,
-          isShared: true,
-          createdByAccountId: '',
-          createdAt: null as unknown as BoardMetric['createdAt'],
-          updatedAt: null as unknown as BoardMetric['updatedAt'],
-        });
-      }
-    }
-    return combined;
-  }, [metrics]);
+  const availableSingleMetrics: BoardMetric[] = useMemo(() => [...metrics], [metrics]);
 
   useEffect(() => {
     if (editingEntry) {
@@ -623,178 +605,189 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
 
         {!isEditing && loggerMode === 'stages' ? (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700">
-                1. Recruitment Stages (Set Count Each)
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => applyStagePreset([activeStages[0].id, activeStages[1].id])}
-                  className="px-2 py-0.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
-                >
-                  +1 Shortlist &amp; Interview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyStagePreset(activeStages.map((s) => s.id))}
-                  className="px-2 py-0.5 text-[11px] font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded"
-                >
-                  +1 All 4
-                </button>
-              </div>
-            </div>
+            {activeStages.length > 0 && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700">
+                    1. Recruitment Stages (Set Count Each)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {activeStages.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => applyStagePreset([activeStages[0].id, activeStages[1].id])}
+                        className="px-2 py-0.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
+                      >
+                        +1 {activeStages[0].name.split(' ')[0]} &amp; {activeStages[1].name.split(' ')[0]}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => applyStagePreset(activeStages.map((s) => s.id))}
+                      className="px-2 py-0.5 text-[11px] font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded"
+                    >
+                      +1 All {activeStages.length}
+                    </button>
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {activeStages.map((stage, idx) => {
-                const qty = getQtyNum(stage.id);
-                const active = qty > 0;
-                const linePts = Math.round(stage.points * qty * 100) / 100;
-                return (
-                  <div
-                    key={stage.id}
-                    onClick={() => {
-                      if (qty === 0) setItemQty(stage.id, '1');
-                    }}
-                    className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                      active
-                        ? 'border-[#0F2942] bg-[#0F2942]/5'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 truncate">
-                        {idx + 1}. {stage.name}
-                      </p>
-                      <p
-                        className={`text-[11px] font-mono tabular-nums font-semibold ${
-                          stage.points < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {activeStages.map((stage, idx) => {
+                    const qty = getQtyNum(stage.id);
+                    const active = qty > 0;
+                    const linePts = Math.round(stage.points * qty * 100) / 100;
+                    return (
+                      <div
+                        key={stage.id}
+                        onClick={() => {
+                          if (qty === 0) setItemQty(stage.id, '1');
+                        }}
+                        className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'border-[#0F2942] bg-[#0F2942]/5'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
-                        {stage.points >= 0 ? `+${stage.points}` : stage.points} each
-                        {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
-                      </p>
-                    </div>
-                    <div
-                      className="inline-flex items-center gap-1 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${stage.name}`}
-                        disabled={qty <= 0}
-                        onClick={() => stepItemQty(stage.id, -1)}
-                        className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <input
-                        type="number"
-                        step="any"
-                        min={0}
-                        max={VALIDATION_LIMITS.MAX_MULTIPLIER}
-                        aria-label={`${stage.name} count`}
-                        value={quantities[stage.id] ?? ''}
-                        placeholder="0"
-                        onChange={(e) => setItemQty(stage.id, e.target.value)}
-                        className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                      />
-                      <button
-                        type="button"
-                        aria-label={`Increase ${stage.name}`}
-                        onClick={() => stepItemQty(stage.id, 1)}
-                        className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {idx + 1}. {stage.name}
+                          </p>
+                          <p
+                            className={`text-[11px] font-mono tabular-nums font-semibold ${
+                              stage.points < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                            }`}
+                          >
+                            {stage.points >= 0 ? `+${stage.points}` : stage.points} each
+                            {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
+                          </p>
+                        </div>
+                        <div
+                          className="inline-flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            aria-label={`Decrease ${stage.name}`}
+                            disabled={qty <= 0}
+                            onClick={() => stepItemQty(stage.id, -1)}
+                            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                            aria-label={`${stage.name} count`}
+                            value={quantities[stage.id] ?? ''}
+                            placeholder="0"
+                            onChange={(e) => setItemQty(stage.id, e.target.value)}
+                            className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Increase ${stage.name}`}
+                            onClick={() => stepItemQty(stage.id, 1)}
+                            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-slate-700">
-                2. Candidate Source &amp; Google Review (Set Count Each)
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {[...activeSources, activeGoogleReview].map((item) => {
-                  const isReview = item.id === activeGoogleReview.id;
-                  const qty = getQtyNum(item.id);
-                  const active = qty > 0;
-                  const linePts = Math.round(item.points * qty * 100) / 100;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => {
-                        if (qty === 0) setItemQty(item.id, '1');
-                      }}
-                      className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                        active
-                          ? isReview
-                            ? 'border-amber-500 bg-amber-50/50'
-                            : 'border-[#C81E1E] bg-red-50/40'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
-                          {isReview && <Star className="w-3 h-3 text-amber-500 shrink-0" />}
-                          <span className="truncate">
-                            {isReview ? item.name : item.name.replace(/\s*Candidate$/i, '')}
-                          </span>
-                        </p>
-                        <p
-                          className={`text-[11px] font-mono tabular-nums font-semibold ${
-                            item.points < 0
-                              ? 'text-[#C81E1E]'
-                              : isReview
-                                ? 'text-amber-700'
-                                : 'text-[#C81E1E]'
-                          }`}
-                        >
-                          {item.points >= 0 ? `+${item.points}` : item.points} each
-                          {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
-                        </p>
-                      </div>
+            {(activeSources.length > 0 || activeGoogleReview) && (
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-700">
+                  2. Candidate Source &amp; Google Review (Set Count Each)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ...activeSources,
+                    ...(activeGoogleReview ? [activeGoogleReview] : []),
+                  ].map((item) => {
+                    const isReview = Boolean(activeGoogleReview && item.id === activeGoogleReview.id);
+                    const qty = getQtyNum(item.id);
+                    const active = qty > 0;
+                    const linePts = Math.round(item.points * qty * 100) / 100;
+                    return (
                       <div
-                        className="inline-flex items-center gap-1 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
+                        key={item.id}
+                        onClick={() => {
+                          if (qty === 0) setItemQty(item.id, '1');
+                        }}
+                        className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? isReview
+                              ? 'border-amber-500 bg-amber-50/50'
+                              : 'border-[#C81E1E] bg-red-50/40'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
                       >
-                        <button
-                          type="button"
-                          aria-label={`Decrease ${item.name}`}
-                          disabled={qty <= 0}
-                          onClick={() => stepItemQty(item.id, -1)}
-                          className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
+                            {isReview && <Star className="w-3 h-3 text-amber-500 shrink-0" />}
+                            <span className="truncate">
+                              {isReview ? item.name : item.name.replace(/\s*Candidate$/i, '')}
+                            </span>
+                          </p>
+                          <p
+                            className={`text-[11px] font-mono tabular-nums font-semibold ${
+                              item.points < 0
+                                ? 'text-[#C81E1E]'
+                                : isReview
+                                  ? 'text-amber-700'
+                                  : 'text-[#C81E1E]'
+                            }`}
+                          >
+                            {item.points >= 0 ? `+${item.points}` : item.points} each
+                            {active ? ` · ${linePts >= 0 ? `+${linePts}` : linePts}` : ''}
+                          </p>
+                        </div>
+                        <div
+                          className="inline-flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <input
-                          type="number"
-                          step="any"
-                          min={0}
-                          max={VALIDATION_LIMITS.MAX_MULTIPLIER}
-                          aria-label={`${item.name} count`}
-                          value={quantities[item.id] ?? ''}
-                          placeholder="0"
-                          onChange={(e) => setItemQty(item.id, e.target.value)}
-                          className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                        />
-                        <button
-                          type="button"
-                          aria-label={`Increase ${item.name}`}
-                          onClick={() => stepItemQty(item.id, 1)}
-                          className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
+                          <button
+                            type="button"
+                            aria-label={`Decrease ${item.name}`}
+                            disabled={qty <= 0}
+                            onClick={() => stepItemQty(item.id, -1)}
+                            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            max={VALIDATION_LIMITS.MAX_MULTIPLIER}
+                            aria-label={`${item.name} count`}
+                            value={quantities[item.id] ?? ''}
+                            placeholder="0"
+                            onChange={(e) => setItemQty(item.id, e.target.value)}
+                            className="w-11 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Increase ${item.name}`}
+                            onClick={() => stepItemQty(item.id, 1)}
+                            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {customMetrics.length > 0 && (
               <div className="space-y-2">

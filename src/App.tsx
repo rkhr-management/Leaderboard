@@ -708,6 +708,7 @@ function MainApp() {
               onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
               onDeleteMember={(memberId) => deleteBoardMember(boardId, memberId)}
               onOpenAddMember={openAddMemberFlow}
+              onRequireLogin={(reason) => requireLogin(reason)}
             />
           </>
         )}

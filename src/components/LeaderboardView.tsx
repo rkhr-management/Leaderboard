@@ -50,6 +50,7 @@ interface LeaderboardViewProps {
   onDeleteEntry: (entryId: string) => Promise<void>;
   onDeleteMember: (memberId: string) => Promise<void>;
   onOpenAddMember: () => void;
+  onRequireLogin?: (reason: string) => void;
 }
 
 function getInitials(name: string): string {
@@ -79,6 +80,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onDeleteEntry,
   onDeleteMember,
   onOpenAddMember,
+  onRequireLogin,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [timeframe, setTimeframe] = useState<TimeframeFilter>('month');
@@ -914,7 +916,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                 aria-label={`Remove ${row.member.name}`}
                                 title={`Remove ${row.member.name}`}
                                 onClick={() => setConfirmRemoveRowId(row.member.id)}
-                                className="p-1.5 text-slate-400 hover:text-[#C81E1E] hover:bg-red-50 rounded-md transition-colors shrink-0"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors shrink-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1059,7 +1061,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     Today{' '}
                     {inspectedMember.todayPoints > 0
                       ? `+${formatPoints(inspectedMember.todayPoints)}`
-                      : formatPoints(inspectedMember.todayPoints)}
+                      : inspectedMember.todayPoints < 0
+                        ? formatPoints(inspectedMember.todayPoints)
+                        : '0'}
                   </p>
                 </div>
               </div>
@@ -1217,7 +1221,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </div>
             </div>
 
-            {isAdmin && (
+            {isAdmin ? (
               <div className="p-4 border-t border-slate-200 bg-slate-50 space-y-2">
                 {removeError && (
                   <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5">
@@ -1257,6 +1261,25 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                       </button>
                     </div>
                   </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                <p className="text-xs text-slate-600">
+                  {isSignedIn
+                    ? 'Sign in with the board admin account to remove teammates or edit others\u2019 scores.'
+                    : 'Sign in with the board admin account to remove teammates or edit scores.'}
+                </p>
+                {!isSignedIn && onRequireLogin && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onRequireLogin('Sign in with your board admin email to manage teammates.')
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] whitespace-nowrap shrink-0"
+                  >
+                    Sign In
+                  </button>
                 )}
               </div>
             )}
