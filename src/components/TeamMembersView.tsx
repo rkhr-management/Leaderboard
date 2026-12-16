@@ -90,6 +90,15 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           </p>
         </div>
 
+        {errorMsg && !adding && (
+          <div
+            role="alert"
+            className="mx-5 mt-4 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+          >
+            {errorMsg}
+          </div>
+        )}
+
         {members.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">
             No teammates listed yet. Share the link so teammates can sign in and join.
@@ -141,7 +150,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                           onClick={() => handleConfirmDelete(member.id)}
                           className="px-2.5 py-1 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
                         >
-                          {isRemoving ? 'Removing...' : 'Remove + Scores'}
+                          {isRemoving ? 'Removing...' : 'Confirm Remove'}
                         </button>
                       </div>
                     ) : (
@@ -149,9 +158,10 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                         type="button"
                         aria-label={`Remove ${member.name}`}
                         onClick={() => setConfirmRemoveId(member.id)}
-                        className="p-1.5 text-slate-400 hover:text-red-700 rounded transition-colors shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors shrink-0"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
                       </button>
                     )
                   )}

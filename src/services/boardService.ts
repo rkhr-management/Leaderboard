@@ -734,8 +734,8 @@ export async function deleteBoardMember(boardId: string, memberId: string): Prom
   }
 
   const refsToDelete = [
-    ...entryIdsToDelete.map((eId) => doc(db, 'boards', boardId, 'entries', eId)),
     doc(db, 'boards', boardId, 'members', memberId),
+    ...entryIdsToDelete.map((eId) => doc(db, 'boards', boardId, 'entries', eId)),
   ];
 
   for (let i = 0; i < refsToDelete.length; i += 400) {
