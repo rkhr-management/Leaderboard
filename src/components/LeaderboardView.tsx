@@ -248,6 +248,32 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     return filteredEntries.reduce((acc, e) => acc + e.totalPoints, 0);
   }, [filteredEntries]);
 
+  const todayTotalPoints = useMemo(() => {
+    return rows.reduce((acc, r) => acc + r.todayPoints, 0);
+  }, [rows]);
+
+  const activeContributorsCount = useMemo(() => {
+    return rows.filter((r) => r.entryCount > 0).length;
+  }, [rows]);
+
+  const leaderSummary = useMemo(() => {
+    if (topThree.length === 0 || topThree[0].totalPoints <= 0) {
+      return { title: 'No scores yet', sub: 'Log first milestone' };
+    }
+    const topPts = topThree[0].totalPoints;
+    const tiedCount = rankedAllRows.filter((r) => r.totalPoints === topPts).length;
+    if (tiedCount > 1) {
+      return {
+        title: `${tiedCount}-way tie`,
+        sub: `${formatPoints(topPts)} pts each`,
+      };
+    }
+    return {
+      title: topThree[0].member.name,
+      sub: `${formatPoints(topPts)} pts`,
+    };
+  }, [rankedAllRows, topThree]);
+
   const latestMonthUpdateMs = useMemo(() => {
     if (filteredEntries.length === 0) return 0;
     return Math.max(...filteredEntries.map((e) => e.createdAt?.toMillis?.() ?? 0));
@@ -335,49 +361,51 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Compact Month Switcher & Inline Summary */}
-      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-label="Previous month"
-            onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
-            className="p-1.5 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <span className="px-1 text-sm font-bold text-slate-900 font-display min-w-32 text-center">
-            {monthLabel}
-          </span>
-          <button
-            type="button"
-            aria-label="Next month"
-            onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
-            className="p-1.5 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+      <div className="bg-white border border-slate-200 rounded-xl px-3.5 sm:px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Previous month"
+              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
+              className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-1 text-sm font-bold text-slate-900 font-display min-w-28 sm:min-w-32 text-center">
+              {monthLabel}
+            </span>
+            <button
+              type="button"
+              aria-label="Next month"
+              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
+              className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
           {!isViewingCurrentMonth && (
             <button
               type="button"
               onClick={() => onChangeMonth(currentMonthKey)}
-              className="px-2.5 py-1 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
             >
               Current Month
             </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 sm:gap-5">
-          <div className="flex items-center gap-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 sm:gap-5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             <div>
               <span className="text-slate-500">
-                {timeframe === 'today' ? 'Today Total: ' : `${formatShortMonthLabel(selectedMonth)} Total: `}
+                {timeframe === 'today' ? 'Today: ' : `${formatShortMonthLabel(selectedMonth)}: `}
               </span>
               <span className="font-mono tabular-nums font-bold text-slate-900">
                 {loading ? '—' : `${formatPoints(totalMonthPoints)} pts`}
               </span>
             </div>
-            <div className="hidden sm:block text-slate-500">
+            <div className="text-slate-500">
               <span>Updated </span>
               <span className="font-medium text-slate-700">
                 {loading ? '—' : formatUpdatedTimestamp(latestMonthUpdateMs)}
@@ -388,12 +416,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <div
             role="group"
             aria-label="Monthly timeframe filter"
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0"
           >
             <button
               type="button"
               onClick={() => setTimeframe('month')}
-              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 timeframe === 'month'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -405,7 +433,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTimeframe('today')}
-                className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   timeframe === 'today'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -419,18 +447,78 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       </div>
 
+      {/* Board Overview Strip */}
+      <section
+        aria-label="Monthly overview"
+        className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4"
+      >
+        <div className="p-3.5 sm:px-5 sm:py-4 border-b border-r lg:border-b-0 border-slate-200 min-w-0">
+          <p className="text-[11px] font-medium text-slate-500 truncate">
+            {timeframe === 'today' ? 'Today Total' : `${formatShortMonthLabel(selectedMonth)} Total`}
+          </p>
+          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
+            {loading ? '—' : `${formatPoints(totalMonthPoints)} pts`}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {filteredEntries.length} {filteredEntries.length === 1 ? 'update' : 'updates'} logged
+          </p>
+        </div>
+
+        <div className="p-3.5 sm:px-5 sm:py-4 border-b lg:border-b-0 lg:border-r border-slate-200 min-w-0">
+          <p className="text-[11px] font-medium text-slate-500 truncate">Today&apos;s Activity</p>
+          <p
+            className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
+              todayTotalPoints > 0
+                ? 'text-emerald-700'
+                : todayTotalPoints < 0
+                  ? 'text-[#C81E1E]'
+                  : 'text-slate-900'
+            }`}
+          >
+            {loading
+              ? '—'
+              : isViewingCurrentMonth
+                ? `${todayTotalPoints > 0 ? `+${formatPoints(todayTotalPoints)}` : formatPoints(todayTotalPoints)} pts`
+                : 'Past month'}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {isViewingCurrentMonth ? 'Live today total' : formatShortMonthLabel(selectedMonth)}
+          </p>
+        </div>
+
+        <div className="p-3.5 sm:px-5 sm:py-4 border-r border-slate-200 min-w-0">
+          <p className="text-[11px] font-medium text-slate-500 truncate">Top Leader</p>
+          <p className="mt-1 text-base sm:text-lg font-bold text-[#0F2942] truncate">
+            {loading ? '—' : leaderSummary.title}
+          </p>
+          <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
+            {loading ? '—' : leaderSummary.sub}
+          </p>
+        </div>
+
+        <div className="p-3.5 sm:px-5 sm:py-4 min-w-0">
+          <p className="text-[11px] font-medium text-slate-500 truncate">Active Roster</p>
+          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
+            {loading ? '—' : members.length}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {loading ? '—' : `${activeContributorsCount} with scores`}
+          </p>
+        </div>
+      </section>
+
       {/* Stepped 1 · 2 · 3 Podium */}
       {!loading && topThree.length > 0 && (
         <section aria-label="Monthly Top 3 podium" className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Crown className="w-4 h-4 text-amber-500" />
+              <Crown className="w-4 h-4 text-amber-500 shrink-0" />
               <span>Top 3 Podium · {formatShortMonthLabel(selectedMonth)}</span>
             </h2>
-            <span className="text-xs text-slate-500">Tap any card to see score breakdown</span>
+            <span className="text-xs text-slate-500">Tap any card for breakdown</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 items-end">
             {topThree.map((item, idx) => {
               const isFirst = idx === 0;
               const isSecond = idx === 1;
@@ -489,8 +577,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   <div>
                     <div className={`h-1.5 w-full ${topBarColor}`} />
 
-                    <div className="p-5 space-y-4">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="p-4 sm:p-5 space-y-3.5 sm:space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeStyle}`}
                         >
@@ -562,7 +650,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="px-5 py-3 border-t border-slate-100 bg-white/60 flex items-center justify-between gap-2 text-xs">
+                  <div className="px-4 sm:px-5 py-2.5 sm:py-3 border-t border-slate-100 bg-white/60 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0 truncate text-slate-600">
                       <span
                         className={`font-mono tabular-nums font-semibold ${
@@ -603,7 +691,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
       {/* Join Prompt if signed in and not yet on the board */}
       {!loading && isSignedIn && !isCurrentUserOnBoard && (
-        <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-slate-900">
               Join the {formatShortMonthLabel(selectedMonth)} race
@@ -616,7 +704,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             type="button"
             onClick={handleJoin}
             disabled={joining}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0"
           >
             <UserPlus className="w-4 h-4 shrink-0" />
             <span>{joining ? 'Joining...' : 'Join Leaderboard'}</span>
@@ -626,7 +714,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
       {/* Search & View Toolbar */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
           <div className="relative w-full sm:w-56">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -641,12 +729,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <div
             role="group"
             aria-label="Leaderboard view mode"
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+            className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
           >
             <button
               type="button"
               onClick={() => setViewMode('overall')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 viewMode === 'overall'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -657,7 +745,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('daily')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 viewMode === 'daily'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -670,13 +758,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5">
+          <div className="flex-1 sm:flex-initial inline-flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5">
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             <select
               aria-label="Sort leaderboard"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
+              className="w-full sm:w-auto text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
             >
               <option value="points_desc">Highest Points</option>
               <option value="entries_desc">Most Updates</option>
@@ -746,45 +834,36 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             )}
           </div>
         ) : viewMode === 'overall' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                  <th className="py-3 pl-5 pr-3 w-14">Rank</th>
-                  <th className="py-3 px-3">Teammate</th>
-                  <th className="py-3 px-3 text-right">Today</th>
-                  <th className="py-3 px-3 text-right">Month Pts</th>
-                  <th className="py-3 pl-3 pr-5 text-right w-40">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {rows.map((row) => {
-                  const isSelected = selectedMemberId === row.member.id;
-                  const allowRowScore = canModifyMemberScore(row.member);
-                  const pct =
-                    row.totalPoints > 0
-                      ? Math.min(100, Math.max(4, (row.totalPoints / topPositiveScore) * 100))
-                      : 0;
-                  const isSelf =
-                    Boolean(currentAccountId) &&
-                    (row.member.linkedAccountId === currentAccountId ||
-                      row.member.id === `member-${currentAccountId}`);
+          <>
+            {/* Mobile Rankings List (Zero Horizontal Scroll) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {rows.map((row) => {
+                const isSelected = selectedMemberId === row.member.id;
+                const allowRowScore = canModifyMemberScore(row.member);
+                const pct =
+                  row.totalPoints > 0
+                    ? Math.min(100, Math.max(4, (row.totalPoints / topPositiveScore) * 100))
+                    : 0;
+                const isSelf =
+                  Boolean(currentAccountId) &&
+                  (row.member.linkedAccountId === currentAccountId ||
+                    row.member.id === `member-${currentAccountId}`);
+                const topCats = Object.entries(row.categoryTotals)
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 2);
 
-                  return (
-                    <tr
-                      key={row.member.id}
-                      onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
-                      className={`cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-slate-100/80'
-                          : isSelf
-                            ? 'bg-slate-50/70 hover:bg-slate-100/60'
-                            : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <td className="py-3 pl-5 pr-3 font-mono tabular-nums text-xs font-bold">
+                return (
+                  <div
+                    key={row.member.id}
+                    onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
+                    className={`p-3.5 space-y-2.5 cursor-pointer transition-colors ${
+                      isSelected ? 'bg-slate-100/80' : isSelf ? 'bg-slate-50/70' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span
-                          className={
+                          className={`font-mono tabular-nums text-xs font-bold w-6 shrink-0 ${
                             row.rank === 1 && row.totalPoints > 0
                               ? 'text-amber-600'
                               : row.rank === 2 && row.totalPoints > 0
@@ -792,213 +871,472 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                 : row.rank === 3 && row.totalPoints > 0
                                   ? 'text-[#C81E1E]'
                                   : 'text-slate-400'
-                          }
+                          }`}
                         >
                           #{row.rank}
                         </span>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0"
-                            style={{ backgroundColor: row.member.avatarColor || '#0F2942' }}
-                          >
-                            {getInitials(row.member.name)}
-                          </div>
-                          <div className="min-w-0 flex-1 max-w-md">
-                            <p className="font-semibold text-slate-900 truncate">
-                              {row.member.name}
-                              {isSelf && (
-                                <span className="ml-1.5 text-xs font-medium text-[#C81E1E]">
-                                  · You
-                                </span>
-                              )}
-                            </p>
-                            <div className="mt-1 flex items-center gap-2">
-                              <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
-                                <div
-                                  className={`h-full transition-all duration-300 ${
-                                    row.rank === 1
-                                      ? 'bg-amber-400'
-                                      : row.rank === 2
-                                        ? 'bg-[#0F2942]'
-                                        : row.rank === 3
-                                          ? 'bg-[#C81E1E]'
-                                          : 'bg-slate-400'
-                                  }`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                              {Object.keys(row.categoryTotals).length > 0 && (
-                                <span className="text-[11px] text-slate-500 truncate hidden sm:inline">
-                                  {Object.entries(row.categoryTotals)
-                                    .sort((a, b) => b[1] - a[1])
-                                    .slice(0, 2)
-                                    .map(
-                                      ([name, pts]) =>
-                                        `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
-                                    )
-                                    .join(' · ')}
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                        <div
+                          className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0"
+                          style={{ backgroundColor: row.member.avatarColor || '#0F2942' }}
+                        >
+                          {getInitials(row.member.name)}
                         </div>
-                      </td>
-                      <td
-                        className={`py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold ${
-                          row.todayPoints > 0
-                            ? 'text-emerald-700'
-                            : row.todayPoints < 0
-                              ? 'text-red-700'
-                              : 'text-slate-400'
-                        }`}
-                      >
-                        {row.todayPoints !== 0
-                          ? row.todayPoints > 0
-                            ? `+${formatPoints(row.todayPoints)}`
-                            : formatPoints(row.todayPoints)
-                          : '0'}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
-                        {formatPoints(row.totalPoints)}
-                      </td>
-                      <td
-                        className="py-3 pl-3 pr-5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            {row.member.name}
+                            {isSelf && (
+                              <span className="ml-1.5 text-xs font-medium text-[#C81E1E]">
+                                · You
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {row.member.role || 'Teammate'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                          {formatPoints(row.totalPoints)} <span className="text-xs font-normal text-slate-500">pts</span>
+                        </p>
+                        <p
+                          className={`text-[11px] font-mono tabular-nums font-semibold ${
+                            row.todayPoints > 0
+                              ? 'text-emerald-700'
+                              : row.todayPoints < 0
+                                ? 'text-red-700'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          Today{' '}
+                          {row.todayPoints !== 0
+                            ? row.todayPoints > 0
+                              ? `+${formatPoints(row.todayPoints)}`
+                              : formatPoints(row.todayPoints)
+                            : '0'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            row.rank === 1
+                              ? 'bg-amber-400'
+                              : row.rank === 2
+                                ? 'bg-[#0F2942]'
+                                : row.rank === 3
+                                  ? 'bg-[#C81E1E]'
+                                  : 'bg-slate-400'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      {topCats.length > 0 && (
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {topCats
+                            .map(
+                              ([name, pts]) =>
+                                `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
+                            )
+                            .join(' · ')}
+                        </p>
+                      )}
+                    </div>
+
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            isSelected
+                              ? 'bg-[#0F2942] text-white'
+                              : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
+                          }`}
+                        >
+                          Breakdown
+                        </button>
+                        {allowRowScore && (
                           <button
                             type="button"
-                            onClick={() =>
-                              openMemberDrawer(isSelected ? null : row.member.id)
-                            }
-                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                              isSelected
-                                ? 'bg-[#0F2942] text-white'
-                                : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
-                            }`}
+                            onClick={() => onQuickAddScore(row.member.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md transition-colors whitespace-nowrap"
                           >
-                            Breakdown
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Score</span>
                           </button>
-                          {allowRowScore && (
+                        )}
+                      </div>
+
+                      {isAdmin &&
+                        (confirmRemoveRowId === row.member.id ? (
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => onQuickAddScore(row.member.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md transition-colors whitespace-nowrap shrink-0"
+                              disabled={removingMember}
+                              onClick={() => setConfirmRemoveRowId(null)}
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
                             >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Score</span>
+                              Cancel
                             </button>
-                          )}
-                          {isAdmin && (
-                            confirmRemoveRowId === row.member.id ? (
-                              <div className="inline-flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={removingMember}
-                                  onClick={() => setConfirmRemoveRowId(null)}
-                                  className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={removingMember}
-                                  onClick={() => handleRemoveMemberById(row.member.id)}
-                                  className="px-2 py-1 text-[11px] font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
-                                >
-                                  {removingMember ? '...' : 'Confirm'}
-                                </button>
+                            <button
+                              type="button"
+                              disabled={removingMember}
+                              onClick={() => handleRemoveMemberById(row.member.id)}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                            >
+                              {removingMember ? '...' : 'Confirm'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${row.member.name}`}
+                            onClick={() => setConfirmRemoveRowId(row.member.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Rankings Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                    <th className="py-3 pl-5 pr-3 w-14">Rank</th>
+                    <th className="py-3 px-3">Teammate</th>
+                    <th className="py-3 px-3 text-right">Today</th>
+                    <th className="py-3 px-3 text-right">Month Pts</th>
+                    <th className="py-3 pl-3 pr-5 text-right w-40">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {rows.map((row) => {
+                    const isSelected = selectedMemberId === row.member.id;
+                    const allowRowScore = canModifyMemberScore(row.member);
+                    const pct =
+                      row.totalPoints > 0
+                        ? Math.min(100, Math.max(4, (row.totalPoints / topPositiveScore) * 100))
+                        : 0;
+                    const isSelf =
+                      Boolean(currentAccountId) &&
+                      (row.member.linkedAccountId === currentAccountId ||
+                        row.member.id === `member-${currentAccountId}`);
+
+                    return (
+                      <tr
+                        key={row.member.id}
+                        onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-slate-100/80'
+                            : isSelf
+                              ? 'bg-slate-50/70 hover:bg-slate-100/60'
+                              : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="py-3 pl-5 pr-3 font-mono tabular-nums text-xs font-bold">
+                          <span
+                            className={
+                              row.rank === 1 && row.totalPoints > 0
+                                ? 'text-amber-600'
+                                : row.rank === 2 && row.totalPoints > 0
+                                  ? 'text-[#0F2942]'
+                                  : row.rank === 3 && row.totalPoints > 0
+                                    ? 'text-[#C81E1E]'
+                                    : 'text-slate-400'
+                            }
+                          >
+                            #{row.rank}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0"
+                              style={{ backgroundColor: row.member.avatarColor || '#0F2942' }}
+                            >
+                              {getInitials(row.member.name)}
+                            </div>
+                            <div className="min-w-0 flex-1 max-w-md">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {row.member.name}
+                                {isSelf && (
+                                  <span className="ml-1.5 text-xs font-medium text-[#C81E1E]">
+                                    · You
+                                  </span>
+                                )}
+                              </p>
+                              <div className="mt-1 flex items-center gap-2">
+                                <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all duration-300 ${
+                                      row.rank === 1
+                                        ? 'bg-amber-400'
+                                        : row.rank === 2
+                                          ? 'bg-[#0F2942]'
+                                          : row.rank === 3
+                                            ? 'bg-[#C81E1E]'
+                                            : 'bg-slate-400'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                {Object.keys(row.categoryTotals).length > 0 && (
+                                  <span className="text-[11px] text-slate-500 truncate hidden sm:inline">
+                                    {Object.entries(row.categoryTotals)
+                                      .sort((a, b) => b[1] - a[1])
+                                      .slice(0, 2)
+                                      .map(
+                                        ([name, pts]) =>
+                                          `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
+                                      )
+                                      .join(' · ')}
+                                  </span>
+                                )}
                               </div>
-                            ) : (
+                            </div>
+                          </div>
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold ${
+                            row.todayPoints > 0
+                              ? 'text-emerald-700'
+                              : row.todayPoints < 0
+                                ? 'text-red-700'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {row.todayPoints !== 0
+                            ? row.todayPoints > 0
+                              ? `+${formatPoints(row.todayPoints)}`
+                              : formatPoints(row.todayPoints)
+                            : '0'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
+                          {formatPoints(row.totalPoints)}
+                        </td>
+                        <td
+                          className="py-3 pl-3 pr-5 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openMemberDrawer(isSelected ? null : row.member.id)
+                              }
+                              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                                isSelected
+                                  ? 'bg-[#0F2942] text-white'
+                                  : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
+                              }`}
+                            >
+                              Breakdown
+                            </button>
+                            {allowRowScore && (
                               <button
                                 type="button"
-                                aria-label={`Remove ${row.member.name}`}
-                                title={`Remove ${row.member.name}`}
-                                onClick={() => setConfirmRemoveRowId(row.member.id)}
-                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors shrink-0"
+                                onClick={() => onQuickAddScore(row.member.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md transition-colors whitespace-nowrap shrink-0"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Score</span>
                               </button>
-                            )
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                            )}
+                            {isAdmin && (
+                              confirmRemoveRowId === row.member.id ? (
+                                <div className="inline-flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={removingMember}
+                                    onClick={() => setConfirmRemoveRowId(null)}
+                                    className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={removingMember}
+                                    onClick={() => handleRemoveMemberById(row.member.id)}
+                                    className="px-2 py-1 text-[11px] font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                                  >
+                                    {removingMember ? '...' : 'Confirm'}
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${row.member.name}`}
+                                  title={`Remove ${row.member.name}`}
+                                  onClick={() => setConfirmRemoveRowId(row.member.id)}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                  <th className="py-3 pl-5 pr-3 w-14">Rank</th>
-                  <th className="py-3 px-3">Teammate</th>
-                  {activeDates.map((dk) => (
-                    <th key={dk} className="py-3 px-3 text-right whitespace-nowrap">
-                      {formatDateKeyLabel(dk, todayKey, yesterdayKey)}
-                    </th>
-                  ))}
-                  <th className="py-3 px-3 text-right">Month Pts</th>
-                  <th className="py-3 pl-3 pr-5 whitespace-nowrap">Last Updated</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {rows.map((row) => {
-                  const isSelected = selectedMemberId === row.member.id;
-                  return (
-                    <tr
-                      key={row.member.id}
-                      onClick={() =>
-                        openMemberDrawer(isSelected ? null : row.member.id)
-                      }
-                      className={`cursor-pointer transition-colors ${
-                        isSelected ? 'bg-slate-100/80' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <td className="py-2.5 pl-5 pr-3 font-mono tabular-nums text-xs font-semibold text-slate-600">
-                        #{row.rank}
-                      </td>
-                      <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
-                        {row.member.name}
-                      </td>
-                      {activeDates.map((dk) => {
-                        const dayVal = row.dailyTotals[dk];
-                        return (
-                          <td
-                            key={dk}
-                            className={`py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap ${
-                              dayVal && dayVal > 0
-                                ? 'text-emerald-700 font-semibold'
-                                : dayVal && dayVal < 0
-                                  ? 'text-red-700 font-semibold'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            {dayVal === undefined
-                              ? '—'
-                              : dayVal > 0
-                                ? `+${formatPoints(dayVal)}`
-                                : formatPoints(dayVal)}
-                          </td>
-                        );
-                      })}
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
-                        {formatPoints(row.totalPoints)}
-                      </td>
-                      <td className="py-2.5 pl-3 pr-5 text-xs text-slate-500 whitespace-nowrap">
-                        {formatUpdatedTimestamp(row.lastEntryAt)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            {/* Mobile Day-Wise Grid */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {rows.map((row) => {
+                const isSelected = selectedMemberId === row.member.id;
+                return (
+                  <div
+                    key={row.member.id}
+                    onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
+                    className={`p-3.5 space-y-2.5 cursor-pointer transition-colors ${
+                      isSelected ? 'bg-slate-100/80' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono tabular-nums text-xs font-bold text-slate-500">
+                          #{row.rank}
+                        </span>
+                        <span className="text-sm font-semibold text-slate-900 truncate">
+                          {row.member.name}
+                        </span>
+                      </div>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900 shrink-0">
+                        {formatPoints(row.totalPoints)} pts
+                      </span>
+                    </div>
+
+                    {activeDates.length > 0 && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {activeDates.slice(0, 6).map((dk) => {
+                          const dayVal = row.dailyTotals[dk];
+                          return (
+                            <div
+                              key={dk}
+                              className="px-2 py-1.5 rounded-md bg-slate-50 border border-slate-100 flex items-center justify-between gap-1 text-[11px]"
+                            >
+                              <span className="text-slate-500 truncate">
+                                {formatDateKeyLabel(dk, todayKey, yesterdayKey)}
+                              </span>
+                              <span
+                                className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                  dayVal && dayVal > 0
+                                    ? 'text-emerald-700'
+                                    : dayVal && dayVal < 0
+                                      ? 'text-red-700'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {dayVal === undefined
+                                  ? '—'
+                                  : dayVal > 0
+                                    ? `+${formatPoints(dayVal)}`
+                                    : formatPoints(dayVal)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Updated {formatUpdatedTimestamp(row.lastEntryAt)}</span>
+                      <span className="font-semibold text-[#0F2942]">Breakdown →</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Day-Wise Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                    <th className="py-3 pl-5 pr-3 w-14">Rank</th>
+                    <th className="py-3 px-3">Teammate</th>
+                    {activeDates.map((dk) => (
+                      <th key={dk} className="py-3 px-3 text-right whitespace-nowrap">
+                        {formatDateKeyLabel(dk, todayKey, yesterdayKey)}
+                      </th>
+                    ))}
+                    <th className="py-3 px-3 text-right">Month Pts</th>
+                    <th className="py-3 pl-3 pr-5 whitespace-nowrap">Last Updated</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {rows.map((row) => {
+                    const isSelected = selectedMemberId === row.member.id;
+                    return (
+                      <tr
+                        key={row.member.id}
+                        onClick={() =>
+                          openMemberDrawer(isSelected ? null : row.member.id)
+                        }
+                        className={`cursor-pointer transition-colors ${
+                          isSelected ? 'bg-slate-100/80' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="py-2.5 pl-5 pr-3 font-mono tabular-nums text-xs font-semibold text-slate-600">
+                          #{row.rank}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
+                          {row.member.name}
+                        </td>
+                        {activeDates.map((dk) => {
+                          const dayVal = row.dailyTotals[dk];
+                          return (
+                            <td
+                              key={dk}
+                              className={`py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap ${
+                                dayVal && dayVal > 0
+                                  ? 'text-emerald-700 font-semibold'
+                                  : dayVal && dayVal < 0
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {dayVal === undefined
+                                ? '—'
+                                : dayVal > 0
+                                  ? `+${formatPoints(dayVal)}`
+                                  : formatPoints(dayVal)}
+                            </td>
+                          );
+                        })}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                          {formatPoints(row.totalPoints)}
+                        </td>
+                        <td className="py-2.5 pl-3 pr-5 text-xs text-slate-500 whitespace-nowrap">
+                          {formatUpdatedTimestamp(row.lastEntryAt)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
@@ -1008,14 +1346,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`${inspectedMember.member.name} score breakdown`}
-          className="fixed inset-0 z-40 flex justify-end bg-slate-900/35"
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
           onClick={() => openMemberDrawer(null)}
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl"
+            className="w-full sm:max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl"
           >
-            <div className="p-5 border-b border-slate-200 flex items-start justify-between gap-3">
+            <div className="p-4 sm:p-5 border-b border-slate-200 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className="w-11 h-11 rounded-xl flex items-center justify-center text-sm font-bold text-white shrink-0"
@@ -1037,13 +1375,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 type="button"
                 aria-label="Close score breakdown"
                 onClick={() => openMemberDrawer(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+                className="p-2 -mr-1 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-medium text-slate-500">
@@ -1188,17 +1526,17 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                     type="button"
                                     aria-label="Edit score entry"
                                     onClick={() => onEditEntry(entry)}
-                                    className="p-1 text-slate-400 hover:text-[#0F2942] rounded"
+                                    className="p-2 text-slate-400 hover:text-[#0F2942] rounded-md"
                                   >
-                                    <Pencil className="w-3 h-3" />
+                                    <Pencil className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
                                     aria-label="Delete score entry"
                                     onClick={() => onDeleteEntry(entry.id)}
-                                    className="p-1 text-slate-400 hover:text-red-700 rounded"
+                                    className="p-2 text-slate-400 hover:text-red-700 rounded-md"
                                   >
-                                    <Trash2 className="w-3 h-3" />
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </>
                               )}
@@ -1223,7 +1561,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </div>
 
             {isAdmin ? (
-              <div className="p-4 border-t border-slate-200 bg-slate-50 space-y-2">
+              <div className="p-4 pb-safe border-t border-slate-200 bg-slate-50 space-y-2">
                 {removeError && (
                   <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5">
                     {removeError}
@@ -1233,7 +1571,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmRemoveMember(true)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Remove Teammate from Board</span>
@@ -1248,7 +1586,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         type="button"
                         disabled={removingMember}
                         onClick={() => setConfirmRemoveMember(false)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                        className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
                       >
                         Cancel
                       </button>
@@ -1256,7 +1594,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         type="button"
                         disabled={removingMember}
                         onClick={handleRemoveInspectedMember}
-                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                        className="px-3 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
                       >
                         {removingMember ? 'Removing...' : 'Remove + Delete Scores'}
                       </button>
@@ -1265,7 +1603,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+              <div className="p-4 pb-safe border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
                 <p className="text-xs text-slate-600">
                   {isSignedIn
                     ? 'Sign in with the board admin account to remove teammates or edit others\u2019 scores.'
@@ -1277,7 +1615,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     onClick={() =>
                       onRequireLogin('Sign in with your board admin email to manage teammates.')
                     }
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] whitespace-nowrap shrink-0"
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] whitespace-nowrap shrink-0"
                   >
                     Sign In
                   </button>

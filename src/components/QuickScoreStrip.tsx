@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   LogIn,
   Minus,
   Plus,
@@ -79,6 +81,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   const [candidateNote, setCandidateNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
 
   const effectiveMember = isAdmin
     ? members.find((m) => m.id === (adminTargetId || members[0]?.id)) || members[0]
@@ -295,9 +298,9 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             aria-label={`Decrease ${label}`}
             onClick={() => stepItemQty(item.id, -1)}
             disabled={qty <= 0}
-            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-35"
+            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-35"
           >
-            <Minus className="w-3 h-3" />
+            <Minus className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
           </button>
           <input
             type="number"
@@ -308,15 +311,15 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             value={quantities[item.id] ?? ''}
             placeholder="0"
             onChange={(e) => setItemQty(item.id, e.target.value)}
-            className="w-10 h-6 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+            className="w-11 h-8 sm:w-10 sm:h-7 text-center text-sm sm:text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
           />
           <button
             type="button"
             aria-label={`Increase ${label}`}
             onClick={() => stepItemQty(item.id, 1)}
-            className="w-6 h-6 flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
           >
-            <Plus className="w-3 h-3" />
+            <Plus className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
           </button>
         </div>
       </div>
@@ -324,7 +327,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+    <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-[#0F2942] text-white flex items-center justify-center shrink-0">
@@ -343,7 +346,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               aria-label="Select teammate for quick score"
               value={effectiveMember?.id || ''}
               onChange={(e) => setAdminTargetId(e.target.value)}
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              className="hidden sm:block max-w-44 px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
             >
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -356,10 +359,24 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
           <button
             type="button"
             onClick={() => onOpenCustomScore(effectiveMember?.id)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Custom / −</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={mobileExpanded}
+            onClick={() => setMobileExpanded((prev) => !prev)}
+            className="md:hidden inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>{mobileExpanded ? 'Hide' : 'Quick Log'}</span>
+            {mobileExpanded ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
       </div>
@@ -374,7 +391,27 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-2.5">
+      <form
+        onSubmit={handleSubmit}
+        className={`${mobileExpanded ? 'block' : 'hidden md:block'} space-y-3`}
+      >
+        {isAdmin && members.length > 0 && (
+          <div className="sm:hidden">
+            <select
+              aria-label="Select teammate for quick score mobile"
+              value={effectiveMember?.id || ''}
+              onChange={(e) => setAdminTargetId(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  Scoring for: {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {activeStages.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             {activeStages.map((stage) => renderCard(stage, stage.name, 'navy'))}

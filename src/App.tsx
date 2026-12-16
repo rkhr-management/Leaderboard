@@ -441,15 +441,15 @@ function MainApp() {
   return (
     <div className="min-h-screen bg-[#F6F8FB] flex flex-col">
       {/* RK HR Management Executive Top Bar */}
-      <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-6">
+      <header className="md:sticky md:top-0 z-30 h-14 sm:h-16 bg-white border-b border-slate-200 px-3 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: RK HR Management Wordmark */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               aria-label="Open menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg"
+              className="md:hidden p-2 -ml-1.5 text-slate-600 hover:text-slate-900 rounded-lg shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -457,12 +457,12 @@ function MainApp() {
             <button
               type="button"
               onClick={() => setActiveTab('leaderboard')}
-              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-left"
+              className="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left"
             >
-              <span className="w-7 h-7 rounded-md bg-[#0F2942] text-white font-display text-xs font-bold flex items-center justify-center border-b-2 border-[#C81E1E]">
+              <span className="w-7 h-7 rounded-md bg-[#0F2942] text-white font-display text-xs font-bold flex items-center justify-center border-b-2 border-[#C81E1E] shrink-0">
                 RK
               </span>
-              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[#0F2942]">
+              <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-[#0F2942] truncate">
                 RK HR Management
               </span>
             </button>
@@ -495,11 +495,12 @@ function MainApp() {
           </nav>
 
           {/* Zone 3: Share, Account, and Score CTA */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
+              aria-label="Copy share link"
               onClick={handleCopyShareLink}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               {linkCopied ? (
                 <Check className="w-3.5 h-3.5 text-emerald-700" />
@@ -512,11 +513,12 @@ function MainApp() {
             {session ? (
               <button
                 type="button"
+                aria-label="Account settings"
                 onClick={() => setShowAccountModal(true)}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 max-w-44 truncate"
+                className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 max-w-44 truncate"
               >
-                <UserCog className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
+                <UserCog className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="hidden sm:inline truncate">
                   {session.name}
                   {isAdmin ? ' (Admin)' : ''}
                 </span>
@@ -525,7 +527,7 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => requireLogin('Enter your name and email to sign in.')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Sign In</span>
@@ -535,7 +537,7 @@ function MainApp() {
             <button
               type="button"
               onClick={() => openLogScoreFlow()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Score</span>
@@ -656,7 +658,7 @@ function MainApp() {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+      <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-5 sm:space-y-6">
         {dataError && (
           <div
             role="alert"
@@ -669,22 +671,27 @@ function MainApp() {
         {activeTab === 'leaderboard' && (
           <>
             {/* Compact Executive Board Header */}
-            <div className="bg-[#0F2942] text-white rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] text-slate-300 font-medium">
+                <p className="text-[11px] text-slate-300 font-medium truncate">
                   Right Candidate at Right Place · Monthly Board
                 </p>
                 <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white truncate">
                   {board?.name || (boardInitializing ? 'Loading board...' : boardId)}
                 </h1>
+                {board?.description && (
+                  <p className="text-xs text-slate-300/90 mt-0.5 line-clamp-1">
+                    {board.description}
+                  </p>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                 <select
                   aria-label="Switch scoreboard"
                   value={boardId}
                   onChange={(e) => switchBoard(e.target.value)}
-                  className="max-w-52 text-xs font-semibold text-white bg-[#163A5F] border border-white/15 rounded-lg px-3 py-2 truncate focus:outline-none focus:ring-2 focus:ring-white/40"
+                  className="w-full sm:w-auto sm:max-w-56 text-xs font-semibold text-white bg-[#163A5F] border border-white/15 rounded-lg px-3 py-2.5 sm:py-2 truncate focus:outline-none focus:ring-2 focus:ring-white/40"
                 >
                   {availableBoards.map((b) => (
                     <option key={b.id} value={b.id} className="text-slate-900 bg-white">
@@ -749,43 +756,43 @@ function MainApp() {
         )}
 
         {activeTab === 'manage' && (
-          <div className="space-y-6">
+          <div className="space-y-5 sm:space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div
                 role="group"
                 aria-label="Management section"
-                className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start"
+                className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg"
               >
                 <button
                   type="button"
                   onClick={() => setManageSection('rules')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     manageSection === 'rules'
                       ? 'bg-white text-[#0F2942] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Score Rules &amp; Board Info</span>
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Score Rules</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setManageSection('team')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     manageSection === 'team'
                       ? 'bg-white text-[#0F2942] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Teammates &amp; Boards</span>
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Teammates &amp; Boards</span>
                 </button>
               </div>
 
               <button
                 type="button"
                 onClick={openNewBoardFlow}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors self-start sm:self-auto whitespace-nowrap"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
                 <span>Create New Board</span>
@@ -853,7 +860,7 @@ function MainApp() {
       </main>
 
       {/* Quiet RK HR Management Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-8">
+      <footer className="border-t border-slate-200 bg-white mt-6 sm:mt-8 pb-16 md:pb-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-[#0F2942]">RK HR Management</span>
@@ -875,14 +882,49 @@ function MainApp() {
         </div>
       </footer>
 
+      {/* Mobile Fixed Bottom Thumb Navigation */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+      >
+        <div className="grid grid-cols-4 h-14">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            const shortLabel = item.id === 'manage' ? 'Rules & Team' : item.label;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                  active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${active ? 'text-[#C81E1E]' : ''}`} />
+                <span className="truncate max-w-full px-1">{shortLabel}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => openLogScoreFlow()}
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#C81E1E]"
+          >
+            <Plus className="w-5 h-5" />
+            <span>Add Score</span>
+          </button>
+        </div>
+      </nav>
+
       {/* Log / Edit Score Modal */}
       {showScoreModal && session && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
         >
-          <div className="w-full max-w-xl my-auto">
+          <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto">
             <ScoreLoggerPanel
               boardId={boardId}
               members={members}
@@ -951,11 +993,11 @@ function MainApp() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
         >
           <form
             onSubmit={handleAddMemberModalSubmit}
-            className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Add Teammate to Board</h2>
@@ -963,7 +1005,7 @@ function MainApp() {
                 type="button"
                 aria-label="Close modal"
                 onClick={() => setShowAddMemberModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-2 -mr-1 text-slate-400 hover:text-slate-700 rounded-lg"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -980,7 +1022,7 @@ function MainApp() {
                 value={newMemberName}
                 onChange={(e) => setNewMemberName(e.target.value)}
                 placeholder="e.g. Rohan Mehta"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
               />
             </div>
             <div>
@@ -994,21 +1036,21 @@ function MainApp() {
                 value={newMemberRole}
                 onChange={(e) => setNewMemberRole(e.target.value)}
                 placeholder="e.g. Executive Search, GCC Desk"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
               />
             </div>
-            <div className="pt-2 flex justify-end gap-2">
+            <div className="pt-2 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowAddMemberModal(false)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={addingMemberModal}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60"
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60"
               >
                 {addingMemberModal ? 'Adding...' : 'Add Teammate'}
               </button>
@@ -1022,11 +1064,11 @@ function MainApp() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
         >
           <form
             onSubmit={handleCreateNewBoard}
-            className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Create New Board</h2>
@@ -1034,7 +1076,7 @@ function MainApp() {
                 type="button"
                 aria-label="Close modal"
                 onClick={() => setShowNewBoardModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-2 -mr-1 text-slate-400 hover:text-slate-700 rounded-lg"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1051,7 +1093,7 @@ function MainApp() {
                 value={newBoardName}
                 onChange={(e) => setNewBoardName(e.target.value)}
                 placeholder="e.g. Executive Search Desk, GCC Hiring Pod"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
               />
             </div>
             <div>
@@ -1065,21 +1107,21 @@ function MainApp() {
                 value={newBoardDesc}
                 onChange={(e) => setNewBoardDesc(e.target.value)}
                 placeholder="Short summary for teammates who open the link"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
               />
             </div>
-            <div className="pt-2 flex justify-end gap-2">
+            <div className="pt-2 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowNewBoardModal(false)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={creatingBoard}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60"
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60"
               >
                 {creatingBoard ? 'Creating...' : 'Create Board'}
               </button>
