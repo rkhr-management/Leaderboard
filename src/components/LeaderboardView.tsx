@@ -467,6 +467,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
               const RankIcon = isFirst ? Crown : isSecond ? Medal : Award;
               const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
+              const isTiedWithPrev =
+                idx > 0 && item.totalPoints > 0 && item.totalPoints === topThree[idx - 1].totalPoints;
+              const badgeLabel = isTiedWithPrev ? `Tied #${item.rank}` : rankText;
 
               const gapFromFirst =
                 idx === 0 || topThree[0].totalPoints <= 0
@@ -492,9 +495,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeStyle}`}
                         >
                           <RankIcon className="w-3.5 h-3.5" />
-                          <span>
-                            #{item.rank} {rankText}
-                          </span>
+                          <span>{badgeLabel}</span>
                         </span>
 
                         {gapFromFirst > 0 ? (

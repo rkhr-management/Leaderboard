@@ -7,6 +7,7 @@ import {
   Plus,
   Save,
   Star,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -31,12 +32,28 @@ interface ScoreLoggerPanelProps {
   metrics: BoardMetric[];
   scoringPolicy?: ScoringPolicy;
   currentAccountId: string;
+  currentUserEmail?: string;
   isAdmin: boolean;
   initialMemberId?: string;
   editingEntry?: ScoreEntry | null;
   isModal?: boolean;
   onClose?: () => void;
+  onSwitchAccount?: () => void;
   onAddMember: (name: string, role: string) => Promise<BoardMember>;
+  onAddMetric?: (payload: {
+    name: string;
+    defaultPoints: number;
+    multiplier: number;
+    description: string;
+  }) => Promise<BoardMetric | void>;
+  onUpdateMetric?: (payload: {
+    metricId: string;
+    name: string;
+    defaultPoints: number;
+    multiplier: number;
+    description: string;
+  }) => Promise<void>;
+  onDeleteMetric?: (metricId: string) => Promise<void>;
   onSubmitScore: (payload: {
     memberId: string;
     memberName: string;
@@ -94,12 +111,17 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
   metrics,
   scoringPolicy = 'cumulative',
   currentAccountId,
+  currentUserEmail,
   isAdmin,
   initialMemberId,
   editingEntry = null,
   isModal = false,
   onClose,
+  onSwitchAccount,
   onAddMember,
+  onAddMetric,
+  onUpdateMetric,
+  onDeleteMetric,
   onSubmitScore,
   onSubmitBatch,
   onUpdateScore,
@@ -147,6 +169,11 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
   const [addingMember, setAddingMember] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [savingRuleOnly, setSavingRuleOnly] = useState(false);
+  const [saveEditedAsDefault, setSaveEditedAsDefault] = useState(true);
+  const [saveCustomAsRule, setSaveCustomAsRule] = useState(true);
+  const [confirmDeleteMetricId, setConfirmDeleteMetricId] = useState<string | null>(null);
+  const [deletingMetricId, setDeletingMetricId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -310,6 +337,98 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
     }
   };
 
+  const selectedExistingMetric = availableSingleMetrics.find((m) => m.id === selectedMetricId);
+  const isSelectedRuleModified = Boolean(
+    isAdmin &&
+      !isEditing &&
+      selectedExistingMetric &&
+      (validBase !== selectedExistingMetric.defaultPoints ||
+        validMult !== selectedExistingMetric.multiplier)
+  );
+  const isCustomCategorySelected = !isEditing && selectedMetricId === 'custom';
+
+  const handleDeleteCategory = async (metricId: string) => {
+    if (!isAdmin || !onDeleteMetric) return;
+    setDeletingMetricId(metricId);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await onDeleteMetric(metricId);
+      setConfirmDeleteMetricId(null);
+      if (selectedMetricId === metricId) {
+        const nextMetric = availableSingleMetrics.find((m) => m.id !== metricId);
+        if (nextMetric) {
+          handleSelectMetric(nextMetric);
+        } else {
+          handleSelectMetric('custom');
+        }
+      }
+      setSuccessMsg('Point option removed for everyone on this board.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to remove point option.');
+    } finally {
+      setDeletingMetricId(null);
+    }
+  };
+
+  const handleSaveRuleOnly = async () => {
+    if (!isAdmin || isEditing) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!Number.isFinite(parsedBase)) {
+      setErrorMsg('Please enter a valid number for base points.');
+      return;
+    }
+    if (!Number.isFinite(parsedMult) || parsedMult <= 0) {
+      setErrorMsg('Multiplier must be greater than 0.');
+      return;
+    }
+
+    setSavingRuleOnly(true);
+    try {
+      if (selectedExistingMetric && onUpdateMetric) {
+        await onUpdateMetric({
+          metricId: selectedExistingMetric.id,
+          name: selectedExistingMetric.name,
+          defaultPoints: validBase,
+          multiplier: validMult,
+          description: selectedExistingMetric.description,
+        });
+        setSuccessMsg(
+          `Updated default for "${selectedExistingMetric.name}" to ${
+            validBase >= 0 ? `+${validBase}` : validBase
+          } pts (${validMult}x) for everyone.`
+        );
+      } else if (isCustomCategorySelected && onAddMetric) {
+        const cleanCustomName = customMetricName.trim();
+        if (!cleanCustomName) {
+          setErrorMsg('Enter a category name to save as a board rule.');
+          setSavingRuleOnly(false);
+          return;
+        }
+        const created = await onAddMetric({
+          name: cleanCustomName,
+          defaultPoints: validBase,
+          multiplier: validMult,
+          description: note.trim(),
+        });
+        if (created && 'id' in created) {
+          setSelectedMetricId(created.id);
+        }
+        setSuccessMsg(
+          `Saved "${cleanCustomName}" (${
+            validBase >= 0 ? `+${validBase}` : validBase
+          } pts) as a board rule for everyone.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save board rule.');
+    } finally {
+      setSavingRuleOnly(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -383,8 +502,8 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
     }
 
     const activeMetric = availableSingleMetrics.find((m) => m.id === selectedMetricId);
-    const metricId = activeMetric ? activeMetric.id : 'custom';
-    const metricName = activeMetric
+    let metricId = activeMetric ? activeMetric.id : 'custom';
+    let metricName = activeMetric
       ? activeMetric.name
       : customMetricName.trim() || 'Custom Points';
 
@@ -411,6 +530,45 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
           setSubmitting(false);
           return;
         }
+
+        let ruleUpdatedMsg = '';
+        if (isAdmin) {
+          if (
+            activeMetric &&
+            onUpdateMetric &&
+            saveEditedAsDefault &&
+            (validBase !== activeMetric.defaultPoints || validMult !== activeMetric.multiplier)
+          ) {
+            await onUpdateMetric({
+              metricId: activeMetric.id,
+              name: activeMetric.name,
+              defaultPoints: validBase,
+              multiplier: validMult,
+              description: activeMetric.description,
+            });
+            ruleUpdatedMsg = ' Default updated for everyone.';
+          } else if (
+            !activeMetric &&
+            onAddMetric &&
+            saveCustomAsRule &&
+            customMetricName.trim() &&
+            customMetricName.trim().toLowerCase() !== 'custom points'
+          ) {
+            const created = await onAddMetric({
+              name: customMetricName.trim(),
+              defaultPoints: validBase,
+              multiplier: validMult,
+              description: note.trim(),
+            });
+            if (created && 'id' in created) {
+              metricId = created.id;
+              metricName = created.name;
+              setSelectedMetricId(created.id);
+            }
+            ruleUpdatedMsg = ' Saved as new default rule for everyone.';
+          }
+        }
+
         await onSubmitScore({
           memberId: targetMember.id,
           memberName: targetMember.name,
@@ -422,7 +580,7 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
         });
         setNote('');
         setSuccessMsg(
-          `Logged ${calculatedTotal >= 0 ? '+' : ''}${calculatedTotal} pts for ${targetMember.name}.`
+          `Logged ${calculatedTotal >= 0 ? '+' : ''}${calculatedTotal} pts for ${targetMember.name}.${ruleUpdatedMsg}`
         );
         if (isModal && onClose) {
           setTimeout(() => onClose(), 450);
@@ -448,8 +606,26 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
             {isEditing
               ? `Updating entry for ${editingEntry?.memberName}.`
               : isAdmin
-                ? 'Signed in as score editor — you can log or edit scores for any teammate.'
-                : `Log your own candidate milestones. Only ${ADMIN_EMAIL} can edit other teammates' scores.`}
+                ? 'Signed in as Score Admin — you can manage point options, save defaults for everyone, and score any teammate.'
+                : (
+                  <>
+                    {currentUserEmail ? `Signed in as ${currentUserEmail}. ` : ''}
+                    Only <span className="font-mono text-slate-700">{ADMIN_EMAIL}</span> can edit
+                    defaults or other teammates&apos; scores.
+                    {onSwitchAccount && (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          onClick={onSwitchAccount}
+                          className="font-semibold text-[#0F2942] underline hover:text-[#C81E1E]"
+                        >
+                          Switch Account
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
           </p>
         </div>
         {isModal && onClose && (
@@ -913,29 +1089,90 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
         ) : (
           <>
             <div className="space-y-2">
-              <span className="block text-xs font-semibold text-slate-700">Scoring Category</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="block text-xs font-semibold text-slate-700">Scoring Category</span>
+                {isAdmin && !isEditing && onDeleteMetric && availableSingleMetrics.length > 0 && (
+                  <span className="text-[11px] text-slate-400">
+                    Click trash on any option to remove it for all
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-0.5">
                 {availableSingleMetrics.map((metric) => {
                   const active = selectedMetricId === metric.id;
+                  const isConfirmingDel = confirmDeleteMetricId === metric.id;
+                  const isDeletingThis = deletingMetricId === metric.id;
                   return (
-                    <button
+                    <div
                       key={metric.id}
-                      type="button"
                       onClick={() => handleSelectMetric(metric)}
-                      className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 ${
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectMetric(metric);
+                        }
+                      }}
+                      className={`text-left px-3 py-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                         active
                           ? 'border-[#0F2942] bg-[#0F2942]/5 text-slate-900'
                           : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                      <span className="text-xs font-medium truncate">{metric.name}</span>
-                      <span className="font-mono tabular-nums text-xs font-semibold shrink-0 text-slate-900">
-                        {metric.defaultPoints >= 0
-                          ? `+${metric.defaultPoints}`
-                          : metric.defaultPoints}
-                        {metric.multiplier !== 1 ? ` × ${metric.multiplier}` : ''}
-                      </span>
-                    </button>
+                      <span className="text-xs font-medium truncate min-w-0">{metric.name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`font-mono tabular-nums text-xs font-semibold ${
+                            metric.defaultPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+                          }`}
+                        >
+                          {metric.defaultPoints >= 0
+                            ? `+${metric.defaultPoints}`
+                            : metric.defaultPoints}
+                          {metric.multiplier !== 1 ? ` × ${metric.multiplier}` : ''}
+                        </span>
+                        {isAdmin && !isEditing && onDeleteMetric && (
+                          <div
+                            className="inline-flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isConfirmingDel ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isDeletingThis}
+                                  aria-label={`Confirm remove ${metric.name}`}
+                                  onClick={() => handleDeleteCategory(metric.id)}
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#C81E1E] rounded hover:bg-[#A61717]"
+                                >
+                                  {isDeletingThis ? '...' : 'Del'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeletingThis}
+                                  aria-label="Cancel remove"
+                                  onClick={() => setConfirmDeleteMetricId(null)}
+                                  className="px-1 py-0.5 text-[10px] text-slate-600 bg-slate-100 rounded hover:bg-slate-200"
+                                >
+                                  ✕
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Remove ${metric.name} option`}
+                                title={`Remove ${metric.name}`}
+                                onClick={() => setConfirmDeleteMetricId(metric.id)}
+                                className="p-1 text-slate-400 hover:text-[#C81E1E] hover:bg-red-50 rounded transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   );
                 })}
                 <button
@@ -953,14 +1190,30 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
               </div>
 
               {selectedMetricId === 'custom' && (
-                <input
-                  type="text"
-                  maxLength={VALIDATION_LIMITS.MAX_METRIC_NAME_LEN}
-                  value={customMetricName}
-                  onChange={(e) => setCustomMetricName(e.target.value)}
-                  placeholder="Category name (e.g. Executive Closure)"
-                  className="w-full mt-2 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                />
+                <div className="space-y-2 mt-2">
+                  <input
+                    type="text"
+                    maxLength={VALIDATION_LIMITS.MAX_METRIC_NAME_LEN}
+                    value={customMetricName}
+                    onChange={(e) => setCustomMetricName(e.target.value)}
+                    placeholder="Category name (e.g. Executive Closure, Offer Backout)"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                  />
+                  {isAdmin && !isEditing && onAddMetric && (
+                    <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={saveCustomAsRule}
+                        onChange={(e) => setSaveCustomAsRule(e.target.checked)}
+                        className="rounded border-slate-300 text-[#0F2942] focus:ring-[#0F2942]"
+                      />
+                      <span>
+                        Save &ldquo;{customMetricName.trim() || 'new rule'}&rdquo; as a permanent
+                        default option for everyone
+                      </span>
+                    </label>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1074,6 +1327,27 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
               ))}
             </div>
 
+            {isSelectedRuleModified && onUpdateMetric && selectedExistingMetric && (
+              <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200 space-y-2">
+                <label className="flex items-start gap-2 text-xs text-amber-950 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={saveEditedAsDefault}
+                    onChange={(e) => setSaveEditedAsDefault(e.target.checked)}
+                    className="mt-0.5 rounded border-amber-400 text-[#0F2942] focus:ring-[#0F2942]"
+                  />
+                  <span>
+                    Save{' '}
+                    <strong className="font-mono">
+                      {validBase >= 0 ? `+${validBase}` : validBase} pts ({validMult}x)
+                    </strong>{' '}
+                    as the new default for <strong>{selectedExistingMetric.name}</strong> (applies
+                    for everyone)
+                  </span>
+                </label>
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="score-note"
@@ -1094,7 +1368,7 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
           </>
         )}
 
-        <div className="pt-2 flex items-center justify-end gap-3">
+        <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
           {isModal && onClose && (
             <button
               type="button"
@@ -1104,10 +1378,29 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
               Cancel
             </button>
           )}
+          {!isEditing &&
+            loggerMode === 'custom' &&
+            isAdmin &&
+            ((isSelectedRuleModified && onUpdateMetric) ||
+              (isCustomCategorySelected &&
+                onAddMetric &&
+                customMetricName.trim().length > 0 &&
+                customMetricName.trim().toLowerCase() !== 'custom points')) && (
+              <button
+                type="button"
+                disabled={savingRuleOnly || submitting}
+                onClick={handleSaveRuleOnly}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 disabled:opacity-60 transition-colors whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingRuleOnly ? 'Saving Rule...' : 'Save Default Only'}</span>
+              </button>
+            )}
           <button
             type="submit"
             disabled={
               submitting ||
+              savingRuleOnly ||
               (!isEditing && !isAdmin && !ownMember) ||
               (!isEditing && loggerMode === 'stages' && !stageBundle.hasSelection)
             }

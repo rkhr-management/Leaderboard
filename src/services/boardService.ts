@@ -936,27 +936,31 @@ export async function addBoardMetric(params: {
   multiplier: number;
   description: string;
   createdByAccountId: string;
-}): Promise<void> {
+}): Promise<BoardMetric> {
   const metricId = generateId('metric');
   const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN);
   if (!cleanName) throw new Error('Rule name is required.');
+
+  const safeDefaultPoints = clampNumber(
+    params.defaultPoints,
+    VALIDATION_LIMITS.MIN_BASE_POINTS,
+    VALIDATION_LIMITS.MAX_BASE_POINTS
+  );
+  const safeMultiplier = clampNumber(
+    params.multiplier,
+    VALIDATION_LIMITS.MIN_MULTIPLIER,
+    VALIDATION_LIMITS.MAX_MULTIPLIER
+  );
+  const safeDescription = clampString(params.description, VALIDATION_LIMITS.MAX_METRIC_DESC_LEN);
 
   const path = `boards/${params.boardId}/metrics/${metricId}`;
   try {
     await setDoc(doc(db, 'boards', params.boardId, 'metrics', metricId), {
       boardId: params.boardId,
       name: cleanName,
-      defaultPoints: clampNumber(
-        params.defaultPoints,
-        VALIDATION_LIMITS.MIN_BASE_POINTS,
-        VALIDATION_LIMITS.MAX_BASE_POINTS
-      ),
-      multiplier: clampNumber(
-        params.multiplier,
-        VALIDATION_LIMITS.MIN_MULTIPLIER,
-        VALIDATION_LIMITS.MAX_MULTIPLIER
-      ),
-      description: clampString(params.description, VALIDATION_LIMITS.MAX_METRIC_DESC_LEN),
+      defaultPoints: safeDefaultPoints,
+      multiplier: safeMultiplier,
+      description: safeDescription,
       isShared: true,
       createdByAccountId: params.createdByAccountId,
       createdAt: serverTimestamp(),
@@ -965,6 +969,19 @@ export async function addBoardMetric(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+
+  return {
+    id: metricId,
+    boardId: params.boardId,
+    name: cleanName,
+    defaultPoints: safeDefaultPoints,
+    multiplier: safeMultiplier,
+    description: safeDescription,
+    isShared: true,
+    createdByAccountId: params.createdByAccountId,
+    createdAt: null as unknown as BoardMetric['createdAt'],
+    updatedAt: null as unknown as BoardMetric['updatedAt'],
+  };
 }
 
 export async function updateBoardMetric(params: {

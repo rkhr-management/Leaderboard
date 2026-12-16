@@ -777,13 +777,13 @@ function MainApp() {
                 currentAccountId={session?.accountId || null}
                 isAdmin={isAdmin}
                 onRequireLogin={(reason) => requireLogin(reason)}
-                onAddMetric={(payload) =>
-                  addBoardMetric({
+                onAddMetric={async (payload) => {
+                  await addBoardMetric({
                     boardId,
                     ...payload,
                     createdByAccountId: session?.accountId || 'system',
-                  })
-                }
+                  });
+                }}
                 onUpdateMetric={(payload) =>
                   updateBoardMetric({
                     boardId,
@@ -863,6 +863,7 @@ function MainApp() {
               metrics={metrics}
               scoringPolicy={board?.scoringPolicy || 'cumulative'}
               currentAccountId={session.accountId}
+              currentUserEmail={session.email}
               isAdmin={isAdmin}
               initialMemberId={scoreModalMemberId}
               editingEntry={editingEntry}
@@ -870,6 +871,11 @@ function MainApp() {
               onClose={() => {
                 setShowScoreModal(false);
                 setEditingEntry(null);
+              }}
+              onSwitchAccount={() => {
+                setShowScoreModal(false);
+                setEditingEntry(null);
+                setShowAccountModal(true);
               }}
               onAddMember={(name, role) =>
                 addBoardMember({
@@ -879,6 +885,20 @@ function MainApp() {
                   addedByAccountId: session.accountId,
                 })
               }
+              onAddMetric={(payload) =>
+                addBoardMetric({
+                  boardId,
+                  ...payload,
+                  createdByAccountId: session.accountId,
+                })
+              }
+              onUpdateMetric={(payload) =>
+                updateBoardMetric({
+                  boardId,
+                  ...payload,
+                })
+              }
+              onDeleteMetric={(metricId) => deleteBoardMetric(boardId, metricId)}
               onSubmitScore={(payload) =>
                 logScoreEntry({
                   boardId,
