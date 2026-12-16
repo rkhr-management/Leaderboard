@@ -28,6 +28,7 @@ import {
   applyRecruitmentStagePresets,
   createNewBoard,
   deleteAccountAndAllData,
+  deleteBoard,
   deleteBoardMember,
   deleteBoardMetric,
   deleteScoreEntry,
@@ -80,6 +81,7 @@ function MainApp() {
   const [showAccountModal, setShowAccountModal] = useState(false);
 
   const [boardId, setBoardId] = useState<string>(() => readBoardIdFromUrl());
+  const [boardRefreshKey, setBoardRefreshKey] = useState(0);
   const [boardInitializing, setBoardInitializing] = useState(true);
   const [board, setBoard] = useState<ScoreBoard | null>(null);
   const [sharedBoards, setSharedBoards] = useState<ScoreBoard[]>([]);
@@ -195,7 +197,7 @@ function MainApp() {
       unsubMembers?.();
       unsubEntries?.();
     };
-  }, [boardId]);
+  }, [boardId, boardRefreshKey]);
 
   const requireLogin = (reason: string, afterLogin?: () => void) => {
     setLoginPromptReason(reason);
@@ -375,6 +377,21 @@ function MainApp() {
     }
   };
 
+  const handleDeleteBoard = async (targetBoardId: string) => {
+    if (!isAdmin) return;
+    await deleteBoard(targetBoardId);
+    if (targetBoardId === boardId) {
+      const nextBoard = sharedBoards.find((b) => b.id !== targetBoardId);
+      if (nextBoard) {
+        switchBoard(nextBoard.id);
+      } else if (targetBoardId !== DEFAULT_BOARD_ID) {
+        switchBoard(DEFAULT_BOARD_ID);
+      } else {
+        setBoardRefreshKey((k) => k + 1);
+      }
+    }
+  };
+
   const handleQuickLogBatch = async (payload: {
     memberId: string;
     memberName: string;
@@ -406,14 +423,19 @@ function MainApp() {
   ];
 
   const availableBoards = useMemo(() => {
-    const others = sharedBoards.filter((b) => b.id !== DEFAULT_BOARD_ID);
-    return [
-      {
-        id: DEFAULT_BOARD_ID,
-        label: boardId === DEFAULT_BOARD_ID && board?.name ? board.name : 'RK HR Team Scoreboard',
-      },
-      ...others.map((b) => ({ id: b.id, label: b.name })),
-    ];
+    const mapped = sharedBoards.map((b) => ({ id: b.id, label: b.name }));
+    if (!mapped.some((b) => b.id === boardId)) {
+      return [
+        {
+          id: boardId,
+          label:
+            board?.name ||
+            (boardId === DEFAULT_BOARD_ID ? 'RK HR Team Scoreboard' : boardId),
+        },
+        ...mapped,
+      ];
+    }
+    return mapped;
   }, [board?.name, boardId, sharedBoards]);
 
   return (
@@ -808,6 +830,8 @@ function MainApp() {
             ) : (
               <TeamMembersView
                 members={members}
+                boards={sharedBoards}
+                currentBoardId={boardId}
                 currentAccountId={session?.accountId || null}
                 isAdmin={isAdmin}
                 shareUrl={shareUrl}
@@ -820,6 +844,8 @@ function MainApp() {
                   })
                 }
                 onDeleteMember={(memberId) => deleteBoardMember(boardId, memberId)}
+                onSwitchBoard={switchBoard}
+                onDeleteBoard={handleDeleteBoard}
               />
             )}
           </div>

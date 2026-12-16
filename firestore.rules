@@ -150,7 +150,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existing().status == 'active'
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'scoringNotes', 'scoringPolicy', 'status', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isValidId(boardId);
 
       // Scoring metrics / rules
       match /metrics/{metricId} {

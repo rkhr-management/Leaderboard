@@ -1089,3 +1089,50 @@ export async function updateBoardDetails(params: {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function deleteBoard(rawBoardId: string): Promise<void> {
+  const boardId = sanitizeId(rawBoardId);
+  const subcollections: Array<'entries' | 'members' | 'metrics'> = [
+    'entries',
+    'members',
+    'metrics',
+  ];
+
+  const docRefsToDelete = [];
+  for (const sub of subcollections) {
+    const path = `boards/${boardId}/${sub}`;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'boards', boardId, sub),
+          where('boardId', '==', boardId),
+          where('isShared', '==', true)
+        )
+      );
+      for (const d of snap.docs) {
+        docRefsToDelete.push(doc(db, 'boards', boardId, sub, d.id));
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  }
+
+  for (let i = 0; i < docRefsToDelete.length; i += 400) {
+    const slice = docRefsToDelete.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const ref of slice) {
+      batch.delete(ref);
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `boards/${boardId}`);
+    }
+  }
+
+  try {
+    await deleteDoc(doc(db, 'boards', boardId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `boards/${boardId}`);
+  }
+}

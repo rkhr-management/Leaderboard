@@ -9,3 +9,4 @@
 4. **Strict Schema & Bounds**: Every write validates exact required/allowed keys (`hasAll` + `hasOnly`), string `.size()` bounds, numeric point/multiplier bounds (`-10000 <= basePoints <= 10000`, `0 < multiplier <= 100`), bounded arrays (`joinedBoardIds.size() <= 20`), and ID regex `^[a-zA-Z0-9_\-]+$`.
 5. **Referential Integrity (Master Gate)**: Subcollection writes under `/boards/{boardId}` require `boards/{boardId}` to exist with `status == 'active'`. Score entries require the target `memberId` to exist in `/boards/{boardId}/members/{memberId}`.
 6. **Temporal Integrity**: `createdAt == request.time` on create and immutable on update; `updatedAt == request.time` on create and update.
+7. **Board Cleanup**: Scoreboards and their subcollections (`metrics`, `members`, `entries`) require valid IDs (`^[a-zA-Z0-9_\-]+$`) for deletion so admins can delete old or newly created boards cleanly.
