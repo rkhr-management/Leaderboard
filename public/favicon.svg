@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="rk-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EF4444" />
+      <stop offset="100%" stop-color="#B91C1C" />
+    </linearGradient>
+    <clipPath id="rk-clip">
+      <rect x="2" y="2" width="60" height="60" rx="14" ry="14" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#rk-clip)">
+    <!-- Vivid crimson tile so the tab icon pops in light, dark, and tinted tab strips -->
+    <rect x="2" y="2" width="60" height="60" fill="url(#rk-bg)" />
+    <!-- Signature RK HR deep navy base stripe -->
+    <rect x="2" y="51" width="60" height="11" fill="#0F2942" />
+    <!-- Subtle gold hairline accent separating navy stripe -->
+    <rect x="2" y="49" width="60" height="2.2" fill="#FBBF24" />
+  </g>
+
+  <g transform="translate(-1.5 -1.5)">
+    <!-- Bold geometric white "R" (pure paths for identical rendering everywhere) -->
+    <path
+      fill="#FFFFFF"
+      fill-rule="evenodd"
+      d="M10 13 H23.5 C28.9 13 32 16.2 32 21.3 C32 25.4 29.8 28.2 26.2 29.1 L32.2 42 H25.1 L19.8 29.9 H16.5 V42 H10 Z M16.5 18.6 V24.6 H22.4 C24.6 24.6 25.8 23.4 25.8 21.6 C25.8 19.7 24.6 18.6 22.4 18.6 Z"
+    />
+
+    <!-- Bold geometric white "K" -->
+    <path
+      fill="#FFFFFF"
+      d="M35.5 13 H42 V25.2 L50.1 13 H56.6 L47.6 26.6 L57 42 H49.9 L43.4 30.8 L42 32.8 V42 H35.5 Z"
+    />
+  </g>
+</svg>
