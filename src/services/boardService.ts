@@ -752,6 +752,22 @@ export async function deleteBoardMember(boardId: string, memberId: string): Prom
   }
 }
 
+export async function setMemberAdminStatus(params: {
+  boardId: string;
+  memberId: string;
+  isAdmin: boolean;
+}): Promise<void> {
+  const path = `boards/${params.boardId}/members/${params.memberId}`;
+  try {
+    await updateDoc(doc(db, 'boards', params.boardId, 'members', params.memberId), {
+      isAdmin: params.isAdmin,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function logScoreEntry(params: {
   boardId: string;
   memberId: string;

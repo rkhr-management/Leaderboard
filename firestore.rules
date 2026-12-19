@@ -29,6 +29,15 @@ service cloud.firestore {
       return accountId == 'acct-03e7a334817970f5dbb6893ef12e665e';
     }
 
+    // True for Primary Admin (hello@rkhrm.com) OR a teammate granted isAdmin: true on this board
+    function isBoardAdminAccount(boardId, accountId) {
+      return isScoreAdminAccountId(accountId)
+        || (
+          exists(/databases/$(database)/documents/boards/$(boardId)/members/$(('member-' + accountId)))
+          && get(/databases/$(database)/documents/boards/$(boardId)/members/$(('member-' + accountId))).data.get('isAdmin', false) == true
+        );
+    }
+
     function isBoardActive(boardId) {
       return exists(/databases/$(database)/documents/boards/$(boardId))
         && get(/databases/$(database)/documents/boards/$(boardId)).data.status == 'active';
@@ -80,13 +89,14 @@ service cloud.firestore {
 
     function isValidBoardMember(data) {
       return data.keys().hasAll(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isShared', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isAdmin', 'isShared', 'createdAt', 'updatedAt'])
         && isValidId(data.boardId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.role is string && data.role.size() <= 60
         && data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20
         && isValidId(data.addedByAccountId)
         && data.linkedAccountId is string && data.linkedAccountId.size() <= 128
+        && (!('isAdmin' in data) || data.isAdmin is bool)
         && data.isShared is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -185,6 +195,7 @@ service cloud.firestore {
           && isValidBoardMember(incoming())
           && incoming().boardId == boardId
           && incoming().isShared == true
+          && (!('isAdmin' in incoming()) || incoming().isAdmin == false || isScoreAdminAccountId(incoming().addedByAccountId))
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isBoardActive(boardId);
@@ -196,7 +207,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'avatarColor', 'linkedAccountId', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'avatarColor', 'linkedAccountId', 'isAdmin', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidId(memberId) && isBoardActive(boardId);
       }
 
@@ -212,7 +223,7 @@ service cloud.firestore {
           && incoming().isShared == true
           && incoming().lastEditedByAccountId == incoming().submittedByAccountId
           && (
-            isScoreAdminAccountId(incoming().submittedByAccountId)
+            isBoardAdminAccount(boardId, incoming().submittedByAccountId)
             || incoming().memberId == ('member-' + incoming().submittedByAccountId)
           )
           && incoming().createdAt == request.time
@@ -229,7 +240,7 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['basePoints', 'multiplier', 'totalPoints', 'note', 'metricId', 'metricName', 'lastEditedByAccountId', 'updatedAt'])
           && (
-            isScoreAdminAccountId(incoming().lastEditedByAccountId)
+            isBoardAdminAccount(boardId, incoming().lastEditedByAccountId)
             || (
               incoming().lastEditedByAccountId == existing().submittedByAccountId
               && existing().memberId == ('member-' + existing().submittedByAccountId)

@@ -1,6 +1,49 @@
-import React, { useState } from 'react';
-import { ArrowRight, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, X } from 'lucide-react';
 import { VALIDATION_LIMITS } from '../types';
+
+function levenshtein(a: string, b: string): number {
+  const dp: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[b.length];
+}
+
+function getEmailTypoSuggestion(rawEmail: string): string | null {
+  const clean = rawEmail.trim().toLowerCase();
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 0 || atIdx === clean.length - 1) return null;
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  if (domain === 'rkhrm.com') return null;
+
+  const commonTypos = new Set([
+    'rkrhm.com',
+    'rkhmr.com',
+    'rkhrn.com',
+    'rhkrm.com',
+    'rkhrm.co',
+    'rkhrm.con',
+    'rkhrm.om',
+    'rkhrm.cm',
+  ]);
+
+  if (commonTypos.has(domain) || (domain.includes('.') && levenshtein(domain, 'rkhrm.com') <= 2 && domain !== 'rkhrm.in')) {
+    return `${local}@rkhrm.com`;
+  }
+  if (local === 'hello' && domain === 'rkhrm.in') {
+    return 'hello@rkhrm.com';
+  }
+  return null;
+}
 
 interface LoginModalProps {
   promptReason?: string;
@@ -18,6 +61,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [department, setDepartment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const typoSuggestion = useMemo(() => getEmailTypoSuggestion(email), [email]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,6 +162,24 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               placeholder="e.g. priya@rkhrm.com"
               className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
             />
+            {typoSuggestion && (
+              <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                <span className="inline-flex items-start gap-1.5 leading-snug">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Did you mean <strong className="font-mono">{typoSuggestion}</strong>? A typo
+                    creates a separate account.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEmail(typoSuggestion)}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-[#0F2942] bg-white border border-amber-300 rounded-md hover:bg-amber-100 whitespace-nowrap"
+                >
+                  Use {typoSuggestion}
+                </button>
+              </div>
+            )}
           </div>
 
           <div>

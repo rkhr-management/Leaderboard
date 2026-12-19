@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Pencil, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Lock, Pencil, Search, Trash2 } from 'lucide-react';
 import { BoardMember, ScoreEntry } from '../types';
 import {
   formatMonthLabel,
@@ -17,6 +17,7 @@ interface ActivityFeedProps {
   isAdmin: boolean;
   onEditEntry: (entry: ScoreEntry) => void;
   onDeleteEntry: (entryId: string) => Promise<void>;
+  onRequireLogin?: (reason: string) => void;
 }
 
 function formatDateTime(entry: ScoreEntry): { dateGroup: string; exactTime: string } {
@@ -61,6 +62,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
   isAdmin,
   onEditEntry,
   onDeleteEntry,
+  onRequireLogin,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [memberFilter, setMemberFilter] = useState<string>('all');
@@ -70,23 +72,43 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
   const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
   const isViewingCurrentMonth = selectedMonth === currentMonthKey;
 
+  const myMemberIdSet = useMemo(() => {
+    if (!currentAccountId) return new Set<string>();
+    const ids = new Set<string>([`member-${currentAccountId}`]);
+    for (const m of members) {
+      if (m.linkedAccountId === currentAccountId || m.id === `member-${currentAccountId}`) {
+        ids.add(m.id);
+      }
+    }
+    return ids;
+  }, [currentAccountId, members]);
+
+  const scopedEntries = useMemo(() => {
+    if (isAdmin) return entries;
+    if (!currentAccountId) return [];
+    return entries.filter(
+      (entry) =>
+        myMemberIdSet.has(entry.memberId) || entry.submittedByAccountId === currentAccountId
+    );
+  }, [currentAccountId, entries, isAdmin, myMemberIdSet]);
+
   const availableCategories = useMemo(() => {
     const names = new Set<string>();
-    for (const entry of entries) {
+    for (const entry of scopedEntries) {
       const ms = entry.createdAt?.toMillis?.() ?? Date.now();
       if (toMonthKey(ms) === selectedMonth) {
         names.add(entry.metricName);
       }
     }
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [entries, selectedMonth]);
+  }, [scopedEntries, selectedMonth]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return entries.filter((entry) => {
+    return scopedEntries.filter((entry) => {
       const ms = entry.createdAt?.toMillis?.() ?? Date.now();
       if (toMonthKey(ms) !== selectedMonth) return false;
-      if (memberFilter !== 'all' && entry.memberId !== memberFilter) return false;
+      if (isAdmin && memberFilter !== 'all' && entry.memberId !== memberFilter) return false;
       if (categoryFilter !== 'all' && entry.metricName !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -96,7 +118,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
         entry.submittedByName.toLowerCase().includes(q)
       );
     });
-  }, [categoryFilter, entries, memberFilter, searchQuery, selectedMonth]);
+  }, [categoryFilter, isAdmin, memberFilter, scopedEntries, searchQuery, selectedMonth]);
 
   const groupedByDay = useMemo(() => {
     const groups: Array<{ label: string; items: ScoreEntry[]; dayTotal: number }> = [];
@@ -181,7 +203,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
+          <div className={isAdmin ? 'grid grid-cols-2 sm:flex items-center gap-2.5' : 'flex items-center gap-2.5'}>
             <select
               aria-label="Filter activity by category"
               value={categoryFilter}
@@ -196,31 +218,63 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
               ))}
             </select>
 
-            <select
-              aria-label="Filter activity by teammate"
-              value={memberFilter}
-              onChange={(e) => setMemberFilter(e.target.value)}
-              className="w-full sm:w-auto px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-            >
-              <option value="all">All Teammates</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            {isAdmin && (
+              <select
+                aria-label="Filter activity by teammate"
+                value={memberFilter}
+                onChange={(e) => setMemberFilter(e.target.value)}
+                className="w-full sm:w-auto px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              >
+                <option value="all">All Teammates</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
       </div>
 
-      {groupedByDay.length === 0 ? (
+      {!isAdmin && currentAccountId && (
+        <p className="text-xs text-slate-500 px-1 flex items-center gap-1.5">
+          <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <span>Showing only your score activity. Only Admin can view the full team log.</span>
+        </p>
+      )}
+
+      {!isAdmin && !currentAccountId ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 sm:p-12 text-center space-y-3">
+          <Lock className="w-8 h-8 text-slate-300 mx-auto" />
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              Sign in to view your activity log
+            </h3>
+            <p className="text-sm text-slate-600 mt-1">
+              Each teammate sees only their own entries. Admin can view the full team log.
+            </p>
+          </div>
+          {onRequireLogin && (
+            <button
+              type="button"
+              onClick={() => onRequireLogin('Sign in to view your personal score activity log.')}
+              className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors"
+            >
+              Sign In
+            </button>
+          )}
+        </div>
+      ) : groupedByDay.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 sm:p-12 text-center">
           <Clock className="w-8 h-8 text-slate-300 mx-auto mb-3" />
           <h3 className="text-base font-semibold text-slate-900">
-            No score activity in {formatMonthLabel(selectedMonth)}
+            No {isAdmin ? '' : 'personal '}score activity in {formatMonthLabel(selectedMonth)}
           </h3>
           <p className="text-sm text-slate-600 mt-1">
-            Point updates logged in this month will appear here grouped by day with exact timestamps.
+            {isAdmin
+              ? 'Point updates logged in this month will appear here grouped by day with exact timestamps.'
+              : 'Your logged score updates for this month will appear here grouped by day.'}
           </p>
         </div>
       ) : (

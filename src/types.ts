@@ -44,11 +44,26 @@ export interface AccountSession {
   department: string;
 }
 
-export function isScoreAdmin(session: AccountSession | null): boolean {
+export function isPrimaryAdmin(session: AccountSession | null): boolean {
   if (!session) return false;
   return (
     session.email.trim().toLowerCase() === ADMIN_EMAIL ||
     session.accountId === ADMIN_ACCOUNT_ID
+  );
+}
+
+export function isScoreAdmin(
+  session: AccountSession | null,
+  members?: BoardMember[]
+): boolean {
+  if (!session) return false;
+  if (isPrimaryAdmin(session)) return true;
+  if (!members || members.length === 0) return false;
+  const ownMemberId = `member-${session.accountId}`;
+  return members.some(
+    (m) =>
+      m.isAdmin === true &&
+      (m.linkedAccountId === session.accountId || m.id === ownMemberId)
   );
 }
 
@@ -255,6 +270,7 @@ export interface BoardMember {
   avatarColor: string;
   addedByAccountId: string;
   linkedAccountId: string;
+  isAdmin?: boolean;
   isShared: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -291,7 +307,7 @@ export interface LeaderboardRow {
   dailyTotals: Record<string, number>;
 }
 
-export type ActiveTab = 'leaderboard' | 'activity' | 'manage';
+export type ActiveTab = 'leaderboard' | 'insights' | 'activity' | 'manage';
 export type TimeframeFilter = 'month' | 'today';
 export type SortMode = 'points_desc' | 'entries_desc' | 'name_asc';
 export type LeaderboardMode = 'overall' | 'daily';

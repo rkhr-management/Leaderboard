@@ -186,6 +186,10 @@
           "minLength": 0,
           "maxLength": 128
         },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "True when Primary Admin (hello@rkhrm.com) grants delegated admin access to this teammate on the board."
+        },
         "isShared": {
           "type": "boolean"
         },

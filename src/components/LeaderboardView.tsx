@@ -244,13 +244,62 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     return highest > 0 ? highest : 1;
   }, [rankedAllRows]);
 
+  const myMemberIdSet = useMemo(() => {
+    if (!currentAccountId) return new Set<string>();
+    const ids = new Set<string>([`member-${currentAccountId}`]);
+    for (const m of members) {
+      if (m.linkedAccountId === currentAccountId || m.id === `member-${currentAccountId}`) {
+        ids.add(m.id);
+      }
+    }
+    return ids;
+  }, [currentAccountId, members]);
+
+  const myFilteredEntries = useMemo(() => {
+    if (myMemberIdSet.size === 0) return [];
+    return filteredEntries.filter((e) => myMemberIdSet.has(e.memberId));
+  }, [filteredEntries, myMemberIdSet]);
+
   const totalMonthPoints = useMemo(() => {
-    return filteredEntries.reduce((acc, e) => acc + e.totalPoints, 0);
+    return (
+      Math.round(filteredEntries.reduce((acc, e) => acc + e.totalPoints, 0) * 100) / 100
+    );
   }, [filteredEntries]);
 
+  const myTotalMonthPoints = useMemo(() => {
+    return (
+      Math.round(myFilteredEntries.reduce((acc, e) => acc + e.totalPoints, 0) * 100) / 100
+    );
+  }, [myFilteredEntries]);
+
   const todayTotalPoints = useMemo(() => {
-    return rows.reduce((acc, r) => acc + r.todayPoints, 0);
-  }, [rows]);
+    return (
+      Math.round(
+        monthEntries
+          .filter((e) => toDateKey(e.createdAt?.toMillis?.() ?? Date.now()) === todayKey)
+          .reduce((acc, e) => acc + e.totalPoints, 0) * 100
+      ) / 100
+    );
+  }, [monthEntries, todayKey]);
+
+  const myTodayPoints = useMemo(() => {
+    return (
+      Math.round(
+        monthEntries
+          .filter(
+            (e) =>
+              myMemberIdSet.has(e.memberId) &&
+              toDateKey(e.createdAt?.toMillis?.() ?? Date.now()) === todayKey
+          )
+          .reduce((acc, e) => acc + e.totalPoints, 0) * 100
+      ) / 100
+    );
+  }, [monthEntries, myMemberIdSet, todayKey]);
+
+  const scopedEntriesForOverview = isAdmin ? filteredEntries : myFilteredEntries;
+  const scopedMonthPoints = isAdmin ? totalMonthPoints : myTotalMonthPoints;
+  const scopedTodayPoints = isAdmin ? todayTotalPoints : myTodayPoints;
+  const canViewScopedOverview = isAdmin || isSignedIn;
 
   const activeContributorsCount = useMemo(() => {
     return rows.filter((r) => r.entryCount > 0).length;
@@ -275,9 +324,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   }, [rankedAllRows, topThree]);
 
   const latestMonthUpdateMs = useMemo(() => {
-    if (filteredEntries.length === 0) return 0;
-    return Math.max(...filteredEntries.map((e) => e.createdAt?.toMillis?.() ?? 0));
-  }, [filteredEntries]);
+    const source = isAdmin ? filteredEntries : myFilteredEntries;
+    if (source.length === 0) return 0;
+    return Math.max(...source.map((e) => e.createdAt?.toMillis?.() ?? 0));
+  }, [filteredEntries, isAdmin, myFilteredEntries]);
 
   const inspectedMember = useMemo(() => {
     if (!selectedMemberId) return null;
@@ -397,18 +447,32 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 sm:gap-5">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-            <div>
-              <span className="text-slate-500">
-                {timeframe === 'today' ? 'Today: ' : `${formatShortMonthLabel(selectedMonth)}: `}
-              </span>
-              <span className="font-mono tabular-nums font-bold text-slate-900">
-                {loading ? '—' : `${formatPoints(totalMonthPoints)} pts`}
-              </span>
-            </div>
+            {canViewScopedOverview ? (
+              <div>
+                <span className="text-slate-500">
+                  {isAdmin
+                    ? timeframe === 'today'
+                      ? 'Team Today: '
+                      : `Team ${formatShortMonthLabel(selectedMonth)}: `
+                    : timeframe === 'today'
+                      ? 'My Today: '
+                      : `My ${formatShortMonthLabel(selectedMonth)}: `}
+                </span>
+                <span className="font-mono tabular-nums font-bold text-slate-900">
+                  {loading ? '—' : `${formatPoints(scopedMonthPoints)} pts`}
+                </span>
+              </div>
+            ) : (
+              <div className="text-slate-500">Sign in to view your totals</div>
+            )}
             <div className="text-slate-500">
               <span>Updated </span>
               <span className="font-medium text-slate-700">
-                {loading ? '—' : formatUpdatedTimestamp(latestMonthUpdateMs)}
+                {loading
+                  ? '—'
+                  : canViewScopedOverview
+                    ? formatUpdatedTimestamp(latestMonthUpdateMs)
+                    : '—'}
               </span>
             </div>
           </div>
@@ -454,35 +518,53 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       >
         <div className="p-3.5 sm:px-5 sm:py-4 border-b border-r lg:border-b-0 border-slate-200 min-w-0">
           <p className="text-[11px] font-medium text-slate-500 truncate">
-            {timeframe === 'today' ? 'Today Total' : `${formatShortMonthLabel(selectedMonth)} Total`}
+            {isAdmin
+              ? timeframe === 'today'
+                ? 'Team Today Total'
+                : `${formatShortMonthLabel(selectedMonth)} Total`
+              : timeframe === 'today'
+                ? 'My Today Total'
+                : `My ${formatShortMonthLabel(selectedMonth)} Total`}
           </p>
           <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
-            {loading ? '—' : `${formatPoints(totalMonthPoints)} pts`}
+            {loading || !canViewScopedOverview ? '—' : `${formatPoints(scopedMonthPoints)} pts`}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {filteredEntries.length} {filteredEntries.length === 1 ? 'update' : 'updates'} logged
+            {!canViewScopedOverview
+              ? 'Sign in to view yours'
+              : `${scopedEntriesForOverview.length} ${scopedEntriesForOverview.length === 1 ? 'update' : 'updates'} logged`}
           </p>
         </div>
 
         <div className="p-3.5 sm:px-5 sm:py-4 border-b lg:border-b-0 lg:border-r border-slate-200 min-w-0">
-          <p className="text-[11px] font-medium text-slate-500 truncate">Today&apos;s Activity</p>
+          <p className="text-[11px] font-medium text-slate-500 truncate">
+            {isAdmin ? "Today's Activity" : "My Today's Activity"}
+          </p>
           <p
             className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
-              todayTotalPoints > 0
-                ? 'text-emerald-700'
-                : todayTotalPoints < 0
-                  ? 'text-[#C81E1E]'
-                  : 'text-slate-900'
+              !canViewScopedOverview
+                ? 'text-slate-900'
+                : scopedTodayPoints > 0
+                  ? 'text-emerald-700'
+                  : scopedTodayPoints < 0
+                    ? 'text-[#C81E1E]'
+                    : 'text-slate-900'
             }`}
           >
-            {loading
+            {loading || !canViewScopedOverview
               ? '—'
               : isViewingCurrentMonth
-                ? `${todayTotalPoints > 0 ? `+${formatPoints(todayTotalPoints)}` : formatPoints(todayTotalPoints)} pts`
+                ? `${scopedTodayPoints > 0 ? `+${formatPoints(scopedTodayPoints)}` : formatPoints(scopedTodayPoints)} pts`
                 : 'Past month'}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {isViewingCurrentMonth ? 'Live today total' : formatShortMonthLabel(selectedMonth)}
+            {!canViewScopedOverview
+              ? 'Sign in to view yours'
+              : isViewingCurrentMonth
+                ? isAdmin
+                  ? 'Live team today total'
+                  : 'Your live today total'
+                : formatShortMonthLabel(selectedMonth)}
           </p>
         </div>
 

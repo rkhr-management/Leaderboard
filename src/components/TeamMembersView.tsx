@@ -1,6 +1,24 @@
 import React, { useState } from 'react';
-import { Copy, Check, ExternalLink, FolderKanban, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
-import { ADMIN_EMAIL, BoardMember, DEFAULT_BOARD_ID, ScoreBoard, VALIDATION_LIMITS } from '../types';
+import {
+  Copy,
+  Check,
+  ExternalLink,
+  FolderKanban,
+  Plus,
+  Shield,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import {
+  ADMIN_ACCOUNT_ID,
+  ADMIN_EMAIL,
+  BoardMember,
+  DEFAULT_BOARD_ID,
+  ScoreBoard,
+  VALIDATION_LIMITS,
+} from '../types';
 
 interface TeamMembersViewProps {
   members: BoardMember[];
@@ -8,9 +26,11 @@ interface TeamMembersViewProps {
   currentBoardId: string;
   currentAccountId: string | null;
   isAdmin: boolean;
+  isPrimaryAdmin: boolean;
   shareUrl: string;
   onAddMember: (name: string, role: string) => Promise<BoardMember>;
   onDeleteMember: (memberId: string) => Promise<void>;
+  onToggleMemberAdmin: (memberId: string, nextIsAdmin: boolean) => Promise<void>;
   onSwitchBoard: (boardId: string) => void;
   onDeleteBoard: (boardId: string) => Promise<void>;
 }
@@ -28,9 +48,11 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   currentBoardId,
   currentAccountId,
   isAdmin,
+  isPrimaryAdmin,
   shareUrl,
   onAddMember,
   onDeleteMember,
+  onToggleMemberAdmin,
   onSwitchBoard,
   onDeleteBoard,
 }) => {
@@ -39,6 +61,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   const [adding, setAdding] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [togglingAdminId, setTogglingAdminId] = useState<string | null>(null);
   const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null);
   const [deletingBoardId, setDeletingBoardId] = useState<string | null>(null);
   const [boardErrorMsg, setBoardErrorMsg] = useState<string | null>(null);
@@ -89,6 +112,19 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     }
   };
 
+  const handleToggleAdmin = async (member: BoardMember) => {
+    if (!isPrimaryAdmin) return;
+    setTogglingAdminId(member.id);
+    setErrorMsg(null);
+    try {
+      await onToggleMemberAdmin(member.id, !member.isAdmin);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update admin access.');
+    } finally {
+      setTogglingAdminId(null);
+    }
+  };
+
   const handleConfirmDeleteBoard = async (targetBoardId: string) => {
     if (!isAdmin) return;
     setDeletingBoardId(targetBoardId);
@@ -132,9 +168,18 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {members.map((member) => {
-              const canDelete = isAdmin;
+              const isRowPrimaryAdmin =
+                member.linkedAccountId === ADMIN_ACCOUNT_ID ||
+                member.id === `member-${ADMIN_ACCOUNT_ID}`;
+              const isDelegatedAdmin = !isRowPrimaryAdmin && member.isAdmin === true;
+              const hasSignedInAccount = Boolean(
+                member.linkedAccountId || member.id.startsWith('member-acct-')
+              );
+              const canDelete = isAdmin && (!isRowPrimaryAdmin || isPrimaryAdmin);
+              const canManageAdmin = isPrimaryAdmin && !isRowPrimaryAdmin && hasSignedInAccount;
               const isConfirming = confirmRemoveId === member.id;
               const isRemoving = removingId === member.id;
+              const isTogglingAdmin = togglingAdminId === member.id;
               return (
                 <div
                   key={member.id}
@@ -148,49 +193,93 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                       {getInitials(member.name)}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">
-                        {member.name}
-                        {currentAccountId && member.linkedAccountId === currentAccountId && (
-                          <span className="ml-2 text-xs font-medium text-[#C81E1E]">· You</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-medium text-slate-900 truncate">
+                          {member.name}
+                        </p>
+                        {isRowPrimaryAdmin && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#0F2942] rounded">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            <span>Primary Admin</span>
+                          </span>
                         )}
+                        {isDelegatedAdmin && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            <span>Admin</span>
+                          </span>
+                        )}
+                        {currentAccountId && member.linkedAccountId === currentAccountId && (
+                          <span className="text-xs font-medium text-[#C81E1E]">· You</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 truncate">
+                        {member.role || 'Teammate'}
+                        {isPrimaryAdmin && !isRowPrimaryAdmin && !hasSignedInAccount
+                          ? ' · Must sign in before getting Admin'
+                          : ''}
                       </p>
-                      {member.role && (
-                        <p className="text-xs text-slate-500 truncate">{member.role}</p>
-                      )}
                     </div>
                   </div>
-                  {canDelete && (
-                    isConfirming ? (
-                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                        <button
-                          type="button"
-                          disabled={isRemoving}
-                          onClick={() => setConfirmRemoveId(null)}
-                          className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isRemoving}
-                          onClick={() => handleConfirmDelete(member.id)}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
-                        >
-                          {isRemoving ? 'Removing...' : 'Confirm Remove'}
-                        </button>
-                      </div>
-                    ) : (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 ml-auto">
+                    {canManageAdmin && !isConfirming && (
                       <button
                         type="button"
-                        aria-label={`Remove ${member.name}`}
-                        onClick={() => setConfirmRemoveId(member.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors shrink-0"
+                        disabled={isTogglingAdmin}
+                        onClick={() => handleToggleAdmin(member)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-60 ${
+                          isDelegatedAdmin
+                            ? 'text-slate-700 bg-white border-slate-300 hover:bg-slate-100'
+                            : 'text-[#0F2942] bg-slate-50 border-slate-300 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942]'
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Remove</span>
+                        {isDelegatedAdmin ? (
+                          <>
+                            <ShieldOff className="w-3.5 h-3.5" />
+                            <span>{isTogglingAdmin ? 'Updating...' : 'Remove Admin'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>{isTogglingAdmin ? 'Updating...' : 'Make Admin'}</span>
+                          </>
+                        )}
                       </button>
-                    )
-                  )}
+                    )}
+
+                    {canDelete && (
+                      isConfirming ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isRemoving}
+                            onClick={() => setConfirmRemoveId(null)}
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRemoving}
+                            onClick={() => handleConfirmDelete(member.id)}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                          >
+                            {isRemoving ? 'Removing...' : 'Confirm Remove'}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${member.name}`}
+                          onClick={() => setConfirmRemoveId(member.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      )
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -205,7 +294,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               <span>All Scoreboards ({boards.length})</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {isAdmin
+              {isPrimaryAdmin
                 ? 'Switch between boards or delete old and new boards permanently.'
                 : 'Switch between shared scoreboards on this workspace.'}
             </p>
@@ -267,7 +356,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                         </button>
                       )}
 
-                      {isAdmin &&
+                      {isPrimaryAdmin &&
                         (isConfirmingBoard ? (
                           <div className="flex items-center gap-1.5">
                             <button
@@ -375,8 +464,8 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               Teammates are added automatically when they sign in with their email and name.
-              Only <span className="font-mono text-slate-900">{ADMIN_EMAIL}</span> can manage other
-              teammates or edit another teammate&apos;s scores.
+              Only <span className="font-mono text-slate-900">{ADMIN_EMAIL}</span> can grant or
+              revoke Admin access and delete boards.
             </p>
           </div>
         )}

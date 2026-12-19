@@ -255,21 +255,14 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
     const isNeg = item.points < 0;
 
     const borderClass = active
-      ? accent === 'crimson' || accent === 'penalty' || isNeg
+      ? isNeg
         ? 'border-[#C81E1E] bg-red-50/45'
-        : accent === 'amber'
-          ? 'border-amber-500 bg-amber-50/50'
-          : 'border-[#0F2942] bg-slate-100/80'
+        : 'border-emerald-600 bg-emerald-50/45'
       : isNeg
         ? 'border-red-200/80 bg-red-50/15 hover:border-red-300'
         : 'border-slate-200 bg-white hover:border-slate-300';
 
-    const ptsColor =
-      isNeg || accent === 'crimson' || accent === 'penalty'
-        ? 'text-[#C81E1E]'
-        : accent === 'amber'
-          ? 'text-amber-700'
-          : 'text-emerald-700';
+    const ptsColor = isNeg ? 'text-[#C81E1E]' : 'text-emerald-700';
 
     return (
       <div

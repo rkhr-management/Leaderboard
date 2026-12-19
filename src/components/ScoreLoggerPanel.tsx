@@ -828,8 +828,8 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                             : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 truncate">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-900 leading-snug break-words">
                             {idx + 1}. {stage.name}
                           </p>
                           <p
@@ -903,26 +903,24 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                         }}
                         className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                           active
-                            ? isReview
-                              ? 'border-amber-500 bg-amber-50/50'
-                              : 'border-[#C81E1E] bg-red-50/40'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                            ? item.points < 0
+                              ? 'border-[#C81E1E] bg-red-50/45'
+                              : 'border-emerald-600 bg-emerald-50/45'
+                            : item.points < 0
+                              ? 'border-red-200/80 bg-red-50/15 hover:border-red-300'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
-                            {isReview && <Star className="w-3 h-3 text-amber-500 shrink-0" />}
-                            <span className="truncate">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-900 flex items-start gap-1 leading-snug">
+                            {isReview && <Star className="w-3 h-3 text-amber-500 shrink-0 mt-0.5" />}
+                            <span className="break-words">
                               {isReview ? item.name : item.name.replace(/\s*Candidate$/i, '')}
                             </span>
                           </p>
                           <p
                             className={`text-[11px] font-mono tabular-nums font-semibold ${
-                              item.points < 0
-                                ? 'text-[#C81E1E]'
-                                : isReview
-                                  ? 'text-amber-700'
-                                  : 'text-[#C81E1E]'
+                              item.points < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
                             }`}
                           >
                             {item.points >= 0 ? `+${item.points}` : item.points} each
@@ -996,8 +994,8 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                               : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 truncate">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-900 leading-snug break-words">
                             {item.name}
                           </p>
                           <p
@@ -1124,11 +1122,13 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
                           : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                      <span className="text-xs font-medium truncate min-w-0">{metric.name}</span>
+                      <span className="text-xs font-medium leading-snug break-words min-w-0 flex-1">
+                        {metric.name}
+                      </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
                           className={`font-mono tabular-nums text-xs font-semibold ${
-                            metric.defaultPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+                            metric.defaultPoints < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
                           }`}
                         >
                           {metric.defaultPoints >= 0

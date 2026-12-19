@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Check,
   Copy,
   FolderPlus,
@@ -18,6 +19,7 @@ import { LoginModal } from './components/LoginModal';
 import { AccountModal } from './components/AccountModal';
 import { QuickScoreStrip } from './components/QuickScoreStrip';
 import { LeaderboardView } from './components/LeaderboardView';
+import { AdminInsightsView } from './components/AdminInsightsView';
 import { ScoreLoggerPanel } from './components/ScoreLoggerPanel';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ScoreRulesView } from './components/ScoreRulesView';
@@ -39,6 +41,7 @@ import {
   logScoreEntry,
   sanitizeId,
   saveStoredSession,
+  setMemberAdminStatus,
   subscribeToBoard,
   subscribeToEntries,
   subscribeToMembers,
@@ -53,9 +56,11 @@ import {
 import {
   AccountSession,
   ActiveTab,
+  ADMIN_ACCOUNT_ID,
   BoardMember,
   BoardMetric,
   DEFAULT_BOARD_ID,
+  isPrimaryAdmin,
   isScoreAdmin,
   ScoreBoard,
   ScoreEntry,
@@ -73,7 +78,6 @@ type ManageSection = 'rules' | 'team';
 
 function MainApp() {
   const [session, setSession] = useState<AccountSession | null>(() => loadStoredSession());
-  const isAdmin = useMemo(() => isScoreAdmin(session), [session]);
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginPromptReason, setLoginPromptReason] = useState<string | undefined>(undefined);
@@ -89,6 +93,9 @@ function MainApp() {
   const [members, setMembers] = useState<BoardMember[]>([]);
   const [entries, setEntries] = useState<ScoreEntry[]>([]);
   const [dataError, setDataError] = useState<string | null>(null);
+
+  const isPrimary = useMemo(() => isPrimaryAdmin(session), [session]);
+  const isAdmin = useMemo(() => isScoreAdmin(session, members), [session, members]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('leaderboard');
   const [manageSection, setManageSection] = useState<ManageSection>('rules');
@@ -378,7 +385,7 @@ function MainApp() {
   };
 
   const handleDeleteBoard = async (targetBoardId: string) => {
-    if (!isAdmin) return;
+    if (!isPrimary) return;
     await deleteBoard(targetBoardId);
     if (targetBoardId === boardId) {
       const nextBoard = sharedBoards.find((b) => b.id !== targetBoardId);
@@ -390,6 +397,21 @@ function MainApp() {
         setBoardRefreshKey((k) => k + 1);
       }
     }
+  };
+
+  const handleToggleMemberAdmin = async (memberId: string, nextIsAdmin: boolean) => {
+    if (!isPrimary) return;
+    await setMemberAdminStatus({ boardId, memberId, isAdmin: nextIsAdmin });
+  };
+
+  const handleDeleteMemberSafe = async (memberId: string) => {
+    if (!isAdmin) return;
+    const target = members.find((m) => m.id === memberId);
+    const isTargetPrimary =
+      memberId === `member-${ADMIN_ACCOUNT_ID}` ||
+      target?.linkedAccountId === ADMIN_ACCOUNT_ID;
+    if (isTargetPrimary && !isPrimary) return;
+    await deleteBoardMember(boardId, memberId);
   };
 
   const handleQuickLogBatch = async (payload: {
@@ -412,12 +434,19 @@ function MainApp() {
     });
   };
 
+  useEffect(() => {
+    if (activeTab === 'insights' && !isAdmin) {
+      setActiveTab('leaderboard');
+    }
+  }, [activeTab, isAdmin]);
+
   const navItems: {
     id: ActiveTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
+    ...(isAdmin ? [{ id: 'insights' as ActiveTab, label: 'Insights', icon: BarChart3 }] : []),
     { id: 'activity', label: 'Activity', icon: Activity },
     { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal },
   ];
@@ -735,11 +764,22 @@ function MainApp() {
               onQuickAddScore={(memberId) => openLogScoreFlow(memberId)}
               onEditEntry={openEditEntryFlow}
               onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
-              onDeleteMember={(memberId) => deleteBoardMember(boardId, memberId)}
+              onDeleteMember={handleDeleteMemberSafe}
               onOpenAddMember={openAddMemberFlow}
               onRequireLogin={(reason) => requireLogin(reason)}
             />
           </>
+        )}
+
+        {activeTab === 'insights' && isAdmin && (
+          <AdminInsightsView
+            members={members}
+            metrics={metrics}
+            entries={entries}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+            loading={boardInitializing}
+          />
         )}
 
         {activeTab === 'activity' && (
@@ -752,6 +792,7 @@ function MainApp() {
             isAdmin={isAdmin}
             onEditEntry={openEditEntryFlow}
             onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
+            onRequireLogin={(reason) => requireLogin(reason)}
           />
         )}
 
@@ -841,6 +882,7 @@ function MainApp() {
                 currentBoardId={boardId}
                 currentAccountId={session?.accountId || null}
                 isAdmin={isAdmin}
+                isPrimaryAdmin={isPrimary}
                 shareUrl={shareUrl}
                 onAddMember={(name, role) =>
                   addBoardMember({
@@ -850,7 +892,8 @@ function MainApp() {
                     addedByAccountId: session?.accountId || 'system',
                   })
                 }
-                onDeleteMember={(memberId) => deleteBoardMember(boardId, memberId)}
+                onDeleteMember={handleDeleteMemberSafe}
+                onToggleMemberAdmin={handleToggleMemberAdmin}
                 onSwitchBoard={switchBoard}
                 onDeleteBoard={handleDeleteBoard}
               />
@@ -887,11 +930,11 @@ function MainApp() {
         aria-label="Mobile navigation"
         className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
       >
-        <div className="grid grid-cols-4 h-14">
+        <div className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} h-14`}>
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
-            const shortLabel = item.id === 'manage' ? 'Rules & Team' : item.label;
+            const shortLabel = item.id === 'manage' ? 'Rules' : item.label;
             return (
               <button
                 key={item.id}
@@ -924,7 +967,7 @@ function MainApp() {
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
         >
-          <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto">
+          <div className="w-full max-w-2xl mx-auto max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-xl">
             <ScoreLoggerPanel
               boardId={boardId}
               members={members}
