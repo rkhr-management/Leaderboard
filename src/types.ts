@@ -19,6 +19,9 @@ export const VALIDATION_LIMITS = {
   MAX_MULTIPLIER: 100,
   MIN_TOTAL_POINTS: -1000000,
   MAX_TOTAL_POINTS: 1000000,
+  MIN_DAILY_TARGET: 1,
+  MAX_DAILY_TARGET: 10000,
+  DEFAULT_DAILY_TARGET: 100,
 } as const;
 
 export const DEFAULT_BOARD_ID = 'team-main';
@@ -241,6 +244,7 @@ export interface ScoreBoard {
   description: string;
   scoringNotes: string;
   scoringPolicy?: ScoringPolicy;
+  dailyTarget?: number;
   ownerId: string;
   ownerName: string;
   isShared: boolean;

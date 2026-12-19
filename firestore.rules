@@ -59,12 +59,13 @@ service cloud.firestore {
 
     function isValidScoreBoard(data) {
       return data.keys().hasAll(['id', 'name', 'description', 'scoringNotes', 'ownerId', 'ownerName', 'isShared', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'description', 'scoringNotes', 'scoringPolicy', 'ownerId', 'ownerName', 'isShared', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'scoringNotes', 'scoringPolicy', 'dailyTarget', 'ownerId', 'ownerName', 'isShared', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.description is string && data.description.size() <= 300
         && data.scoringNotes is string && data.scoringNotes.size() <= 1000
         && (!('scoringPolicy' in data) || data.scoringPolicy in ['cumulative', 'stage_specific'])
+        && (!('dailyTarget' in data) || (isNum(data.dailyTarget) && data.dailyTarget >= 1 && data.dailyTarget <= 10000))
         && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
         && data.isShared is bool
@@ -159,7 +160,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && existing().status == 'active'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'scoringNotes', 'scoringPolicy', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'scoringNotes', 'scoringPolicy', 'dailyTarget', 'status', 'updatedAt']);
       allow delete: if isValidId(boardId);
 
       // Scoring metrics / rules

@@ -73,6 +73,10 @@
           "enum": ["cumulative", "stage_specific"],
           "description": "Defines whether multi-stage candidate milestones sum cumulatively or count only the highest achieved stage."
         },
+        "dailyTarget": {
+          "type": "number",
+          "description": "Board-wide daily point target editable by Admin (defaults to 100, range 1 to 10000)."
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,

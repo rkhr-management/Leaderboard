@@ -3,11 +3,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Flame,
   LogIn,
   Minus,
   Plus,
   SlidersHorizontal,
   Star,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
 import {
@@ -19,17 +22,29 @@ import {
   GOOGLE_REVIEW_BONUS,
   RECRUITMENT_STAGES,
   RecruitmentStageDef,
+  ScoreEntry,
   ScoringPolicy,
   VALIDATION_LIMITS,
 } from '../types';
+import {
+  computeMemberStreak,
+  computeMemberTodayPoints,
+  formatAbsPts,
+  simulateRankPreview,
+} from '../utils/engagement';
 
 interface QuickScoreStripProps {
   metrics: BoardMetric[];
   members: BoardMember[];
+  entries: ScoreEntry[];
+  selectedMonth: string;
+  dailyTarget: number;
   scoringPolicy: ScoringPolicy;
   currentAccountId: string | null;
   currentUserName: string | null;
   isAdmin: boolean;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
   onRequireLogin: (reason: string) => void;
   onQuickLogBatch: (payload: {
     memberId: string;
@@ -67,10 +82,15 @@ function findMetricDef(
 export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   metrics,
   members,
+  entries,
+  selectedMonth,
+  dailyTarget,
   scoringPolicy,
   currentAccountId,
   currentUserName,
   isAdmin,
+  soundEnabled,
+  onToggleSound,
   onRequireLogin,
   onQuickLogBatch,
   onOpenCustomScore,
@@ -136,6 +156,47 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       }),
     [activeGoogleReview, activeSources, activeStages, customMetrics, quantities, scoringPolicy]
   );
+
+  const safeDailyTarget =
+    Number.isFinite(dailyTarget) && dailyTarget >= 1
+      ? Math.round(dailyTarget)
+      : VALIDATION_LIMITS.DEFAULT_DAILY_TARGET;
+
+  const targetTodayPoints = useMemo(() => {
+    if (!effectiveMember) return 0;
+    return computeMemberTodayPoints(effectiveMember.id, entries);
+  }, [effectiveMember, entries]);
+
+  const targetStreak = useMemo(() => {
+    if (!effectiveMember) return 0;
+    return computeMemberStreak(effectiveMember.id, entries);
+  }, [effectiveMember, entries]);
+
+  const targetProgress = Math.max(0, Math.min(1, targetTodayPoints / safeDailyTarget));
+  const ringRadius = 9;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - targetProgress);
+  const hitTarget = targetTodayPoints >= safeDailyTarget;
+
+  const rankPreview = useMemo(() => {
+    if (!bundle.hasSelection || !effectiveMember || bundle.totalPoints === 0) return null;
+    return simulateRankPreview({
+      members,
+      entries,
+      monthKey: selectedMonth,
+      memberId: effectiveMember.id,
+      deltaPoints: bundle.totalPoints,
+      addedEntryCount: bundle.lines.length,
+    });
+  }, [
+    bundle.hasSelection,
+    bundle.lines.length,
+    bundle.totalPoints,
+    effectiveMember,
+    entries,
+    members,
+    selectedMonth,
+  ]);
 
   const getQtyNum = (id: string): number => {
     const n = Number(quantities[id] ?? '0');
@@ -322,15 +383,79 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-[#0F2942] text-white flex items-center justify-center shrink-0">
-            <Zap className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#0F2942] text-white flex items-center justify-center shrink-0">
+              <Zap className="w-3.5 h-3.5" />
+            </div>
             <h2 className="text-sm font-semibold text-slate-900 truncate">
               {isAdmin ? 'Quick Score' : `Quick Score · ${currentUserName}`}
             </h2>
           </div>
+
+          {effectiveMember && (
+            <div
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 pl-0 sm:pl-2 sm:border-l sm:border-slate-200"
+              aria-label="Daily target and streak"
+            >
+              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap">
+                <svg
+                  className="w-5 h-5 -rotate-90 shrink-0"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="#E2E8F0"
+                    strokeWidth="2.5"
+                  />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r={ringRadius}
+                    fill="none"
+                    stroke={hitTarget ? '#059669' : '#0F2942'}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringOffset}
+                    className="transition-[stroke-dashoffset] duration-300"
+                  />
+                </svg>
+                <span>
+                  Today:{' '}
+                  <strong className={hitTarget ? 'text-emerald-700' : 'text-slate-900'}>
+                    {targetTodayPoints > 0
+                      ? formatAbsPts(targetTodayPoints)
+                      : targetTodayPoints < 0
+                        ? `-${formatAbsPts(targetTodayPoints)}`
+                        : '0'}
+                  </strong>
+                  {' / '}
+                  {safeDailyTarget} pts
+                </span>
+              </span>
+
+              {targetStreak > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-slate-700 font-medium whitespace-nowrap"
+                  title="Consecutive positive days (Sundays skipped)"
+                >
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    {targetStreak}
+                  </span>
+                  <span>-day streak</span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -348,6 +473,25 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               ))}
             </select>
           )}
+
+          <button
+            type="button"
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? 'Mute sound and haptics' : 'Turn on sound and haptics'}
+            title={soundEnabled ? 'Sound & haptics on (tap to mute)' : 'Sound & haptics off (tap to enable)'}
+            onClick={onToggleSound}
+            className={`inline-flex items-center justify-center p-2 sm:p-1.5 rounded-lg border transition-colors shrink-0 ${
+              soundEnabled
+                ? 'bg-[#0F2942] border-[#0F2942] text-white hover:bg-[#163A5F]'
+                : 'bg-white border-slate-300 text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -479,12 +623,14 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               disabled={submitting || !bundle.hasSelection}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">
                 {submitting
                   ? 'Saving...'
                   : bundle.hasSelection
-                    ? `Add ${formatSigned(bundle.totalPoints)} pts`
+                    ? rankPreview?.buttonHint
+                      ? `Save ${formatSigned(bundle.totalPoints)} pts · ${rankPreview.buttonHint}`
+                      : `Add ${formatSigned(bundle.totalPoints)} pts`
                     : 'Tap or Enter Qty'}
               </span>
             </button>

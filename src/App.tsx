@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -24,6 +24,7 @@ import { ScoreLoggerPanel } from './components/ScoreLoggerPanel';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ScoreRulesView } from './components/ScoreRulesView';
 import { TeamMembersView } from './components/TeamMembersView';
+import { CelebrationOverlay } from './components/CelebrationOverlay';
 import {
   addBoardMember,
   addBoardMetric,
@@ -67,6 +68,12 @@ import {
   VALIDATION_LIMITS,
 } from './types';
 import { getCurrentMonthKey } from './utils/dateUtils';
+import { CelebrationEvent, evaluateCelebration } from './utils/engagement';
+import {
+  loadSoundEnabled,
+  playScoreFeedback,
+  saveSoundEnabled,
+} from './utils/feedback';
 
 function readBoardIdFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
@@ -116,6 +123,23 @@ function MainApp() {
   const [creatingBoard, setCreatingBoard] = useState(false);
 
   const [linkCopied, setLinkCopied] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
+  const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
+
+  const handleCelebrationComplete = useCallback((id: string) => {
+    setCelebrationEvent((prev) => (prev && prev.id === id ? null : prev));
+  }, []);
+
+  const handleToggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveSoundEnabled(next);
+      if (next) {
+        playScoreFeedback({ enabled: true, kind: 'toggle' });
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onPopState = () => setBoardId(readBoardIdFromUrl());
@@ -426,12 +450,27 @@ function MainApp() {
     }>;
   }) => {
     if (!session) return;
+    const pendingCelebration = evaluateCelebration({
+      members,
+      entries,
+      monthKey: selectedMonth,
+      memberId: payload.memberId,
+      memberName: payload.memberName,
+      items: payload.items,
+    });
     await logScoreBatch({
       boardId,
       ...payload,
       submittedByAccountId: session.accountId,
       submittedByName: session.name,
     });
+    if (pendingCelebration) {
+      setCelebrationEvent(pendingCelebration);
+      playScoreFeedback({
+        enabled: soundEnabled,
+        kind: pendingCelebration.kind === 'major' ? 'major' : 'tap',
+      });
+    }
   };
 
   useEffect(() => {
@@ -742,10 +781,15 @@ function MainApp() {
             <QuickScoreStrip
               metrics={metrics}
               members={members}
+              entries={entries}
+              selectedMonth={selectedMonth}
+              dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
               scoringPolicy={board?.scoringPolicy || 'cumulative'}
               currentAccountId={session?.accountId || null}
               currentUserName={session?.name || null}
               isAdmin={isAdmin}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
               onRequireLogin={(reason) => requireLogin(reason)}
               onQuickLogBatch={handleQuickLogBatch}
               onOpenCustomScore={(memberId) => openLogScoreFlow(memberId)}
@@ -1010,14 +1054,36 @@ function MainApp() {
                 })
               }
               onDeleteMetric={(metricId) => deleteBoardMetric(boardId, metricId)}
-              onSubmitScore={(payload) =>
-                logScoreEntry({
+              onSubmitScore={async (payload) => {
+                const pendingCelebration = evaluateCelebration({
+                  members,
+                  entries,
+                  monthKey: selectedMonth,
+                  memberId: payload.memberId,
+                  memberName: payload.memberName,
+                  items: [
+                    {
+                      metricId: payload.metricId,
+                      metricName: payload.metricName,
+                      basePoints: payload.basePoints,
+                      multiplier: payload.multiplier,
+                    },
+                  ],
+                });
+                await logScoreEntry({
                   boardId,
                   ...payload,
                   submittedByAccountId: session.accountId,
                   submittedByName: session.name,
-                })
-              }
+                });
+                if (pendingCelebration) {
+                  setCelebrationEvent(pendingCelebration);
+                  playScoreFeedback({
+                    enabled: soundEnabled,
+                    kind: pendingCelebration.kind === 'major' ? 'major' : 'tap',
+                  });
+                }
+              }}
               onSubmitBatch={handleQuickLogBatch}
               onUpdateScore={(payload) =>
                 updateScoreEntry({
@@ -1203,6 +1269,10 @@ function MainApp() {
           onDeleteAccount={handleDeleteAccount}
         />
       )}
+      <CelebrationOverlay
+        event={celebrationEvent}
+        onComplete={handleCelebrationComplete}
+      />
     </div>
   );
 }

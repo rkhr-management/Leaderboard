@@ -408,6 +408,7 @@ export async function ensureBoardInitialized(
         scoringNotes:
           'Stages: CV Shortlisted (5), Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
         scoringPolicy: 'cumulative',
+        dailyTarget: VALIDATION_LIMITS.DEFAULT_DAILY_TARGET,
         ownerId: sanitizeId(actorAccountId || 'system-workspace'),
         ownerName: cleanOwnerName,
         isShared: true,
@@ -467,6 +468,7 @@ export async function createNewBoard(params: {
       scoringNotes:
         'Stages: CV Shortlisted (5), Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
       scoringPolicy: 'cumulative',
+      dailyTarget: VALIDATION_LIMITS.DEFAULT_DAILY_TARGET,
       ownerId: params.accountId,
       ownerName: cleanOwner,
       isShared: true,
@@ -1088,6 +1090,7 @@ export async function updateBoardDetails(params: {
   description: string;
   scoringNotes: string;
   scoringPolicy?: ScoringPolicy;
+  dailyTarget?: number;
 }): Promise<void> {
   const path = `boards/${params.boardId}`;
   const updates: Record<string, unknown> = {
@@ -1098,6 +1101,15 @@ export async function updateBoardDetails(params: {
   };
   if (params.scoringPolicy) {
     updates.scoringPolicy = params.scoringPolicy;
+  }
+  if (typeof params.dailyTarget === 'number' && Number.isFinite(params.dailyTarget)) {
+    updates.dailyTarget = Math.round(
+      clampNumber(
+        params.dailyTarget,
+        VALIDATION_LIMITS.MIN_DAILY_TARGET,
+        VALIDATION_LIMITS.MAX_DAILY_TARGET
+      )
+    );
   }
   try {
     await updateDoc(doc(db, 'boards', params.boardId), updates);

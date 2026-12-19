@@ -34,6 +34,8 @@ import {
   toDateKey,
   toMonthKey,
 } from '../utils/dateUtils';
+import { computeBadgesByMember } from '../utils/engagement';
+import { DrawerBadgeList, InlineBadgeIcons } from './BadgeIcons';
 
 interface LeaderboardViewProps {
   members: BoardMember[];
@@ -105,6 +107,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       return toMonthKey(ms) === selectedMonth;
     });
   }, [entries, selectedMonth]);
+
+  const badgesByMember = useMemo(
+    () => computeBadgesByMember(members, entries, selectedMonth),
+    [members, entries, selectedMonth]
+  );
 
   const filteredEntries = useMemo(() => {
     if (timeframe === 'month') return monthEntries;
@@ -688,8 +695,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             {getInitials(item.member.name)}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-base font-bold text-slate-900 truncate">
-                              {item.member.name}
+                            <p className="text-base font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{item.member.name}</span>
+                              <InlineBadgeIcons badges={badgesByMember[item.member.id]} size="sm" />
                             </p>
                             <p className="text-xs text-slate-500 truncate">
                               {item.member.role || 'Teammate'}
@@ -964,10 +972,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           {getInitials(row.member.name)}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 truncate">
-                            {row.member.name}
+                          <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{row.member.name}</span>
+                            <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
                             {isSelf && (
-                              <span className="ml-1.5 text-xs font-medium text-[#C81E1E]">
+                              <span className="text-xs font-medium text-[#C81E1E] shrink-0">
                                 · You
                               </span>
                             )}
@@ -1154,10 +1163,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               {getInitials(row.member.name)}
                             </div>
                             <div className="min-w-0 flex-1 max-w-md">
-                              <p className="font-semibold text-slate-900 truncate">
-                                {row.member.name}
+                              <p className="font-semibold text-slate-900 flex items-center gap-1.5 min-w-0">
+                                <span className="truncate">{row.member.name}</span>
+                                <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
                                 {isSelf && (
-                                  <span className="ml-1.5 text-xs font-medium text-[#C81E1E]">
+                                  <span className="text-xs font-medium text-[#C81E1E] shrink-0">
                                     · You
                                   </span>
                                 )}
@@ -1302,6 +1312,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         <span className="text-sm font-semibold text-slate-900 truncate">
                           {row.member.name}
                         </span>
+                        <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
                       </div>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-900 shrink-0">
                         {formatPoints(row.totalPoints)} pts
@@ -1383,7 +1394,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           #{row.rank}
                         </td>
                         <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
-                          {row.member.name}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{row.member.name}</span>
+                            <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
+                          </span>
                         </td>
                         {activeDates.map((dk) => {
                           const dayVal = row.dailyTotals[dk];
@@ -1488,6 +1502,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   </p>
                 </div>
               </div>
+
+              <DrawerBadgeList badges={badgesByMember[inspectedMember.member.id]} />
 
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">

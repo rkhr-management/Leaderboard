@@ -34,6 +34,7 @@ interface ScoreRulesViewProps {
     description: string;
     scoringNotes: string;
     scoringPolicy: ScoringPolicy;
+    dailyTarget: number;
   }) => Promise<void>;
 }
 
@@ -77,6 +78,10 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
   const [scoringPolicy, setScoringPolicy] = useState<ScoringPolicy>(
     board?.scoringPolicy || 'cumulative'
   );
+  const [dailyTarget, setDailyTarget] = useState<string>(
+    String(board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET)
+  );
+  const [dailyTargetError, setDailyTargetError] = useState<string | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
   const [notesSaved, setNotesSaved] = useState(false);
 
@@ -100,6 +105,7 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
       setBoardDesc(board.description);
       setScoringNotes(board.scoringNotes);
       setScoringPolicy(board.scoringPolicy || 'cumulative');
+      setDailyTarget(String(board.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET));
     }
   }, [board]);
 
@@ -145,6 +151,18 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
       return;
     }
     if (!isAdmin) return;
+    const parsedTarget = Math.round(Number(dailyTarget));
+    if (
+      !Number.isFinite(parsedTarget) ||
+      parsedTarget < VALIDATION_LIMITS.MIN_DAILY_TARGET ||
+      parsedTarget > VALIDATION_LIMITS.MAX_DAILY_TARGET
+    ) {
+      setDailyTargetError(
+        `Daily target must be between ${VALIDATION_LIMITS.MIN_DAILY_TARGET} and ${VALIDATION_LIMITS.MAX_DAILY_TARGET.toLocaleString()} pts.`
+      );
+      return;
+    }
+    setDailyTargetError(null);
     setSavingNotes(true);
     setNotesSaved(false);
     try {
@@ -153,7 +171,9 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
         description: boardDesc,
         scoringNotes,
         scoringPolicy,
+        dailyTarget: parsedTarget,
       });
+      setDailyTarget(String(parsedTarget));
       setNotesSaved(true);
       setTimeout(() => setNotesSaved(false), 2000);
     } finally {
@@ -686,6 +706,34 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
                 </p>
               </button>
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="board-daily-target" className="block text-xs font-medium text-slate-700 mb-1">
+              Board-Wide Daily Target (pts)
+            </label>
+            <input
+              id="board-daily-target"
+              type="number"
+              step={1}
+              min={VALIDATION_LIMITS.MIN_DAILY_TARGET}
+              max={VALIDATION_LIMITS.MAX_DAILY_TARGET}
+              disabled={!canManageRules}
+              value={dailyTarget}
+              onChange={(e) => {
+                setDailyTarget(e.target.value);
+                if (dailyTargetError) setDailyTargetError(null);
+              }}
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Shared daily goal displayed in the Quick Score header ring (default 100 pts).
+            </p>
+            {dailyTargetError && (
+              <p role="alert" className="text-[11px] text-red-700 mt-1 font-medium">
+                {dailyTargetError}
+              </p>
+            )}
           </div>
 
           <div>

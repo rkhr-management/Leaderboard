@@ -44,3 +44,40 @@
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+@keyframes rkFloatPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.94);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.03);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -22px, 0) scale(0.97);
+  }
+}
+
+.rk-float-pop {
+  animation: rkFloatPop 1.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rk-float-pop {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
