@@ -304,10 +304,40 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   const positiveCustomMetrics = customMetrics.filter((m) => m.points >= 0);
   const negativeCustomMetrics = customMetrics.filter((m) => m.points < 0);
 
+  const allPositiveCards = [
+    ...activeStages.map((stage) => ({
+      item: stage,
+      label: stage.name,
+      showStar: false,
+    })),
+    ...activeSources.map((src) => ({
+      item: src,
+      label: src.name.replace(/\s*Candidate$/i, ''),
+      showStar: false,
+    })),
+    ...(activeGoogleReview
+      ? [{ item: activeGoogleReview, label: activeGoogleReview.name, showStar: true }]
+      : []),
+    ...positiveCustomMetrics.map((m) => ({
+      item: m,
+      label: m.name,
+      showStar: false,
+    })),
+  ];
+
+  const getCardFlexClass = (count: number): string => {
+    if (count <= 1) return 'w-full';
+    if (count === 2) return 'w-full sm:basis-[calc(50%-0.375rem)] sm:grow min-w-0';
+    if (count === 3 || count === 5 || count === 6 || count === 9) {
+      return 'w-full sm:basis-[calc(50%-0.375rem)] lg:basis-[calc(33.333%-0.5rem)] grow min-w-0';
+    }
+    return 'w-full sm:basis-[calc(50%-0.375rem)] lg:basis-[calc(25%-0.5rem)] grow min-w-0';
+  };
+
   const renderCard = (
     item: RecruitmentStageDef,
     label: string,
-    accent: 'navy' | 'crimson' | 'amber' | 'penalty',
+    layoutClass: string,
     showStar = false
   ) => {
     const qty = getQtyNum(item.id);
@@ -331,20 +361,20 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         onClick={() => {
           if (qty === 0) setItemQty(item.id, '1');
         }}
-        className={`rounded-lg border px-3 py-2.5 transition-all flex items-center justify-between gap-2 cursor-pointer ${borderClass}`}
+        className={`${layoutClass} rounded-lg border px-2.5 py-2 transition-all flex items-center justify-between gap-1.5 cursor-pointer ${borderClass}`}
       >
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
-            {showStar && <Star className="w-3 h-3 text-amber-500 shrink-0" />}
-            <span className="truncate">{label}</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-slate-900 flex items-start gap-1 leading-snug">
+            {showStar && <Star className="w-3 h-3 text-amber-500 shrink-0 mt-0.5" />}
+            <span className="break-words">{label}</span>
           </p>
-          <p className={`text-[11px] font-mono tabular-nums font-semibold ${ptsColor}`}>
+          <p className={`text-[11px] font-mono tabular-nums font-semibold mt-0.5 ${ptsColor}`}>
             {formatSigned(item.points)} pts{active ? ` · ${formatSigned(lineTotal)}` : ''}
           </p>
         </div>
 
         <div
-          className="inline-flex items-center gap-1 shrink-0"
+          className="inline-flex items-center gap-0.5 sm:gap-1 shrink-0"
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -352,9 +382,9 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             aria-label={`Decrease ${label}`}
             onClick={() => stepItemQty(item.id, -1)}
             disabled={qty <= 0}
-            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-35"
+            className="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-35"
           >
-            <Minus className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+            <Minus className="w-3 h-3" />
           </button>
           <input
             type="number"
@@ -365,15 +395,15 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             value={quantities[item.id] ?? ''}
             placeholder="0"
             onChange={(e) => setItemQty(item.id, e.target.value)}
-            className="w-11 h-8 sm:w-10 sm:h-7 text-center text-sm sm:text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+            className="w-9 h-7 text-center text-xs font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
           />
           <button
             type="button"
             aria-label={`Increase ${label}`}
             onClick={() => stepItemQty(item.id, 1)}
-            className="w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+            className="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
           >
-            <Plus className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+            <Plus className="w-3 h-3" />
           </button>
         </div>
       </div>
@@ -549,31 +579,19 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
           </div>
         )}
 
-        {activeStages.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {activeStages.map((stage) => renderCard(stage, stage.name, 'navy'))}
-          </div>
-        )}
-
-        {(activeSources.length > 0 || activeGoogleReview) && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {activeSources.map((src) =>
-              renderCard(src, src.name.replace(/\s*Candidate$/i, ''), 'crimson')
+        {allPositiveCards.length > 0 && (
+          <div className="flex flex-wrap items-start gap-2">
+            {allPositiveCards.map(({ item, label, showStar }) =>
+              renderCard(item, label, getCardFlexClass(allPositiveCards.length), showStar)
             )}
-            {activeGoogleReview &&
-              renderCard(activeGoogleReview, activeGoogleReview.name, 'amber', true)}
-          </div>
-        )}
-
-        {positiveCustomMetrics.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {positiveCustomMetrics.map((m) => renderCard(m, m.name, 'navy'))}
           </div>
         )}
 
         {negativeCustomMetrics.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {negativeCustomMetrics.map((m) => renderCard(m, m.name, 'penalty'))}
+          <div className="flex flex-wrap items-start gap-2">
+            {negativeCustomMetrics.map((m) =>
+              renderCard(m, m.name, getCardFlexClass(negativeCustomMetrics.length))
+            )}
           </div>
         )}
 
