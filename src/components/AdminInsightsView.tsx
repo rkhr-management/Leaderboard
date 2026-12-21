@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowUpDown,
   BarChart3,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -31,6 +33,16 @@ import {
   toDateKey,
   toMonthKey,
 } from '../utils/dateUtils';
+import {
+  isCvShortlisted,
+  isGoogleReview,
+  isInterviewAppeared,
+  isLinkedInPlacement,
+  isNaukriPlacement,
+  isOfferReleased,
+  isPlacementMetric,
+  isShinePlacement,
+} from '../utils/engagement';
 
 interface AdminInsightsViewProps {
   members: BoardMember[];
@@ -42,27 +54,26 @@ interface AdminInsightsViewProps {
 }
 
 type TrendMode = 'daily' | 'monthly';
-type CompareSort = 'net_desc' | 'joined_desc' | 'conv_desc' | 'neg_asc';
+type CompareSort = 'net_desc' | 'joined_desc' | 'reviews_desc' | 'conv_desc' | 'neg_asc';
 
-type SourceKey = 'Naukri' | 'Shine' | 'LinkedIn' | 'Referral' | 'Google Review' | 'Other';
+type SourceKey = 'Naukri' | 'Shine' | 'LinkedIn' | 'Referral' | 'Google Review';
+type BreakdownCategory = 'stage' | 'source' | 'custom' | 'deduction';
+type BreakdownTab = 'all' | BreakdownCategory;
 
-const SOURCE_ORDER: SourceKey[] = [
-  'LinkedIn',
-  'Shine',
-  'Naukri',
-  'Referral',
-  'Google Review',
-  'Other',
-];
-
-const SOURCE_COLORS: Record<SourceKey, string> = {
-  LinkedIn: '#0F2942',
-  Shine: '#C81E1E',
-  Naukri: '#2563EB',
-  Referral: '#059669',
-  'Google Review': '#D97706',
-  Other: '#64748B',
+const BREAKDOWN_CATEGORY_LABEL: Record<BreakdownCategory, string> = {
+  stage: 'Stage',
+  source: 'Source',
+  custom: 'Custom',
+  deduction: 'Deduction',
 };
+
+const BREAKDOWN_TABS: Array<{ id: BreakdownTab; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'stage', label: 'Stages' },
+  { id: 'source', label: 'Sources' },
+  { id: 'custom', label: 'Custom' },
+  { id: 'deduction', label: 'Deductions' },
+];
 
 function roundPts(val: number): number {
   return Math.round(val * 100) / 100;
@@ -82,27 +93,74 @@ function fmtQty(val: number): string {
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
 }
 
-function classifySource(metricName: string): SourceKey | null {
-  const lower = metricName.toLowerCase();
-  if (lower.includes('linkedin') || lower.includes('linked in')) return 'LinkedIn';
-  if (lower.includes('shine')) return 'Shine';
-  if (lower.includes('naukri')) return 'Naukri';
-  if (lower.includes('google') && lower.includes('review')) return 'Google Review';
-  if (/\bref\b|\breferral\b|\bfrom re\b/.test(lower)) return 'Referral';
+function classifyPositiveSource(
+  metricName: string,
+  metricId = '',
+  points = 1
+): SourceKey | null {
+  if (points <= 0) return null;
+  const lower = metricName.trim().toLowerCase();
+  if (isLinkedInPlacement(metricName, metricId, points)) return 'LinkedIn';
+  if (isShinePlacement(metricName, metricId, points)) return 'Shine';
+  if (isNaukriPlacement(metricName, metricId, points)) return 'Naukri';
+  if (isGoogleReview(metricName, metricId, points)) return 'Google Review';
+  if (
+    !lower.includes('exit') &&
+    !lower.includes('decline') &&
+    !lower.includes('another company') &&
+    /\bref\b|\breferral\b|\bfrom re\b/.test(lower)
+  ) {
+    return 'Referral';
+  }
   return null;
 }
 
-function classifyStage(metricName: string): 'interview' | 'offer' | 'joined' | null {
-  const lower = metricName.toLowerCase();
-  if (lower.includes('exit') || lower.includes('decline') || lower.includes('not appear')) {
-    return null;
+function getRuleBarColor(
+  category: BreakdownCategory,
+  metricName: string,
+  metricId = ''
+): string {
+  if (category === 'deduction') return '#C81E1E';
+  if (category === 'stage') return '#0F2942';
+  if (category === 'custom') return '#0E7490';
+  const src = classifyPositiveSource(metricName, metricId, 1);
+  switch (src) {
+    case 'LinkedIn':
+      return '#1E40AF';
+    case 'Naukri':
+      return '#2563EB';
+    case 'Shine':
+      return '#EA580C';
+    case 'Referral':
+      return '#059669';
+    case 'Google Review':
+      return '#D97706';
+    default:
+      return '#0E7490';
   }
-  if (lower.includes('interview')) return 'interview';
-  if (lower.includes('offer')) return 'offer';
-  if (lower.includes('joined') && !lower.includes('naukri') && !lower.includes('shine') && !lower.includes('linkedin') && !/\bref\b/.test(lower) && !lower.includes('referral')) {
-    return 'joined';
-  }
-  return null;
+}
+
+interface RuleBreakdownTeammate {
+  memberId: string;
+  name: string;
+  entries: number;
+  qty: number;
+  netPoints: number;
+}
+
+interface RuleBreakdownRow {
+  key: string;
+  label: string;
+  category: BreakdownCategory;
+  barColor: string;
+  netPoints: number;
+  positivePoints: number;
+  negativePoints: number;
+  posQty: number;
+  negQty: number;
+  entryCount: number;
+  teammates: RuleBreakdownTeammate[];
+  entries: ScoreEntry[];
 }
 
 interface MemberInsightRow {
@@ -116,6 +174,7 @@ interface MemberInsightRow {
   interviewCount: number;
   offerCount: number;
   joinedCount: number;
+  reviewCount: number;
   conversionRate: number | null;
   conversionBasis: 'Int' | null;
   topSource: string;
@@ -153,40 +212,47 @@ function TrendTooltip({
   );
 }
 
-function SourceTooltip({
+function RuleTooltip({
   active,
   payload,
 }: {
   active?: boolean;
-  payload?: Array<{
-    payload?: {
-      source: string;
-      netPoints: number;
-      positivePoints: number;
-      negativePoints: number;
-      posQty: number;
-      negQty: number;
-    };
-  }>;
+  payload?: Array<{ payload?: RuleBreakdownRow }>;
 }) {
   const row = payload?.[0]?.payload;
   if (!active || !row) return null;
   return (
-    <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1">
-      <p className="font-semibold text-slate-900">{row.source}</p>
-      <div className="flex justify-between gap-4 text-emerald-700">
-        <span>Added ({fmtQty(row.posQty)})</span>
-        <span className="font-mono tabular-nums font-semibold">{fmtPts(row.positivePoints)} pts</span>
-      </div>
+    <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1 max-w-64">
+      <p className="font-semibold text-slate-900 break-words">{row.label}</p>
+      <p className="text-[11px] text-slate-500">
+        {BREAKDOWN_CATEGORY_LABEL[row.category]} · {row.entryCount}{' '}
+        {row.entryCount === 1 ? 'log' : 'logs'}
+      </p>
+      {row.positivePoints > 0 && (
+        <div className="flex justify-between gap-4 text-emerald-700">
+          <span>Added ({fmtQty(row.posQty)})</span>
+          <span className="font-mono tabular-nums font-semibold">
+            {fmtPts(row.positivePoints)} pts
+          </span>
+        </div>
+      )}
       {row.negativePoints < 0 && (
         <div className="flex justify-between gap-4 text-[#C81E1E]">
-          <span>Deductions ({fmtQty(row.negQty)})</span>
-          <span className="font-mono tabular-nums font-semibold">{fmtPts(row.negativePoints)} pts</span>
+          <span>Deducted ({fmtQty(row.negQty)})</span>
+          <span className="font-mono tabular-nums font-semibold">
+            {fmtPts(row.negativePoints)} pts
+          </span>
         </div>
       )}
       <div className="flex justify-between gap-4 pt-1 border-t border-slate-100 text-slate-900 font-semibold">
         <span>Net</span>
-        <span className="font-mono tabular-nums">{fmtPts(row.netPoints)} pts</span>
+        <span
+          className={`font-mono tabular-nums ${
+            row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+          }`}
+        >
+          {fmtPts(row.netPoints)} pts
+        </span>
       </div>
     </div>
   );
@@ -202,6 +268,8 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
 }) => {
   const [trendMode, setTrendMode] = useState<TrendMode>('daily');
   const [compareSort, setCompareSort] = useState<CompareSort>('net_desc');
+  const [breakdownTab, setBreakdownTab] = useState<BreakdownTab>('all');
+  const [expandedRuleKey, setExpandedRuleKey] = useState<string | null>(null);
 
   const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
   const isViewingCurrentMonth = selectedMonth === currentMonthKey;
@@ -213,6 +281,11 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     });
   }, [entries, selectedMonth]);
 
+  const handleMonthChange = (nextMonth: string) => {
+    setExpandedRuleKey(null);
+    onChangeMonth(nextMonth);
+  };
+
   const summary = useMemo(() => {
     let netPoints = 0;
     let positivePoints = 0;
@@ -221,6 +294,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     let joinedCount = 0;
     let interviewCount = 0;
     let offerCount = 0;
+    let reviewCount = 0;
     let latestMs = 0;
     const activeMembers = new Set<string>();
 
@@ -239,10 +313,10 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       const ms = e.createdAt?.toMillis?.() ?? 0;
       if (ms > latestMs) latestMs = ms;
 
-      const stage = classifyStage(e.metricName);
-      if (stage === 'interview' && pts > 0) interviewCount += qty;
-      if (stage === 'offer' && pts > 0) offerCount += qty;
-      if (stage === 'joined' && pts > 0) joinedCount += qty;
+      if (isInterviewAppeared(e.metricName, e.metricId, pts)) interviewCount += qty;
+      if (isOfferReleased(e.metricName, e.metricId, pts)) offerCount += qty;
+      if (isPlacementMetric(e.metricName, e.metricId, pts)) joinedCount += qty;
+      if (isGoogleReview(e.metricName, e.metricId, pts)) reviewCount += qty;
     }
 
     const activeCount = activeMembers.size;
@@ -264,6 +338,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       joinedCount: roundPts(joinedCount),
       interviewCount: roundPts(interviewCount),
       offerCount: roundPts(offerCount),
+      reviewCount: roundPts(reviewCount),
       activeCount,
       avgPerActive,
       conversionRate,
@@ -341,37 +416,56 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     [trendData]
   );
 
-  const sourceBreakdown = useMemo(() => {
+  const ruleBreakdown = useMemo(() => {
+    const metricLabelByKey = new Map<string, { name: string; unitPts: number }>();
+    for (const metric of metrics) {
+      const k = metric.name.trim().toLowerCase();
+      if (!k) continue;
+      metricLabelByKey.set(k, {
+        name: metric.name.trim(),
+        unitPts: roundPts(metric.defaultPoints * (metric.multiplier || 1)),
+      });
+    }
+
     const map = new Map<
-      SourceKey,
+      string,
       {
-        source: SourceKey;
+        key: string;
+        label: string;
+        metricId: string;
         netPoints: number;
         positivePoints: number;
         negativePoints: number;
         posQty: number;
         negQty: number;
-        entries: number;
+        entryCount: number;
+        teammateMap: Map<string, RuleBreakdownTeammate>;
+        entries: ScoreEntry[];
       }
     >();
 
     for (const e of monthEntries) {
-      const classified = classifySource(e.metricName);
-      const isStage = classifyStage(e.metricName) !== null;
-      if (!classified && isStage) continue;
-      const source: SourceKey = classified ?? 'Other';
-      const cur = map.get(source) ?? {
-        source,
+      const rawName = (e.metricName || 'Unnamed Rule').trim() || 'Unnamed Rule';
+      const key = rawName.toLowerCase();
+      const configured = metricLabelByKey.get(key);
+      const cur = map.get(key) ?? {
+        key,
+        label: configured?.name || rawName,
+        metricId: e.metricId || '',
         netPoints: 0,
         positivePoints: 0,
         negativePoints: 0,
         posQty: 0,
         negQty: 0,
-        entries: 0,
+        entryCount: 0,
+        teammateMap: new Map<string, RuleBreakdownTeammate>(),
+        entries: [],
       };
       const qty = Math.abs(e.multiplier || 1);
       cur.netPoints += e.totalPoints;
-      cur.entries += 1;
+      cur.entryCount += 1;
+      cur.entries.push(e);
+
       if (e.totalPoints >= 0) {
         cur.positivePoints += e.totalPoints;
         cur.posQty += qty;
@@ -379,21 +473,110 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         cur.negativePoints += e.totalPoints;
         cur.negQty += qty;
       }
-      map.set(source, cur);
+
+      const memberCur = cur.teammateMap.get(e.memberId) ?? {
+        memberId: e.memberId,
+        name: e.memberName,
+        entries: 0,
+        qty: 0,
+        netPoints: 0,
+      };
+      memberCur.entries += 1;
+      memberCur.qty += qty;
+      memberCur.netPoints += e.totalPoints;
+      cur.teammateMap.set(e.memberId, memberCur);
+
+      map.set(key, cur);
     }
 
-    return SOURCE_ORDER.map((src) => map.get(src))
-      .filter((item): item is NonNullable<typeof item> => Boolean(item))
-      .map((item) => ({
-        ...item,
-        netPoints: roundPts(item.netPoints),
-        positivePoints: roundPts(item.positivePoints),
-        negativePoints: roundPts(item.negativePoints),
+    const rows: RuleBreakdownRow[] = Array.from(map.values()).map((item) => {
+      const net = roundPts(item.netPoints);
+      const pos = roundPts(item.positivePoints);
+      const neg = roundPts(item.negativePoints);
+      const configuredUnit = metricLabelByKey.get(item.key)?.unitPts;
+
+      let category: BreakdownCategory = 'custom';
+      if (net < 0 || (pos === 0 && neg < 0) || (configuredUnit !== undefined && configuredUnit < 0)) {
+        category = 'deduction';
+      } else if (classifyPositiveSource(item.label, item.metricId, 1) !== null) {
+        category = 'source';
+      } else if (
+        isInterviewAppeared(item.label, item.metricId, 1) ||
+        isOfferReleased(item.label, item.metricId, 1) ||
+        isCvShortlisted(item.label, item.metricId, 1) ||
+        isPlacementMetric(item.label, item.metricId, 1)
+      ) {
+        category = 'stage';
+      } else {
+        category = 'custom';
+      }
+
+      const teammates = Array.from(item.teammateMap.values())
+        .map((t) => ({
+          ...t,
+          qty: roundPts(t.qty),
+          netPoints: roundPts(t.netPoints),
+        }))
+        .sort((a, b) => Math.abs(b.netPoints) - Math.abs(a.netPoints) || b.qty - a.qty);
+
+      const sortedEntries = [...item.entries].sort(
+        (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+      );
+
+      return {
+        key: item.key,
+        label: item.label,
+        category,
+        barColor: getRuleBarColor(category, item.label, item.metricId),
+        netPoints: net,
+        positivePoints: pos,
+        negativePoints: neg,
         posQty: roundPts(item.posQty),
         negQty: roundPts(item.negQty),
-      }))
-      .sort((a, b) => b.netPoints - a.netPoints);
-  }, [monthEntries]);
+        entryCount: item.entryCount,
+        teammates,
+        entries: sortedEntries,
+      };
+    });
+
+    // Sort highest positive impact first, deductions at the bottom ordered by biggest loss
+    return rows.sort((a, b) => {
+      if (a.netPoints !== b.netPoints) return b.netPoints - a.netPoints;
+      return b.entryCount - a.entryCount;
+    });
+  }, [metrics, monthEntries]);
+
+  const breakdownTabCounts = useMemo(() => {
+    const counts: Record<BreakdownTab, number> = {
+      all: ruleBreakdown.length,
+      stage: 0,
+      source: 0,
+      custom: 0,
+      deduction: 0,
+    };
+    for (const row of ruleBreakdown) {
+      counts[row.category] += 1;
+    }
+    return counts;
+  }, [ruleBreakdown]);
+
+  const visibleBreakdown = useMemo(() => {
+    if (breakdownTab === 'all') return ruleBreakdown;
+    return ruleBreakdown.filter((r) => r.category === breakdownTab);
+  }, [breakdownTab, ruleBreakdown]);
+
+  const handleBreakdownTabChange = (nextTab: BreakdownTab) => {
+    setBreakdownTab(nextTab);
+    if (
+      expandedRuleKey &&
+      nextTab !== 'all' &&
+      !ruleBreakdown.some((r) => r.key === expandedRuleKey && r.category === nextTab)
+    ) {
+      setExpandedRuleKey(null);
+    }
+  };
+
+  const breakdownChartHeight = Math.max(200, visibleBreakdown.length * 38 + 24);
 
   const negativeInsights = useMemo(() => {
     const negEntries = monthEntries.filter((e) => e.totalPoints < 0);
@@ -503,6 +686,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         interviewCount: number;
         offerCount: number;
         joinedCount: number;
+        reviewCount: number;
         sourcePts: Map<string, number>;
         lastUpdatedMs: number;
       }
@@ -519,6 +703,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         interviewCount: 0,
         offerCount: 0,
         joinedCount: 0,
+        reviewCount: 0,
         sourcePts: new Map<string, number>(),
         lastUpdatedMs: 0,
       });
@@ -544,13 +729,13 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         if (ms > b.lastUpdatedMs) b.lastUpdatedMs = ms;
       }
 
-      const stage = classifyStage(e.metricName);
-      if (stage === 'interview' && pts > 0) b.interviewCount += qty;
-      if (stage === 'offer' && pts > 0) b.offerCount += qty;
-      if (stage === 'joined' && pts > 0) b.joinedCount += qty;
+      if (isInterviewAppeared(e.metricName, e.metricId, pts)) b.interviewCount += qty;
+      if (isOfferReleased(e.metricName, e.metricId, pts)) b.offerCount += qty;
+      if (isPlacementMetric(e.metricName, e.metricId, pts)) b.joinedCount += qty;
+      if (isGoogleReview(e.metricName, e.metricId, pts)) b.reviewCount += qty;
 
-      const src = classifySource(e.metricName);
-      if (src && pts > 0) {
+      const src = classifyPositiveSource(e.metricName, e.metricId, pts);
+      if (src) {
         b.sourcePts.set(src, (b.sourcePts.get(src) ?? 0) + pts);
       }
     }
@@ -575,6 +760,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         interviewCount: roundPts(b.interviewCount),
         offerCount: roundPts(b.offerCount),
         joinedCount: roundPts(b.joinedCount),
+        reviewCount: roundPts(b.reviewCount),
         conversionRate,
         conversionBasis,
         topSource: topSourceEntry ? topSourceEntry[0] : '—',
@@ -585,6 +771,11 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     if (compareSort === 'joined_desc') {
       return [...built].sort(
         (a, b) => b.joinedCount - a.joinedCount || b.netPoints - a.netPoints
+      );
+    }
+    if (compareSort === 'reviews_desc') {
+      return [...built].sort(
+        (a, b) => b.reviewCount - a.reviewCount || b.netPoints - a.netPoints
       );
     }
     if (compareSort === 'conv_desc') {
@@ -611,7 +802,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             <button
               type="button"
               aria-label="Previous month"
-              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
+              onClick={() => handleMonthChange(shiftMonthKey(selectedMonth, -1))}
               className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -622,7 +813,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             <button
               type="button"
               aria-label="Next month"
-              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
+              onClick={() => handleMonthChange(shiftMonthKey(selectedMonth, 1))}
               className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
             >
               <ChevronRight className="w-4 h-4" />
@@ -631,7 +822,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
           {!isViewingCurrentMonth && (
             <button
               type="button"
-              onClick={() => onChangeMonth(currentMonthKey)}
+              onClick={() => handleMonthChange(currentMonthKey)}
               className="px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 whitespace-nowrap"
             >
               Current Month
@@ -836,32 +1027,75 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         )}
       </section>
 
-      {/* Source Breakdown + Negative Alerts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Source Breakdown */}
+      {/* Activity & Rule Breakdown + Negative Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Exact-Rule Activity Breakdown */}
         <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Source Breakdown</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Net points and candidate volume across Naukri, Shine, LinkedIn, Referral, and Google Reviews.
-            </p>
+          <div className="flex flex-col gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Activity &amp; Rule Breakdown</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Every exact stage, source, custom rule, and deduction logged in{' '}
+                {formatShortMonthLabel(selectedMonth)}. Click any row to inspect teammates and notes.
+              </p>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Filter breakdown by category"
+              className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full"
+            >
+              {BREAKDOWN_TABS.map((tab) => {
+                const active = breakdownTab === tab.id;
+                const count = breakdownTabCounts[tab.id];
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleBreakdownTabChange(tab.id)}
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-white text-[#0F2942] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`font-mono tabular-nums text-[10px] ${
+                        active ? 'text-slate-500' : 'text-slate-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {sourceBreakdown.length === 0 ? (
+          {visibleBreakdown.length === 0 ? (
             <div className="py-10 text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/60">
-              <p className="text-sm font-medium text-slate-700">No source entries logged yet</p>
+              <p className="text-sm font-medium text-slate-700">
+                {breakdownTab === 'all'
+                  ? 'No score entries logged yet'
+                  : `No ${BREAKDOWN_TABS.find((t) => t.id === breakdownTab)?.label.toLowerCase()} logged in ${formatShortMonthLabel(selectedMonth)}`}
+              </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                Scores tagged with Naukri, Shine, LinkedIn, Referral, or Google Review appear here.
+                {breakdownTab === 'all'
+                  ? 'Once teammates log activity, every rule name appears here.'
+                  : 'Switch to All to inspect other logged rules this month.'}
               </p>
             </div>
           ) : (
             <>
-              <div className="h-56 w-full">
+              <div className="w-full" style={{ height: breakdownChartHeight }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={sourceBreakdown}
+                    data={visibleBreakdown}
                     layout="vertical"
-                    margin={{ top: 4, right: 20, left: 10, bottom: 0 }}
+                    margin={{ top: 4, right: 20, left: 6, bottom: 0 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
                     <XAxis
@@ -872,20 +1106,17 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     />
                     <YAxis
                       type="category"
-                      dataKey="source"
-                      width={96}
+                      dataKey="label"
+                      width={136}
                       tick={{ fontSize: 11, fill: '#334155', fontWeight: 600 }}
                       axisLine={false}
                       tickLine={false}
                     />
                     <ReferenceLine x={0} stroke="#CBD5E1" />
-                    <Tooltip content={<SourceTooltip />} />
-                    <Bar dataKey="netPoints" radius={[0, 4, 4, 0]} maxBarSize={22}>
-                      {sourceBreakdown.map((entry) => (
-                        <Cell
-                          key={entry.source}
-                          fill={entry.netPoints < 0 ? '#C81E1E' : SOURCE_COLORS[entry.source]}
-                        />
+                    <Tooltip content={<RuleTooltip />} />
+                    <Bar dataKey="netPoints" radius={3} maxBarSize={22}>
+                      {visibleBreakdown.map((entry) => (
+                        <Cell key={entry.key} fill={entry.barColor} />
                       ))}
                     </Bar>
                   </BarChart>
@@ -893,38 +1124,153 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
               </div>
 
               <div className="border-t border-slate-100 divide-y divide-slate-100">
-                {sourceBreakdown.map((row) => (
-                  <div
-                    key={row.source}
-                    className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: SOURCE_COLORS[row.source] }}
-                      />
-                      <span className="font-semibold text-slate-800 truncate">{row.source}</span>
-                      <span className="text-slate-400 font-mono tabular-nums whitespace-nowrap">
-                        +{fmtQty(row.posQty)}
-                        {row.negQty > 0 ? ` / -${fmtQty(row.negQty)}` : ''}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
-                      {row.negativePoints < 0 && (
-                        <span className="text-[11px] text-[#C81E1E]">
-                          {fmtPts(row.negativePoints)}
-                        </span>
-                      )}
-                      <span
-                        className={`font-bold min-w-16 text-right ${
-                          row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
-                        }`}
+                {visibleBreakdown.map((row) => {
+                  const isExpanded = expandedRuleKey === row.key;
+                  const hasBothSigns = row.positivePoints > 0 && row.negativePoints < 0;
+                  const totalQty =
+                    row.posQty > 0 && row.negQty === 0
+                      ? `+${fmtQty(row.posQty)}`
+                      : row.negQty > 0 && row.posQty === 0
+                        ? `-${fmtQty(row.negQty)}`
+                        : `+${fmtQty(row.posQty)} / -${fmtQty(row.negQty)}`;
+
+                  return (
+                    <div key={row.key}>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedRuleKey((prev) => (prev === row.key ? null : row.key))
+                        }
+                        className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left text-xs hover:bg-slate-50 transition-colors"
                       >
-                        {fmtPts(row.netPoints)} pts
-                      </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: row.barColor }}
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">
+                              {row.label}
+                            </p>
+                            <p className="text-[11px] text-slate-500 font-normal truncate">
+                              {BREAKDOWN_CATEGORY_LABEL[row.category]} ·{' '}
+                              <span className="font-mono tabular-nums">{totalQty}</span> qty ·{' '}
+                              {row.teammates.length}{' '}
+                              {row.teammates.length === 1 ? 'teammate' : 'teammates'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums">
+                          {hasBothSigns && (
+                            <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                              <span className="text-emerald-700">
+                                {fmtPts(row.positivePoints)}
+                              </span>
+                              <span className="text-slate-300 mx-1">/</span>
+                              <span className="text-[#C81E1E]">
+                                {fmtPts(row.negativePoints)}
+                              </span>
+                            </span>
+                          )}
+                          <span
+                            className={`font-bold min-w-16 text-right ${
+                              row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+                            }`}
+                          >
+                            {fmtPts(row.netPoints)} pts
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mb-2.5 px-3 py-2.5 rounded-lg bg-slate-50/80 space-y-2.5 text-xs">
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              By Teammate ({row.teammates.length})
+                            </p>
+                            <div className="divide-y divide-slate-200/70">
+                              {row.teammates.map((tm) => (
+                                <div
+                                  key={tm.memberId}
+                                  className="py-1.5 flex items-center justify-between gap-3"
+                                >
+                                  <span className="font-medium text-slate-800 truncate">
+                                    {tm.name}{' '}
+                                    <span className="text-slate-500 font-normal font-mono tabular-nums">
+                                      · ×{fmtQty(tm.qty)} ({tm.entries}{' '}
+                                      {tm.entries === 1 ? 'log' : 'logs'})
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                      tm.netPoints < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {fmtPts(tm.netPoints)} pts
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-200/70 space-y-1">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              Logged Entries &amp; Notes ({row.entries.length})
+                            </p>
+                            <div className="divide-y divide-slate-200/60 max-h-52 overflow-y-auto pr-1">
+                              {row.entries.map((entry) => {
+                                const ms = entry.createdAt?.toMillis?.() ?? Date.now();
+                                const when = new Date(ms).toLocaleDateString(undefined, {
+                                  month: 'short',
+                                  day: 'numeric',
+                                });
+                                return (
+                                  <div
+                                    key={entry.id}
+                                    className="py-1.5 flex items-start justify-between gap-3"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-slate-800 font-medium break-words">
+                                        {entry.memberName}{' '}
+                                        <span className="text-slate-500 font-normal">
+                                          · {when}
+                                          {entry.multiplier && entry.multiplier !== 1
+                                            ? ` · ×${fmtQty(entry.multiplier)}`
+                                            : ''}
+                                        </span>
+                                      </p>
+                                      {entry.note && (
+                                        <p className="text-[11px] text-slate-600 break-words mt-0.5">
+                                          {entry.note}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <span
+                                      className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                        entry.totalPoints < 0
+                                          ? 'text-[#C81E1E]'
+                                          : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      {fmtPts(entry.totalPoints)}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -1120,6 +1466,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             >
               <option value="net_desc">Sort: Net Points</option>
               <option value="joined_desc">Sort: Most Joined</option>
+              <option value="reviews_desc">Sort: Most Reviews</option>
               <option value="conv_desc">Sort: Highest Conversion</option>
               <option value="neg_asc">Sort: Most Deductions</option>
             </select>
@@ -1155,7 +1502,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1.5 text-center bg-slate-50 border border-slate-100 rounded-lg p-2">
+                  <div className="grid grid-cols-5 gap-1 text-center bg-slate-50 border border-slate-100 rounded-lg p-2">
                     <div>
                       <p className="text-[10px] text-slate-500">Int</p>
                       <p className="font-mono tabular-nums text-xs font-semibold text-slate-900">
@@ -1172,6 +1519,12 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                       <p className="text-[10px] text-slate-500">Joined</p>
                       <p className="font-mono tabular-nums text-xs font-semibold text-emerald-700">
                         {fmtQty(row.joinedCount)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-500">Rev</p>
+                      <p className="font-mono tabular-nums text-xs font-semibold text-amber-700">
+                        {fmtQty(row.reviewCount)}
                       </p>
                     </div>
                     <div>
@@ -1203,6 +1556,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     <th className="py-2.5 px-2 text-right">Int</th>
                     <th className="py-2.5 px-2 text-right">Offer</th>
                     <th className="py-2.5 px-2 text-right">Joined</th>
+                    <th className="py-2.5 px-2 text-right">Rev</th>
                     <th className="py-2.5 px-3 text-right">Conv. Rate</th>
                     <th className="py-2.5 px-3 text-right">Days</th>
                     <th className="py-2.5 pl-3 pr-5">Top Source</th>
@@ -1239,6 +1593,9 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs font-semibold text-emerald-700">
                         {fmtQty(row.joinedCount)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs font-semibold text-amber-700">
+                        {fmtQty(row.reviewCount)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
                         {row.conversionRate !== null ? (

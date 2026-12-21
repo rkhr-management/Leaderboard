@@ -393,7 +393,7 @@ export function isShinePlacement(
   return id === 'source-shine' || name.includes('shine');
 }
 
-function isGoogleReview(metricName: string, metricId = '', points = 0): boolean {
+export function isGoogleReview(metricName: string, metricId = '', points = 0): boolean {
   if (points <= 0) return false;
   const name = metricName.trim().toLowerCase();
   const id = metricId.trim().toLowerCase();
