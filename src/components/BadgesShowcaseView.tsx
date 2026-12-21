@@ -185,7 +185,7 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => setFilter(opt.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md rk-press whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white text-[#0F2942] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -237,7 +237,7 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {visibleItems.map((item) => {
+          {visibleItems.map((item, idx) => {
             const { catalog, status, statusLine, personalHint, isHeldByCurrentUser } = item;
             const isMuted = status === 'open';
             const statusColor =
@@ -249,15 +249,21 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
 
             return (
               <button
-                key={catalog.id}
+                key={`${filter}-${catalog.id}`}
                 type="button"
                 onClick={() => setSelectedBadgeId(catalog.id)}
-                className={`text-left bg-white border rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors hover:border-[#0F2942] focus:outline-none focus:ring-2 focus:ring-[#0F2942]/30 ${
+                style={{ ['--rk-delay' as string]: `${Math.min(idx * 35, 210)}ms` }}
+                className={`group text-left bg-white border rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4 rk-card-lift rk-stagger-in rk-press hover:border-[#0F2942] focus:outline-none focus:ring-2 focus:ring-[#0F2942]/30 ${
                   isHeldByCurrentUser ? 'border-emerald-300' : 'border-slate-200'
                 }`}
               >
                 <div className="flex items-start gap-3.5">
-                  <BadgeMedallion badgeId={catalog.id} size={60} muted={isMuted} />
+                  <BadgeMedallion
+                    badgeId={catalog.id}
+                    size={60}
+                    muted={isMuted}
+                    className="transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105 group-hover:-rotate-3"
+                  />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="text-sm font-bold text-slate-900 font-display leading-tight truncate">
@@ -281,7 +287,7 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
                     <span className={`font-semibold truncate font-mono tabular-nums ${statusColor}`}>
                       {statusLine}
                     </span>
-                    <span className="text-[11px] font-semibold text-[#0F2942] shrink-0">
+                    <span className="text-[11px] font-semibold text-[#0F2942] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5">
                       Details →
                     </span>
                   </div>
@@ -294,7 +300,7 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
                       {item.currentUserProgressRatio !== null && (
                         <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
                           <div
-                            className={`h-full transition-all duration-300 ${
+                            className={`h-full rk-bar-grow ${
                               isHeldByCurrentUser ? 'bg-emerald-600' : 'bg-[#0F2942]'
                             }`}
                             style={{
@@ -320,12 +326,12 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="badge-detail-title"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 rk-backdrop-in"
           onClick={() => setSelectedBadgeId(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-5 shadow-xl"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-5 shadow-xl rk-modal-in"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">

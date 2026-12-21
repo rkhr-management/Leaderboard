@@ -45,6 +45,11 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+:root {
+  --rk-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --rk-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
 @keyframes rkFloatPop {
   0% {
     opacity: 0;
@@ -68,16 +73,211 @@
   }
 }
 
+@keyframes rkFadeUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rkViewEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes rkDrawerRight {
+  0% {
+    opacity: 0.4;
+    transform: translate3d(28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rkDrawerLeft {
+  0% {
+    opacity: 0.4;
+    transform: translate3d(-28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rkModalPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes rkBackdropFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes rkCollapseIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rkPopTick {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes rkBarGrow {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes rkCrownSettle {
+  0% {
+    transform: translate3d(0, -4px, 0) rotate(-6deg);
+  }
+  60% {
+    transform: translate3d(0, 1px, 0) rotate(2deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
 .rk-float-pop {
   animation: rkFloatPop 1.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rk-float-pop {
-    animation: none;
-    opacity: 1;
-    transform: none;
+.rk-press {
+  transition:
+    transform 120ms var(--rk-ease),
+    background-color 150ms var(--rk-ease),
+    border-color 150ms var(--rk-ease),
+    color 150ms var(--rk-ease),
+    opacity 150ms var(--rk-ease);
+}
+
+.rk-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.rk-card-lift {
+  transition:
+    transform 180ms var(--rk-ease),
+    border-color 180ms var(--rk-ease),
+    box-shadow 180ms var(--rk-ease),
+    background-color 180ms var(--rk-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rk-card-lift:hover {
+    transform: translate3d(0, -2px, 0);
+    box-shadow: 0 8px 20px -12px rgba(15, 41, 66, 0.2);
   }
 }
 
+.rk-stagger-in {
+  animation: rkFadeUp 300ms var(--rk-ease) backwards;
+  animation-delay: var(--rk-delay, 0ms);
+}
+
+.rk-view-enter {
+  animation: rkViewEnter 180ms var(--rk-ease) backwards;
+}
+
+.rk-drawer-in {
+  animation: rkDrawerRight 220ms var(--rk-ease) backwards;
+}
+
+.rk-drawer-left-in {
+  animation: rkDrawerLeft 220ms var(--rk-ease) backwards;
+}
+
+.rk-modal-in {
+  animation: rkModalPop 200ms var(--rk-ease) backwards;
+}
+
+.rk-backdrop-in {
+  animation: rkBackdropFade 160ms var(--rk-ease) backwards;
+}
+
+.rk-collapse-in {
+  animation: rkCollapseIn 180ms var(--rk-ease) backwards;
+}
+
+.rk-pop-tick {
+  animation: rkPopTick 220ms var(--rk-ease-spring) backwards;
+}
+
+.rk-bar-grow {
+  transform-origin: left center;
+  animation: rkBarGrow 420ms var(--rk-ease) backwards;
+}
+
+.rk-crown-settle {
+  animation: rkCrownSettle 520ms var(--rk-ease) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rk-float-pop,
+  .rk-stagger-in,
+  .rk-view-enter,
+  .rk-drawer-in,
+  .rk-drawer-left-in,
+  .rk-modal-in,
+  .rk-backdrop-in,
+  .rk-collapse-in,
+  .rk-pop-tick,
+  .rk-bar-grow,
+  .rk-crown-settle {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .rk-press,
+  .rk-card-lift {
+    transition: none !important;
+  }
+
+  .rk-press:active:not(:disabled),
+  .rk-card-lift:hover {
+    transform: none !important;
+  }
+}

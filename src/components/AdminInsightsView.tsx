@@ -1202,16 +1202,16 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                           >
                             {fmtPts(row.netPoints)} pts
                           </span>
-                          {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          )}
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                              isExpanded ? 'rotate-180 text-[#0F2942]' : ''
+                            }`}
+                          />
                         </div>
                       </button>
 
                       {isExpanded && (
-                        <div className="mb-2.5 px-3 py-2.5 rounded-lg bg-slate-50/80 space-y-2.5 text-xs">
+                        <div className="mb-2.5 px-3 py-2.5 rounded-lg bg-slate-50/80 space-y-2.5 text-xs rk-collapse-in">
                           <div className="space-y-1">
                             <p className="text-[11px] font-semibold text-slate-500">
                               By Teammate ({row.teammates.length})

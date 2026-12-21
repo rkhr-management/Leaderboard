@@ -35,6 +35,7 @@ import {
   formatAbsPts,
   simulateRankPreview,
 } from '../utils/engagement';
+import { AnimatedNumber } from './AnimatedNumber';
 import { BadgeMedallion } from './BadgeIcons';
 
 interface QuickScoreStripProps {
@@ -313,7 +314,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         <button
           type="button"
           onClick={() => onRequireLogin('Enter your name and email to log your points.')}
-          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] rk-press whitespace-nowrap shrink-0"
         >
           <LogIn className="w-3.5 h-3.5" />
           <span>Sign In to Add Points</span>
@@ -387,14 +388,21 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         onClick={() => {
           if (qty === 0) setItemQty(item.id, '1');
         }}
-        className={`${layoutClass} rounded-lg border px-2.5 py-2 transition-all flex items-center justify-between gap-1.5 cursor-pointer ${borderClass}`}
+        className={`${layoutClass} rounded-lg border px-2.5 py-2 rk-press flex items-center justify-between gap-1.5 cursor-pointer ${
+          active ? 'shadow-xs' : ''
+        } ${borderClass}`}
       >
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold text-slate-900 flex items-start gap-1 leading-snug">
-            {showStar && <Star className="w-3 h-3 text-amber-500 shrink-0 mt-0.5" />}
+            {showStar && <Star className={`w-3 h-3 text-amber-500 shrink-0 mt-0.5 ${active ? 'rk-pop-tick' : ''}`} />}
             <span className="break-words">{label}</span>
           </p>
-          <p className={`text-[11px] font-mono tabular-nums font-semibold mt-0.5 ${ptsColor}`}>
+          <p
+            key={`${item.id}-${active ? lineTotal : 'idle'}`}
+            className={`text-[11px] font-mono tabular-nums font-semibold mt-0.5 ${ptsColor} ${
+              active ? 'rk-pop-tick inline-block' : ''
+            }`}
+          >
             {formatSigned(item.points)} pts{active ? ` · ${formatSigned(lineTotal)}` : ''}
           </p>
         </div>
@@ -408,7 +416,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             aria-label={`Decrease ${label}`}
             onClick={() => stepItemQty(item.id, -1)}
             disabled={qty <= 0}
-            className="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 disabled:opacity-35"
+            className="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:border-slate-300 disabled:opacity-35 rk-press"
           >
             <Minus className="w-3 h-3" />
           </button>
@@ -427,7 +435,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             type="button"
             aria-label={`Increase ${label}`}
             onClick={() => stepItemQty(item.id, 1)}
-            className="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+            className="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:border-slate-300 rk-press"
           >
             <Plus className="w-3 h-3" />
           </button>
@@ -478,17 +486,21 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
                     strokeDashoffset={ringOffset}
-                    className="transition-[stroke-dashoffset] duration-300"
+                    className="transition-[stroke-dashoffset,stroke] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
                   />
                 </svg>
                 <span>
                   Today:{' '}
                   <strong className={hitTarget ? 'text-emerald-700' : 'text-slate-900'}>
-                    {targetTodayPoints > 0
-                      ? formatAbsPts(targetTodayPoints)
-                      : targetTodayPoints < 0
-                        ? `-${formatAbsPts(targetTodayPoints)}`
-                        : '0'}
+                    <AnimatedNumber
+                      value={targetTodayPoints}
+                      formatter={(val) => {
+                        const rounded = Math.round(val * 100) / 100;
+                        if (rounded > 0) return formatAbsPts(rounded);
+                        if (rounded < 0) return `-${formatAbsPts(rounded)}`;
+                        return '0';
+                      }}
+                    />
                   </strong>
                   {' / '}
                   {safeDailyTarget} pts
@@ -536,23 +548,23 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             aria-label={soundEnabled ? 'Mute sound and haptics' : 'Turn on sound and haptics'}
             title={soundEnabled ? 'Sound & haptics on (tap to mute)' : 'Sound & haptics off (tap to enable)'}
             onClick={onToggleSound}
-            className={`inline-flex items-center justify-center p-2 sm:p-1.5 rounded-lg border transition-colors shrink-0 ${
+            className={`inline-flex items-center justify-center p-2 sm:p-1.5 rounded-lg border rk-press shrink-0 ${
               soundEnabled
                 ? 'bg-[#0F2942] border-[#0F2942] text-white hover:bg-[#163A5F]'
                 : 'bg-white border-slate-300 text-slate-500 hover:bg-slate-50 hover:text-slate-800'
             }`}
           >
             {soundEnabled ? (
-              <Volume2 className="w-3.5 h-3.5" />
+              <Volume2 key="vol-on" className="w-3.5 h-3.5 rk-pop-tick" />
             ) : (
-              <VolumeX className="w-3.5 h-3.5" />
+              <VolumeX key="vol-off" className="w-3.5 h-3.5" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => onOpenCustomScore(effectiveMember?.id)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 rk-press whitespace-nowrap shrink-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Custom / −</span>
@@ -562,7 +574,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             type="button"
             aria-expanded={mobileExpanded}
             onClick={() => setMobileExpanded((prev) => !prev)}
-            className="md:hidden inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0"
+            className="md:hidden inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] rk-press whitespace-nowrap shrink-0"
           >
             <span>{mobileExpanded ? 'Hide' : 'Quick Log'}</span>
             {mobileExpanded ? (
@@ -625,16 +637,16 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       {flashMsg && (
         <div
           role="status"
-          className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2"
+          className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2 rk-collapse-in"
         >
-          <Check className="w-4 h-4 shrink-0" />
+          <Check className="w-4 h-4 shrink-0 rk-pop-tick" />
           <span>{flashMsg}</span>
         </div>
       )}
 
       <form
         onSubmit={handleSubmit}
-        className={`${mobileExpanded ? 'block' : 'hidden md:block'} space-y-3`}
+        className={`${mobileExpanded ? 'block rk-collapse-in' : 'hidden md:block'} space-y-3`}
       >
         {isAdmin && members.length > 0 && (
           <div className="sm:hidden">
@@ -675,7 +687,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               <button
                 type="button"
                 onClick={() => applyStagePreset([activeStages[0].id, activeStages[1].id])}
-                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md rk-press whitespace-nowrap"
               >
                 +1 {activeStages[0].name.split(' ')[0]} &amp; {activeStages[1].name.split(' ')[0]}
               </button>
@@ -684,7 +696,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               <button
                 type="button"
                 onClick={() => applyStagePreset(activeStages.map((s) => s.id))}
-                className="px-2.5 py-1 text-xs font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+                className="px-2.5 py-1 text-xs font-medium text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded-md rk-press whitespace-nowrap"
               >
                 +1 All Stages
               </button>
@@ -693,7 +705,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               <button
                 type="button"
                 onClick={() => setQuantities({})}
-                className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800"
+                className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 rk-press"
               >
                 Clear
               </button>
@@ -713,10 +725,15 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             <button
               type="submit"
               disabled={submitting || !bundle.hasSelection}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+              className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-45 rk-press whitespace-nowrap shrink-0 ${
+                bundle.hasSelection && !submitting ? 'shadow-xs' : ''
+              }`}
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span className="tabular-nums">
+              <span
+                key={bundle.hasSelection ? `sel-${bundle.totalPoints}` : 'empty'}
+                className={`tabular-nums ${bundle.hasSelection ? 'rk-pop-tick inline-block' : ''}`}
+              >
                 {submitting
                   ? 'Saving...'
                   : bundle.hasSelection

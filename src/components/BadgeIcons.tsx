@@ -415,7 +415,7 @@ export const InlineBadgeIcons: React.FC<{
           key={badge.id}
           title={`${badge.label} · ${badge.reason}`}
           aria-label={`${badge.label}: ${badge.reason}`}
-          className="inline-flex items-center justify-center shrink-0 transition-transform hover:scale-110"
+          className="inline-flex items-center justify-center shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-115 hover:-translate-y-0.5 hover:-rotate-3"
         >
           <BadgeMedallion badgeId={badge.id} size={px} />
         </span>

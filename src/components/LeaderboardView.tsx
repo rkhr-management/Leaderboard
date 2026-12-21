@@ -45,6 +45,7 @@ import {
   computeWeeklyMatchup,
   computeWeeklyMiniSprints,
 } from '../utils/engagement';
+import { AnimatedNumber } from './AnimatedNumber';
 import { DrawerBadgeList, InlineBadgeIcons } from './BadgeIcons';
 
 interface LeaderboardViewProps {
@@ -65,6 +66,7 @@ interface LeaderboardViewProps {
   onDeleteMember: (memberId: string) => Promise<void>;
   onOpenAddMember: () => void;
   onRequireLogin?: (reason: string) => void;
+  quickScoreSlot?: React.ReactNode;
 }
 
 function getInitials(name: string): string {
@@ -97,6 +99,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onDeleteMember,
   onOpenAddMember,
   onRequireLogin,
+  quickScoreSlot,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [timeframe, setTimeframe] = useState<TimeframeFilter>('month');
@@ -456,6 +459,201 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {quickScoreSlot}
+
+      {/* Stepped 1 · 2 · 3 Podium */}
+      {!loading && topThree.length > 0 && (
+        <section aria-label="Monthly Top 3 podium" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-500 shrink-0" />
+              <span>Top 3 Podium · {formatShortMonthLabel(selectedMonth)}</span>
+            </h2>
+            <span className="text-xs text-slate-500">Tap any card for breakdown</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 items-end">
+            {topThree.map((item, idx) => {
+              const isFirst = idx === 0;
+              const isSecond = idx === 1;
+
+              const orderClass = isFirst
+                ? 'md:order-2'
+                : isSecond
+                  ? 'md:order-1'
+                  : 'md:order-3';
+
+              const heightClass = isFirst
+                ? 'md:min-h-[254px]'
+                : isSecond
+                  ? 'md:min-h-[220px]'
+                  : 'md:min-h-[196px]';
+
+              const cardStyle = isFirst
+                ? 'border-amber-300 bg-gradient-to-b from-amber-50/70 via-white to-white shadow-sm'
+                : isSecond
+                  ? 'border-slate-300 bg-white'
+                  : 'border-red-200 bg-gradient-to-b from-red-50/25 via-white to-white';
+
+              const topBarColor = isFirst
+                ? 'bg-amber-400'
+                : isSecond
+                  ? 'bg-[#0F2942]'
+                  : 'bg-[#C81E1E]';
+
+              const badgeStyle = isFirst
+                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                : isSecond
+                  ? 'bg-[#0F2942] text-white'
+                  : 'bg-[#C81E1E] text-white';
+
+              const RankIcon = isFirst ? Crown : isSecond ? Medal : Award;
+              const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
+              const isTiedWithPrev =
+                idx > 0 && item.totalPoints > 0 && item.totalPoints === topThree[idx - 1].totalPoints;
+              const badgeLabel = isTiedWithPrev ? `Tied #${item.rank}` : rankText;
+
+              const gapFromFirst =
+                idx === 0 || topThree[0].totalPoints <= 0
+                  ? 0
+                  : Math.max(0, Math.round((topThree[0].totalPoints - item.totalPoints) * 100) / 100);
+
+              const topSources = Object.entries(item.categoryTotals)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 2);
+
+              const staggerDelay = isSecond ? '0ms' : isFirst ? '70ms' : '140ms';
+
+              return (
+                <div
+                  key={item.member.id}
+                  onClick={() => openMemberDrawer(item.member.id)}
+                  style={{ ['--rk-delay' as string]: staggerDelay }}
+                  className={`group border rounded-xl overflow-hidden cursor-pointer hover:border-[#0F2942] rk-card-lift rk-stagger-in rk-press flex flex-col justify-between ${orderClass} ${heightClass} ${cardStyle}`}
+                >
+                  <div>
+                    <div className={`h-1.5 w-full ${topBarColor}`} />
+
+                    <div className="p-4 sm:p-5 space-y-3.5 sm:space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeStyle}`}
+                        >
+                          <RankIcon className={`w-3.5 h-3.5 ${isFirst ? 'rk-crown-settle' : ''}`} />
+                          <span>{badgeLabel}</span>
+                        </span>
+
+                        {gapFromFirst > 0 ? (
+                          <span className="text-xs font-mono tabular-nums text-slate-500">
+                            -{formatPoints(gapFromFirst)} behind #1
+                          </span>
+                        ) : item.totalPoints > 0 ? (
+                          <span className="text-xs font-semibold text-amber-700">Leader</span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`${
+                              isFirst ? 'w-12 h-12 text-base' : 'w-10 h-10 text-xs'
+                            } rounded-xl flex items-center justify-center font-bold text-white shrink-0`}
+                            style={{ backgroundColor: item.member.avatarColor || '#0F2942' }}
+                          >
+                            {getInitials(item.member.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-base font-bold text-slate-900 truncate">
+                              {item.member.name}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">
+                              {item.member.role || 'Teammate'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <AnimatedNumber
+                            value={item.totalPoints}
+                            formatter={formatPoints}
+                            className={`font-mono tabular-nums font-bold text-slate-900 ${
+                              isFirst ? 'text-3xl' : isSecond ? 'text-2xl' : 'text-xl'
+                            }`}
+                          />
+                          <p className="text-[11px] text-slate-400 font-medium">pts</p>
+                        </div>
+                      </div>
+
+                      <div className="h-2 w-full bg-slate-100 rounded-sm overflow-hidden">
+                        <div
+                          className={`h-full rk-bar-grow ${
+                            isFirst
+                              ? 'bg-amber-400'
+                              : isSecond
+                                ? 'bg-[#0F2942]'
+                                : 'bg-[#C81E1E]'
+                          }`}
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.max(
+                                item.totalPoints > 0 ? 8 : 0,
+                                (item.totalPoints / topPositiveScore) * 100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+
+                      {badgesByMember[item.member.id]?.length > 0 && (
+                        <div className="pt-0.5">
+                          <InlineBadgeIcons badges={badgesByMember[item.member.id]} size="md" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="px-4 sm:px-5 py-2.5 sm:py-3 border-t border-slate-100 bg-white/60 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 truncate text-slate-600">
+                      <span
+                        className={`font-mono tabular-nums font-semibold ${
+                          item.todayPoints > 0
+                            ? 'text-emerald-700'
+                            : item.todayPoints < 0
+                              ? 'text-red-700'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        Today{' '}
+                        {item.todayPoints > 0
+                          ? `+${formatPoints(item.todayPoints)}`
+                          : item.todayPoints < 0
+                            ? formatPoints(item.todayPoints)
+                            : '0'}
+                      </span>
+                      {topSources.length > 0 && (
+                        <span className="text-slate-500">
+                          {' · '}
+                          {topSources
+                            .map(
+                              ([name, pts]) =>
+                                `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
+                            )
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-[#0F2942] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5">
+                      Breakdown →
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Compact Month Switcher & Inline Summary */}
       <div className="bg-white border border-slate-200 rounded-xl px-3.5 sm:px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
@@ -585,10 +783,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               }
             }}
             title="Copy a WhatsApp / Slack ready standup recap of the current leaderboard"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 rk-press whitespace-nowrap shrink-0"
           >
             {standupCopied === 'copied' ? (
-              <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <Check key="recap-ok" className="w-3.5 h-3.5 text-emerald-700 shrink-0 rk-pop-tick" />
             ) : (
               <Share2 className="w-3.5 h-3.5 shrink-0" />
             )}
@@ -619,7 +817,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 : `My ${formatShortMonthLabel(selectedMonth)} Total`}
           </p>
           <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
-            {loading || !canViewScopedOverview ? '—' : `${formatPoints(scopedMonthPoints)} pts`}
+            {loading || !canViewScopedOverview ? (
+              '—'
+            ) : (
+              <>
+                <AnimatedNumber value={scopedMonthPoints} formatter={formatPoints} /> pts
+              </>
+            )}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {!canViewScopedOverview
@@ -643,11 +847,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     : 'text-slate-900'
             }`}
           >
-            {loading || !canViewScopedOverview
-              ? '—'
-              : isViewingCurrentMonth
-                ? `${scopedTodayPoints > 0 ? `+${formatPoints(scopedTodayPoints)}` : formatPoints(scopedTodayPoints)} pts`
-                : 'Past month'}
+            {loading || !canViewScopedOverview ? (
+              '—'
+            ) : isViewingCurrentMonth ? (
+              <>
+                <AnimatedNumber
+                  value={scopedTodayPoints}
+                  formatter={(val) => {
+                    const rounded = Math.round(val * 100) / 100;
+                    return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
+                  }}
+                />{' '}
+                pts
+              </>
+            ) : (
+              'Past month'
+            )}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {!canViewScopedOverview
@@ -901,7 +1116,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         </span>
                         <div className="h-1.5 flex-1 bg-red-100 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-[#0F2942] transition-all duration-300"
+                            className="h-full bg-[#0F2942] rk-bar-grow"
                             style={{ width: `${weeklyMatchup.leftSharePct}%` }}
                           />
                         </div>
@@ -914,194 +1129,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 </div>
               </div>
             )}
-          </div>
-        </section>
-      )}
-
-      {/* Stepped 1 · 2 · 3 Podium */}
-      {!loading && topThree.length > 0 && (
-        <section aria-label="Monthly Top 3 podium" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Crown className="w-4 h-4 text-amber-500 shrink-0" />
-              <span>Top 3 Podium · {formatShortMonthLabel(selectedMonth)}</span>
-            </h2>
-            <span className="text-xs text-slate-500">Tap any card for breakdown</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 items-end">
-            {topThree.map((item, idx) => {
-              const isFirst = idx === 0;
-              const isSecond = idx === 1;
-
-              const orderClass = isFirst
-                ? 'md:order-2'
-                : isSecond
-                  ? 'md:order-1'
-                  : 'md:order-3';
-
-              const heightClass = isFirst
-                ? 'md:min-h-[254px]'
-                : isSecond
-                  ? 'md:min-h-[220px]'
-                  : 'md:min-h-[196px]';
-
-              const cardStyle = isFirst
-                ? 'border-amber-300 bg-gradient-to-b from-amber-50/70 via-white to-white shadow-sm'
-                : isSecond
-                  ? 'border-slate-300 bg-white'
-                  : 'border-red-200 bg-gradient-to-b from-red-50/25 via-white to-white';
-
-              const topBarColor = isFirst
-                ? 'bg-amber-400'
-                : isSecond
-                  ? 'bg-[#0F2942]'
-                  : 'bg-[#C81E1E]';
-
-              const badgeStyle = isFirst
-                ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                : isSecond
-                  ? 'bg-[#0F2942] text-white'
-                  : 'bg-[#C81E1E] text-white';
-
-              const RankIcon = isFirst ? Crown : isSecond ? Medal : Award;
-              const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
-              const isTiedWithPrev =
-                idx > 0 && item.totalPoints > 0 && item.totalPoints === topThree[idx - 1].totalPoints;
-              const badgeLabel = isTiedWithPrev ? `Tied #${item.rank}` : rankText;
-
-              const gapFromFirst =
-                idx === 0 || topThree[0].totalPoints <= 0
-                  ? 0
-                  : Math.max(0, Math.round((topThree[0].totalPoints - item.totalPoints) * 100) / 100);
-
-              const topSources = Object.entries(item.categoryTotals)
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 2);
-
-              return (
-                <div
-                  key={item.member.id}
-                  onClick={() => openMemberDrawer(item.member.id)}
-                  className={`border rounded-xl overflow-hidden cursor-pointer hover:border-[#0F2942] transition-all flex flex-col justify-between ${orderClass} ${heightClass} ${cardStyle}`}
-                >
-                  <div>
-                    <div className={`h-1.5 w-full ${topBarColor}`} />
-
-                    <div className="p-4 sm:p-5 space-y-3.5 sm:space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeStyle}`}
-                        >
-                          <RankIcon className="w-3.5 h-3.5" />
-                          <span>{badgeLabel}</span>
-                        </span>
-
-                        {gapFromFirst > 0 ? (
-                          <span className="text-xs font-mono tabular-nums text-slate-500">
-                            -{formatPoints(gapFromFirst)} behind #1
-                          </span>
-                        ) : item.totalPoints > 0 ? (
-                          <span className="text-xs font-semibold text-amber-700">Leader</span>
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`${
-                              isFirst ? 'w-12 h-12 text-base' : 'w-10 h-10 text-xs'
-                            } rounded-xl flex items-center justify-center font-bold text-white shrink-0`}
-                            style={{ backgroundColor: item.member.avatarColor || '#0F2942' }}
-                          >
-                            {getInitials(item.member.name)}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-base font-bold text-slate-900 truncate">
-                              {item.member.name}
-                            </p>
-                            <p className="text-xs text-slate-500 truncate">
-                              {item.member.role || 'Teammate'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <span
-                            className={`font-mono tabular-nums font-bold text-slate-900 ${
-                              isFirst ? 'text-3xl' : isSecond ? 'text-2xl' : 'text-xl'
-                            }`}
-                          >
-                            {formatPoints(item.totalPoints)}
-                          </span>
-                          <p className="text-[11px] text-slate-400 font-medium">pts</p>
-                        </div>
-                      </div>
-
-                      <div className="h-2 w-full bg-slate-100 rounded-sm overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            isFirst
-                              ? 'bg-amber-400'
-                              : isSecond
-                                ? 'bg-[#0F2942]'
-                                : 'bg-[#C81E1E]'
-                          }`}
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              Math.max(
-                                item.totalPoints > 0 ? 8 : 0,
-                                (item.totalPoints / topPositiveScore) * 100
-                              )
-                            )}%`,
-                          }}
-                        />
-                      </div>
-
-                      {badgesByMember[item.member.id]?.length > 0 && (
-                        <div className="pt-0.5">
-                          <InlineBadgeIcons badges={badgesByMember[item.member.id]} size="md" />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="px-4 sm:px-5 py-2.5 sm:py-3 border-t border-slate-100 bg-white/60 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0 truncate text-slate-600">
-                      <span
-                        className={`font-mono tabular-nums font-semibold ${
-                          item.todayPoints > 0
-                            ? 'text-emerald-700'
-                            : item.todayPoints < 0
-                              ? 'text-red-700'
-                              : 'text-slate-500'
-                        }`}
-                      >
-                        Today{' '}
-                        {item.todayPoints > 0
-                          ? `+${formatPoints(item.todayPoints)}`
-                          : item.todayPoints < 0
-                            ? formatPoints(item.todayPoints)
-                            : '0'}
-                      </span>
-                      {topSources.length > 0 && (
-                        <span className="text-slate-500">
-                          {' · '}
-                          {topSources
-                            .map(
-                              ([name, pts]) =>
-                                `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
-                            )
-                            .join(' · ')}
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-semibold text-[#0F2942] shrink-0">Breakdown →</span>
-                  </div>
-                </div>
-              );
-            })}
           </div>
         </section>
       )}
@@ -1344,7 +1371,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <div className="space-y-1">
                       <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
                         <div
-                          className={`h-full transition-all duration-300 ${
+                          className={`h-full rk-bar-grow ${
                             row.rank === 1
                               ? 'bg-amber-400'
                               : row.rank === 2
@@ -1506,7 +1533,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               <div className="mt-1 flex items-center gap-2">
                                 <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
                                   <div
-                                    className={`h-full transition-all duration-300 ${
+                                    className={`h-full rk-bar-grow ${
                                       row.rank === 1
                                         ? 'bg-amber-400'
                                         : row.rank === 2
@@ -1562,7 +1589,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               onClick={() =>
                                 openMemberDrawer(isSelected ? null : row.member.id)
                               }
-                              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md rk-press whitespace-nowrap shrink-0 ${
                                 isSelected
                                   ? 'bg-[#0F2942] text-white'
                                   : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
@@ -1574,7 +1601,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onQuickAddScore(row.member.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md transition-colors whitespace-nowrap shrink-0"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md rk-press whitespace-nowrap shrink-0"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                                 <span>Score</span>
@@ -1773,12 +1800,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`${inspectedMember.member.name} score breakdown`}
-          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 rk-backdrop-in"
           onClick={() => openMemberDrawer(null)}
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl"
+            className="w-full sm:max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl rk-drawer-in"
           >
             <div className="p-4 sm:p-5 border-b border-slate-200 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -1878,7 +1905,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           </div>
                           <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
                             <div
-                              className="h-full bg-[#0F2942] transition-all duration-300"
+                              className="h-full bg-[#0F2942] rk-bar-grow"
                               style={{ width: `${Math.max(src.points > 0 ? 4 : 0, sharePct)}%` }}
                             />
                           </div>

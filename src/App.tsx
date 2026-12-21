@@ -574,10 +574,10 @@ function MainApp() {
               type="button"
               aria-label="Copy share link"
               onClick={handleCopyShareLink}
-              className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 rk-press whitespace-nowrap shrink-0"
             >
               {linkCopied ? (
-                <Check className="w-3.5 h-3.5 text-emerald-700" />
+                <Check key="share-ok" className="w-3.5 h-3.5 text-emerald-700 rk-pop-tick" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
@@ -589,7 +589,7 @@ function MainApp() {
                 type="button"
                 aria-label="Account settings"
                 onClick={() => setShowAccountModal(true)}
-                className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 max-w-44 truncate"
+                className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 rk-press whitespace-nowrap shrink-0 max-w-44 truncate"
               >
                 <UserCog className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span className="hidden sm:inline truncate">
@@ -601,7 +601,7 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => requireLogin('Enter your name and email to sign in.')}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 rk-press whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Sign In</span>
@@ -611,7 +611,7 @@ function MainApp() {
             <button
               type="button"
               onClick={() => openLogScoreFlow()}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] rk-press whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Score</span>
@@ -624,10 +624,10 @@ function MainApp() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-slate-900/40 rk-backdrop-in"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-50 w-72 max-w-full bg-white h-full flex flex-col border-r border-slate-200">
+          <div className="relative z-50 w-72 max-w-full bg-white h-full flex flex-col border-r border-slate-200 rk-drawer-left-in">
             <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
               <span className="font-display text-base font-bold text-[#0F2942]">
                 RK HR Management
@@ -743,7 +743,7 @@ function MainApp() {
         )}
 
         {activeTab === 'leaderboard' && (
-          <>
+          <div key="tab-leaderboard" className="space-y-5 sm:space-y-6 rk-view-enter">
             {/* Compact Executive Board Header */}
             <div className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
@@ -784,23 +784,6 @@ function MainApp() {
               </div>
             </div>
 
-            <QuickScoreStrip
-              metrics={metrics}
-              members={members}
-              entries={entries}
-              selectedMonth={selectedMonth}
-              dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
-              scoringPolicy={board?.scoringPolicy || 'cumulative'}
-              currentAccountId={session?.accountId || null}
-              currentUserName={session?.name || null}
-              isAdmin={isAdmin}
-              soundEnabled={soundEnabled}
-              onToggleSound={handleToggleSound}
-              onRequireLogin={(reason) => requireLogin(reason)}
-              onQuickLogBatch={handleQuickLogBatch}
-              onOpenCustomScore={(memberId) => openLogScoreFlow(memberId)}
-            />
-
             <LeaderboardView
               boardName={board?.name || 'RK HR Team Scoreboard'}
               shareUrl={shareUrl}
@@ -819,63 +802,89 @@ function MainApp() {
               onDeleteMember={handleDeleteMemberSafe}
               onOpenAddMember={openAddMemberFlow}
               onRequireLogin={(reason) => requireLogin(reason)}
+              quickScoreSlot={
+                <QuickScoreStrip
+                  metrics={metrics}
+                  members={members}
+                  entries={entries}
+                  selectedMonth={selectedMonth}
+                  dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
+                  scoringPolicy={board?.scoringPolicy || 'cumulative'}
+                  currentAccountId={session?.accountId || null}
+                  currentUserName={session?.name || null}
+                  isAdmin={isAdmin}
+                  soundEnabled={soundEnabled}
+                  onToggleSound={handleToggleSound}
+                  onRequireLogin={(reason) => requireLogin(reason)}
+                  onQuickLogBatch={handleQuickLogBatch}
+                  onOpenCustomScore={(memberId) => openLogScoreFlow(memberId)}
+                />
+              }
             />
-          </>
+          </div>
         )}
 
         {activeTab === 'badges' && (
-          <BadgesShowcaseView
-            members={members}
-            entries={entries}
-            loading={boardInitializing}
-            selectedMonth={selectedMonth}
-            onChangeMonth={setSelectedMonth}
-            currentAccountId={session?.accountId || null}
-            onRequireLogin={(reason) => requireLogin(reason)}
-          />
+          <div key="tab-badges" className="rk-view-enter">
+            <BadgesShowcaseView
+              members={members}
+              entries={entries}
+              loading={boardInitializing}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              currentAccountId={session?.accountId || null}
+              onRequireLogin={(reason) => requireLogin(reason)}
+            />
+          </div>
         )}
 
         {activeTab === 'guide' && (
-          <HowToUseView
-            metrics={metrics}
-            members={members}
-            entries={entries}
-            selectedMonth={selectedMonth}
-            dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
-            currentAccountId={session?.accountId || null}
-            isAdmin={isAdmin}
-            onNavigate={(tab) => setActiveTab(tab)}
-            onRequireLogin={(reason) => requireLogin(reason)}
-          />
+          <div key="tab-guide" className="rk-view-enter">
+            <HowToUseView
+              metrics={metrics}
+              members={members}
+              entries={entries}
+              selectedMonth={selectedMonth}
+              dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
+              currentAccountId={session?.accountId || null}
+              isAdmin={isAdmin}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onRequireLogin={(reason) => requireLogin(reason)}
+            />
+          </div>
         )}
 
         {activeTab === 'insights' && isAdmin && (
-          <AdminInsightsView
-            members={members}
-            metrics={metrics}
-            entries={entries}
-            selectedMonth={selectedMonth}
-            onChangeMonth={setSelectedMonth}
-            loading={boardInitializing}
-          />
+          <div key="tab-insights" className="rk-view-enter">
+            <AdminInsightsView
+              members={members}
+              metrics={metrics}
+              entries={entries}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              loading={boardInitializing}
+            />
+          </div>
         )}
 
         {activeTab === 'activity' && (
-          <ActivityFeed
-            entries={entries}
-            members={members}
-            selectedMonth={selectedMonth}
-            onChangeMonth={setSelectedMonth}
-            currentAccountId={session?.accountId || null}
-            isAdmin={isAdmin}
-            onEditEntry={openEditEntryFlow}
-            onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
-            onRequireLogin={(reason) => requireLogin(reason)}
-          />
+          <div key="tab-activity" className="rk-view-enter">
+            <ActivityFeed
+              entries={entries}
+              members={members}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              currentAccountId={session?.accountId || null}
+              isAdmin={isAdmin}
+              onEditEntry={openEditEntryFlow}
+              onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
+              onRequireLogin={(reason) => requireLogin(reason)}
+            />
+          </div>
         )}
 
         {activeTab === 'manage' && (
-          <div className="space-y-5 sm:space-y-6">
+          <div key="tab-manage" className="space-y-5 sm:space-y-6 rk-view-enter">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div
                 role="group"
@@ -1047,9 +1056,9 @@ function MainApp() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 rk-backdrop-in"
         >
-          <div className="w-full max-w-2xl mx-auto max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-xl">
+          <div className="w-full max-w-2xl mx-auto max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-xl rk-modal-in">
             <ScoreLoggerPanel
               boardId={boardId}
               members={members}
