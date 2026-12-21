@@ -210,19 +210,15 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-800">
-            1. CV Shortlisted <span className="font-mono text-emerald-700 ml-1">+5</span>
+            1. Interview Appeared <span className="font-mono text-emerald-700 ml-1">+10</span>
           </div>
           <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <div className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-800">
-            2. Interview Appeared <span className="font-mono text-emerald-700 ml-1">+10</span>
-          </div>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <div className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-800">
-            3. Offer Released <span className="font-mono text-emerald-700 ml-1">+15</span>
+            2. Offer Released <span className="font-mono text-emerald-700 ml-1">+15</span>
           </div>
           <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <div className="px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50/70 font-semibold text-emerald-900">
-            4. Joined (Naukri +30 · Shine/Ref +50 · LinkedIn +70)
+            3. Joined (Naukri +30 · Shine/Ref +50 · LinkedIn +70)
           </div>
         </div>
 
@@ -231,8 +227,8 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
           <p>
             <strong className="text-slate-900">Google Review (+5 pts)</strong> can be logged{' '}
             <strong className="text-slate-900">after an Interview</strong>—either from the candidate who attended or from the client. Example: an Interview + Google Review earns{' '}
-            <span className="font-mono tabular-nums font-semibold text-emerald-700">+15 pts</span>, and a full LinkedIn hire cycle with CV, Interview, Offer, and Join earns{' '}
-            <span className="font-mono tabular-nums font-semibold text-emerald-700">+100 pts</span>.
+            <span className="font-mono tabular-nums font-semibold text-emerald-700">+15 pts</span>, and a full LinkedIn hire cycle with Interview, Offer, and Join earns{' '}
+            <span className="font-mono tabular-nums font-semibold text-emerald-700">+95 pts</span>.
           </p>
         </div>
       </section>
@@ -250,10 +246,10 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
               <strong className="text-slate-900">Sign in once</strong> with your name and email (top-right button). You&apos;ll automatically link to your row on the board.
             </li>
             <li>
-              On the <strong className="text-slate-900">Leaderboard</strong> tab, tap any card inside <strong className="text-slate-900">Quick Score</strong> (or use the <strong className="text-slate-900">+ / −</strong> stepper) to add quantities for CV, Interview, Offer, Joins, or Google Review.
+              On the <strong className="text-slate-900">Leaderboard</strong> tab, tap any card inside <strong className="text-slate-900">Quick Score</strong> (or use the <strong className="text-slate-900">+ / −</strong> stepper) to add quantities for Interview, Offer, Joins, or Google Review.
             </li>
             <li>
-              Use shortcut buttons like <strong className="text-slate-900">+1 CV &amp; Interview</strong> or <strong className="text-slate-900">+1 All Stages</strong> to save taps, and add an optional candidate/client note.
+              Use shortcut buttons like <strong className="text-slate-900">+1 Interview &amp; Offer</strong> or <strong className="text-slate-900">+1 All Stages</strong> to save taps, and add an optional candidate/client note.
             </li>
             <li>
               Check the red submit button—it previews your <strong className="text-slate-900">live rank change</strong> before you tap Save.

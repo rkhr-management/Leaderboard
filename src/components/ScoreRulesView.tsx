@@ -681,10 +681,10 @@ export const ScoreRulesView: React.FC<ScoreRulesViewProps> = ({
                 } disabled:opacity-75`}
               >
                 <p className="text-xs font-semibold text-slate-900">
-                  Cumulative Scoring (5 + 10 + 15 + 30 = 60 pts)
+                  Cumulative Scoring (10 + 15 + 30 = 55 pts)
                 </p>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Shortlisted + Interview = 15 pts. Full cycle joined = 60 pts.
+                  Interview + Offer = 25 pts. Full cycle joined = 55 pts.
                 </p>
               </button>
 

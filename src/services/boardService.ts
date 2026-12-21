@@ -20,6 +20,7 @@ import {
   ALL_STARTER_METRICS,
   BoardMember,
   BoardMetric,
+  isRetiredMetric,
   MEMBER_COLOR_PALETTE,
   ScoreBoard,
   ScoreEntry,
@@ -406,7 +407,7 @@ export async function ensureBoardInitialized(
         description:
           'Building high-performing teams together — transparent monthly milestones, daily updates, and shared ownership.',
         scoringNotes:
-          'Stages: CV Shortlisted (5), Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
+          'Stages: Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
         scoringPolicy: 'cumulative',
         dailyTarget: VALIDATION_LIMITS.DEFAULT_DAILY_TARGET,
         ownerId: sanitizeId(actorAccountId || 'system-workspace'),
@@ -466,7 +467,7 @@ export async function createNewBoard(params: {
       name: cleanName,
       description: cleanDesc || 'Shared team point leaderboard.',
       scoringNotes:
-        'Stages: CV Shortlisted (5), Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
+        'Stages: Interview (10), Offer (15), Joined (30). Source Bonus: Naukri (30), Shine (50), LinkedIn (70). Google Review (5). Multiply by candidate count.',
       scoringPolicy: 'cumulative',
       dailyTarget: VALIDATION_LIMITS.DEFAULT_DAILY_TARGET,
       ownerId: params.accountId,
@@ -594,7 +595,9 @@ export function subscribeToMetrics(
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<BoardMetric, 'id'>), id: d.id }));
+      const list = snap.docs
+        .map((d) => ({ ...(d.data() as Omit<BoardMetric, 'id'>), id: d.id }))
+        .filter((m) => !isRetiredMetric(m));
       list.sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0));
       onData(list);
     },

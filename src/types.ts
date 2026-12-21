@@ -89,13 +89,15 @@ export interface RecruitmentStageDef {
   description: string;
 }
 
+export const RETIRED_METRIC_IDS = new Set<string>(['stage-cv-shortlisted']);
+
+export function isRetiredMetric(metric: { id: string; name: string }): boolean {
+  const id = metric.id.trim().toLowerCase();
+  const name = metric.name.trim().toLowerCase();
+  return RETIRED_METRIC_IDS.has(id) || name === 'cv shortlisted';
+}
+
 export const RECRUITMENT_STAGES: RecruitmentStageDef[] = [
-  {
-    id: 'stage-cv-shortlisted',
-    name: 'CV Shortlisted',
-    points: 5,
-    description: 'Rewards sourcing quality rather than just CV volume.',
-  },
   {
     id: 'stage-interview-conducted',
     name: 'Interview Conducted',

@@ -372,22 +372,21 @@ export const BadgeMedallion: React.FC<{
 
       {badgeId === 'all_rounder' && (
         <g>
-          {/* Full-cycle 5-stage connected pentagon */}
+          {/* Full-cycle 4-stage connected diamond */}
           <circle cx="32" cy="32" r="14.5" stroke={p.fg} strokeWidth="2.2" fill="none" />
           <path
-            d="M32 17.5L45.8 27.5 40.5 43.7H23.5L18.2 27.5 32 17.5z"
+            d="M32 17.5L46.5 32 32 46.5 17.5 32 32 17.5z"
             stroke={p.accent}
             strokeWidth="1.6"
             strokeLinejoin="round"
             fill={p.rim}
             fillOpacity="0.4"
           />
-          {/* 5 stage nodes */}
-          <circle cx="32" cy="17.5" r="3.1" fill={p.fg} />
-          <circle cx="45.8" cy="27.5" r="3.1" fill={p.fg} />
-          <circle cx="40.5" cy="43.7" r="3.1" fill={p.fg} />
-          <circle cx="23.5" cy="43.7" r="3.1" fill={p.fg} />
-          <circle cx="18.2" cy="27.5" r="3.1" fill={p.fg} />
+          {/* 4 stage nodes */}
+          <circle cx="32" cy="17.5" r="3.2" fill={p.fg} />
+          <circle cx="46.5" cy="32" r="3.2" fill={p.fg} />
+          <circle cx="32" cy="46.5" r="3.2" fill={p.fg} />
+          <circle cx="17.5" cy="32" r="3.2" fill={p.fg} />
           {/* Center check */}
           <path
             d="M27.8 32.5l3 3 5.7-6"

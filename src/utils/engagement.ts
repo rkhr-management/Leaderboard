@@ -177,12 +177,12 @@ export const BADGE_CATALOG: BadgeCatalogEntry[] = [
     category: 'milestones',
     categoryLabel: 'Milestones',
     howToEarn:
-      'Log every core stage in the same month: CV Shortlisted, Interview Appeared, Offer Released, Placement, and Google Review.',
-    shortRule: 'All 5 stages in one month',
-    minLabel: '5 of 5 stages',
+      'Log every core stage in the same month: Interview Appeared, Offer Released, Placement, and Google Review.',
+    shortRule: 'All 4 stages in one month',
+    minLabel: '4 of 4 stages',
     unitSuffix: 'stages',
     isMilestone: true,
-    minValue: 5,
+    minValue: 4,
     accentHex: '#0E7490',
   },
 ];
@@ -807,7 +807,6 @@ export function evaluateCelebration(params: {
 
 interface MemberBadgeStats {
   placementCount: number;
-  cvCount: number;
   interviewCount: number;
   offerCount: number;
   linkedInPoints: number;
@@ -840,7 +839,6 @@ function collectMemberBadgeStats(
   for (const m of members) {
     stats.set(m.id, {
       placementCount: 0,
-      cvCount: 0,
       interviewCount: 0,
       offerCount: 0,
       linkedInPoints: 0,
@@ -882,9 +880,6 @@ function collectMemberBadgeStats(
       bucket.placementCount = roundPts(bucket.placementCount + qty);
       placementEventsByMember.get(entry.memberId)!.push({ dateKey, qty });
     }
-    if (isCvShortlisted(entry.metricName, entry.metricId, entry.totalPoints)) {
-      bucket.cvCount = roundPts(bucket.cvCount + qty);
-    }
     if (isInterviewAppeared(entry.metricName, entry.metricId, entry.totalPoints)) {
       bucket.interviewCount = roundPts(bucket.interviewCount + qty);
     }
@@ -908,7 +903,6 @@ function collectMemberBadgeStats(
   for (const m of members) {
     const bucket = stats.get(m.id)!;
     bucket.allRounderStages =
-      (bucket.cvCount >= 1 ? 1 : 0) +
       (bucket.interviewCount >= 1 ? 1 : 0) +
       (bucket.offerCount >= 1 ? 1 : 0) +
       (bucket.placementCount >= 1 ? 1 : 0) +
@@ -975,7 +969,7 @@ function formatBadgeValue(badgeId: BadgeId, value: number): string {
     case 'zero_dropoffs':
       return `${value} clean ${value === 1 ? 'log' : 'logs'}`;
     case 'all_rounder':
-      return `${value}/5 stages`;
+      return `${value}/4 stages`;
   }
 }
 
@@ -1006,7 +1000,7 @@ function buildBadgeReason(badgeId: BadgeId, s: MemberBadgeStats): string {
     case 'zero_dropoffs':
       return `Clean sheet · ${s.positiveEntries} positive logs, 0 negatives`;
     case 'all_rounder':
-      return `Full cycle · hit all 5 stages this month`;
+      return `Full cycle · hit all 4 stages this month`;
   }
 }
 
@@ -1143,7 +1137,6 @@ export function computeBadgeShowcaseData(
 
         if (myStats) {
           stageChecklist = [
-            { label: 'CV Shortlisted', done: myStats.cvCount >= 1 },
             { label: 'Interview', done: myStats.interviewCount >= 1 },
             { label: 'Offer', done: myStats.offerCount >= 1 },
             { label: 'Placement', done: myStats.placementCount >= 1 },
@@ -1151,17 +1144,17 @@ export function computeBadgeShowcaseData(
           ];
           const missing = stageChecklist.filter((st) => !st.done).map((st) => st.label);
           if (isHeldByCurrentUser) {
-            personalHint = 'You hold this badge · all 5 stages hit';
+            personalHint = 'You hold this badge · all 4 stages hit';
             currentUserProgressRatio = 1;
           } else {
-            personalHint = `You: ${myStats.allRounderStages}/5 stages · Need: ${missing.join(', ')}`;
-            currentUserProgressRatio = myStats.allRounderStages / 5;
+            personalHint = `You: ${myStats.allRounderStages}/4 stages · Need: ${missing.join(', ')}`;
+            currentUserProgressRatio = myStats.allRounderStages / 4;
           }
         }
 
         const statusLine =
           holders.length === 0
-            ? 'Open · Hit all 5 stages'
+            ? 'Open · Hit all 4 stages'
             : holders.length === 1
               ? `Held by ${holders[0].memberName}`
               : `Held by ${holders.length} teammates`;
@@ -1519,7 +1512,6 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
 
   if (positiveRules.length === 0) return null;
 
-  const cv = positiveRules.find((r) => isCvShortlisted(r.rawName, r.id, r.points));
   const interview = positiveRules.find((r) => isInterviewAppeared(r.rawName, r.id, r.points));
   const offer = positiveRules.find((r) => isOfferReleased(r.rawName, r.id, r.points));
   const review = positiveRules.find((r) => isGoogleReview(r.rawName, r.id, r.points));
@@ -1528,7 +1520,7 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
   const linkedin = positiveRules.find((r) => isLinkedInPlacement(r.rawName, r.id, r.points));
 
   const hasStandardPipeline = Boolean(
-    cv || interview || offer || naukri || shine || linkedin
+    interview || offer || naukri || shine || linkedin
   );
 
   // Fallback for fully custom non-recruitment boards
@@ -1543,7 +1535,6 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
 
   // 1) Standalone early-pipeline steps (no join needed yet)
   const standaloneSteps: Array<{ label: string; points: number }> = [];
-  if (cv) standaloneSteps.push({ label: '1 CV Shortlisted', points: cv.points });
   if (interview) standaloneSteps.push({ label: '1 Interview', points: interview.points });
   if (offer) standaloneSteps.push({ label: '1 Offer', points: offer.points });
   if (interview && review) {
@@ -1552,34 +1543,16 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
       points: roundPts(interview.points + review.points),
     });
   }
-  if (cv && interview) {
-    standaloneSteps.push({
-      label: '1 CV + 1 Interview',
-      points: roundPts(cv.points + interview.points),
-    });
-  }
-  if (cv && interview && review) {
-    standaloneSteps.push({
-      label: '1 CV + 1 Interview + 1 Review',
-      points: roundPts(cv.points + interview.points + review.points),
-    });
-  }
   if (interview && offer) {
     standaloneSteps.push({
       label: '1 Interview + 1 Offer',
       points: roundPts(interview.points + offer.points),
     });
   }
-  if (cv && interview && offer) {
+  if (interview && offer && review) {
     standaloneSteps.push({
-      label: '1 CV + 1 Interview + 1 Offer',
-      points: roundPts(cv.points + interview.points + offer.points),
-    });
-  }
-  if (cv && interview && offer && review) {
-    standaloneSteps.push({
-      label: '1 CV + 1 Int + 1 Offer + 1 Review',
-      points: roundPts(cv.points + interview.points + offer.points + review.points),
+      label: '1 Interview + 1 Offer + 1 Review',
+      points: roundPts(interview.points + offer.points + review.points),
     });
   }
 
@@ -1609,14 +1582,6 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
     ].filter(Boolean);
     singleCycles.push({ label: coreLabelParts.join(' + '), points: corePts });
 
-    if (cv) {
-      singleCycles.push({
-        label: ['1 CV', interview ? '1 Int' : null, offer ? '1 Offer' : null, `1 ${src.short}`]
-          .filter(Boolean)
-          .join(' + '),
-        points: roundPts(corePts + cv.points),
-      });
-    }
     if (review) {
       // Google Review is allowed right after an Interview
       singleCycles.push({
@@ -1629,20 +1594,6 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
           .filter(Boolean)
           .join(' + '),
         points: roundPts(corePts + review.points),
-      });
-    }
-    if (cv && review) {
-      singleCycles.push({
-        label: [
-          '1 CV',
-          interview ? '1 Int' : null,
-          offer ? '1 Offer' : null,
-          `1 ${src.short}`,
-          '1 Review',
-        ]
-          .filter(Boolean)
-          .join(' + '),
-        points: roundPts(corePts + cv.points + review.points),
       });
     }
   }
@@ -1658,8 +1609,7 @@ function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | nu
   const bestJoin = [...joinSources].sort((a, b) => b.rule.points - a.rule.points)[0];
   if (bestJoin) {
     const fullCyclePts = roundPts(
-      (cv?.points ?? 0) +
-        (interview?.points ?? 0) +
+      (interview?.points ?? 0) +
         (offer?.points ?? 0) +
         bestJoin.rule.points
     );
@@ -2291,19 +2241,19 @@ export function computeNextBadgeHints(
     if (catalog.id === 'all_rounder') {
       const checklist = item.stageChecklist ?? [];
       const missing = checklist.filter((s) => !s.done).map((s) => s.label);
-      const ratio = myStats.allRounderStages / 5;
+      const ratio = myStats.allRounderStages / 4;
       scored.push({
         badgeId: catalog.id,
         label: catalog.label,
         actionText:
           missing.length > 0
-            ? `${myStats.allRounderStages}/5 stages · Need ${missing.slice(0, 2).join(', ')}${
+            ? `${myStats.allRounderStages}/4 stages · Need ${missing.slice(0, 2).join(', ')}${
                 missing.length > 2 ? ` +${missing.length - 2}` : ''
               }`
-            : 'Complete all 5 stages',
+            : 'Complete all 4 stages',
         progressRatio: ratio,
         isTiedForLead: false,
-        score: myStats.allRounderStages >= 3 ? 65 + ratio * 30 : 30 + ratio * 30,
+        score: myStats.allRounderStages >= 2 ? 65 + ratio * 30 : 30 + ratio * 30,
       });
       continue;
     }

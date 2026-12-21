@@ -92,12 +92,11 @@ function classifySource(metricName: string): SourceKey | null {
   return null;
 }
 
-function classifyStage(metricName: string): 'cv' | 'interview' | 'offer' | 'joined' | null {
+function classifyStage(metricName: string): 'interview' | 'offer' | 'joined' | null {
   const lower = metricName.toLowerCase();
   if (lower.includes('exit') || lower.includes('decline') || lower.includes('not appear')) {
     return null;
   }
-  if (lower.includes('cv') || lower.includes('shortlist')) return 'cv';
   if (lower.includes('interview')) return 'interview';
   if (lower.includes('offer')) return 'offer';
   if (lower.includes('joined') && !lower.includes('naukri') && !lower.includes('shine') && !lower.includes('linkedin') && !/\bref\b/.test(lower) && !lower.includes('referral')) {
@@ -114,12 +113,11 @@ interface MemberInsightRow {
   entryCount: number;
   negEntryCount: number;
   activeDays: number;
-  cvCount: number;
   interviewCount: number;
   offerCount: number;
   joinedCount: number;
   conversionRate: number | null;
-  conversionBasis: 'CV' | 'Int' | null;
+  conversionBasis: 'Int' | null;
   topSource: string;
   lastUpdatedMs: number;
 }
@@ -221,7 +219,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     let negativePoints = 0;
     let negEntryCount = 0;
     let joinedCount = 0;
-    let cvCount = 0;
     let interviewCount = 0;
     let offerCount = 0;
     let latestMs = 0;
@@ -243,7 +240,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       if (ms > latestMs) latestMs = ms;
 
       const stage = classifyStage(e.metricName);
-      if (stage === 'cv' && pts > 0) cvCount += qty;
       if (stage === 'interview' && pts > 0) interviewCount += qty;
       if (stage === 'offer' && pts > 0) offerCount += qty;
       if (stage === 'joined' && pts > 0) joinedCount += qty;
@@ -253,10 +249,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     const avgPerActive = activeCount > 0 ? roundPts(netPoints / activeCount) : 0;
     let conversionRate: number | null = null;
     let conversionSub = 'No stage data yet';
-    if (cvCount > 0) {
-      conversionRate = Math.round((joinedCount / cvCount) * 1000) / 10;
-      conversionSub = `${fmtQty(joinedCount)} joined / ${fmtQty(cvCount)} CVs`;
-    } else if (interviewCount > 0) {
+    if (interviewCount > 0) {
       conversionRate = Math.round((joinedCount / interviewCount) * 1000) / 10;
       conversionSub = `${fmtQty(joinedCount)} joined / ${fmtQty(interviewCount)} interviews`;
     } else if (joinedCount > 0) {
@@ -269,7 +262,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       negativePoints: roundPts(negativePoints),
       negEntryCount,
       joinedCount: roundPts(joinedCount),
-      cvCount: roundPts(cvCount),
       interviewCount: roundPts(interviewCount),
       offerCount: roundPts(offerCount),
       activeCount,
@@ -508,7 +500,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         entryCount: number;
         negEntryCount: number;
         dayKeys: Set<string>;
-        cvCount: number;
         interviewCount: number;
         offerCount: number;
         joinedCount: number;
@@ -525,7 +516,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         entryCount: 0,
         negEntryCount: 0,
         dayKeys: new Set<string>(),
-        cvCount: 0,
         interviewCount: 0,
         offerCount: 0,
         joinedCount: 0,
@@ -555,7 +545,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       }
 
       const stage = classifyStage(e.metricName);
-      if (stage === 'cv' && pts > 0) b.cvCount += qty;
       if (stage === 'interview' && pts > 0) b.interviewCount += qty;
       if (stage === 'offer' && pts > 0) b.offerCount += qty;
       if (stage === 'joined' && pts > 0) b.joinedCount += qty;
@@ -569,11 +558,8 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
     const built: MemberInsightRow[] = members.map((member) => {
       const b = memberMap.get(member.id)!;
       let conversionRate: number | null = null;
-      let conversionBasis: 'CV' | 'Int' | null = null;
-      if (b.cvCount > 0) {
-        conversionRate = Math.round((b.joinedCount / b.cvCount) * 1000) / 10;
-        conversionBasis = 'CV';
-      } else if (b.interviewCount > 0) {
+      let conversionBasis: 'Int' | null = null;
+      if (b.interviewCount > 0) {
         conversionRate = Math.round((b.joinedCount / b.interviewCount) * 1000) / 10;
         conversionBasis = 'Int';
       }
@@ -586,7 +572,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         entryCount: b.entryCount,
         negEntryCount: b.negEntryCount,
         activeDays: b.dayKeys.size,
-        cvCount: roundPts(b.cvCount),
         interviewCount: roundPts(b.interviewCount),
         offerCount: roundPts(b.offerCount),
         joinedCount: roundPts(b.joinedCount),
@@ -1170,13 +1155,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-5 gap-1.5 text-center bg-slate-50 border border-slate-100 rounded-lg p-2">
-                    <div>
-                      <p className="text-[10px] text-slate-500">CV</p>
-                      <p className="font-mono tabular-nums text-xs font-semibold text-slate-900">
-                        {fmtQty(row.cvCount)}
-                      </p>
-                    </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-center bg-slate-50 border border-slate-100 rounded-lg p-2">
                     <div>
                       <p className="text-[10px] text-slate-500">Int</p>
                       <p className="font-mono tabular-nums text-xs font-semibold text-slate-900">
@@ -1221,7 +1200,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     <th className="py-2.5 pl-5 pr-3">Teammate</th>
                     <th className="py-2.5 px-3 text-right">Net Pts</th>
                     <th className="py-2.5 px-3 text-right">Earned / Deducted</th>
-                    <th className="py-2.5 px-2 text-right">CV</th>
                     <th className="py-2.5 px-2 text-right">Int</th>
                     <th className="py-2.5 px-2 text-right">Offer</th>
                     <th className="py-2.5 px-2 text-right">Joined</th>
@@ -1252,9 +1230,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                         <span className={row.negativePoints < 0 ? 'text-[#C81E1E]' : 'text-slate-400'}>
                           {fmtPts(row.negativePoints)}
                         </span>
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs text-slate-700">
-                        {fmtQty(row.cvCount)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs text-slate-700">
                         {fmtQty(row.interviewCount)}
