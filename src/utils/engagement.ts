@@ -226,6 +226,7 @@ export interface CelebrationEvent {
   sublabel: string;
   confetti: boolean;
   kind: 'minor' | 'major';
+  confettiOnly?: boolean;
 }
 
 export interface BadgeContender {
@@ -2370,3 +2371,261 @@ export function computeNextBadgeHints(
     .slice(0, limit)
     .map(({ score: _score, ...rest }) => rest);
 }
+
+export interface EarnedBadgeReveal {
+  id: BadgeId;
+  label: string;
+  categoryLabel: string;
+  isMilestone: boolean;
+  earnedReason: string;
+  triggeredByLabel: string;
+}
+
+export interface ScoreReplaySnapshot {
+  totalPoints: number;
+  todayPoints: number;
+  rank: number;
+  rowOrder: string[];
+  totalsByMember: Record<string, { totalPoints: number; todayPoints: number; rank: number }>;
+}
+
+export interface ScoreReplayPayload {
+  id: string;
+  memberId: string;
+  memberName: string;
+  avatarColor: string;
+  monthKey: string;
+  before: ScoreReplaySnapshot;
+  after: ScoreReplaySnapshot;
+  deltaPoints: number;
+  rankDelta: number;
+  isDeduction: boolean;
+  hasPlacement: boolean;
+  crossedMilestone: number | null;
+  loggedSummary: string;
+  newlyEarnedBadges: EarnedBadgeReveal[];
+  createdAtMs: number;
+}
+
+export interface ReplayLogItem {
+  metricId: string;
+  metricName: string;
+  basePoints: number;
+  multiplier: number;
+}
+
+function formatReplayItemLabel(item: ReplayLogItem): string {
+  const pts = roundPts(item.basePoints * item.multiplier);
+  const qtySuffix = item.multiplier && item.multiplier !== 1 ? ` ×${item.multiplier}` : '';
+  return `${item.metricName.trim()}${qtySuffix} (${formatSignedPts(pts)})`;
+}
+
+function buildBadgeTriggerText(
+  badgeId: BadgeId,
+  items: ReplayLogItem[],
+  afterStats: MemberBadgeStats | undefined
+): string {
+  const matching = items.filter((item) => {
+    const pts = roundPts(item.basePoints * item.multiplier);
+    if (pts <= 0) return false;
+    switch (badgeId) {
+      case 'top_closer':
+      case 'speedy_closer':
+        return isPlacementMetric(item.metricName, item.metricId, pts);
+      case 'interview_pro':
+        return isInterviewAppeared(item.metricName, item.metricId, pts);
+      case 'linkedin_pro':
+        return isLinkedInPlacement(item.metricName, item.metricId, pts);
+      case 'naukri_specialist':
+        return isNaukriPlacement(item.metricName, item.metricId, pts);
+      case 'shine_specialist':
+        return isShinePlacement(item.metricName, item.metricId, pts);
+      case 'review_star':
+        return isGoogleReview(item.metricName, item.metricId, pts);
+      case 'all_rounder':
+        return (
+          isInterviewAppeared(item.metricName, item.metricId, pts) ||
+          isOfferReleased(item.metricName, item.metricId, pts) ||
+          isPlacementMetric(item.metricName, item.metricId, pts) ||
+          isGoogleReview(item.metricName, item.metricId, pts)
+        );
+      case 'zero_dropoffs':
+      case 'consistency_champ':
+      case 'hot_hand':
+        return pts > 0;
+      default:
+        return false;
+    }
+  });
+
+  if (matching.length > 0) {
+    const picked = matching.slice(0, 2).map(formatReplayItemLabel).join(', ');
+    if (badgeId === 'all_rounder' && afterStats) {
+      return `Completed all 4 stages after logging ${picked}`;
+    }
+    if (badgeId === 'zero_dropoffs' && afterStats) {
+      return `Reached ${afterStats.positiveEntries} positive logs with 0 deductions via ${picked}`;
+    }
+    return `Unlocked after logging ${picked}`;
+  }
+
+  return BADGE_CATALOG_MAP[badgeId]?.shortRule || 'Unlocked from this update';
+}
+
+export function buildScoreReplayPayload(params: {
+  members: BoardMember[];
+  entries: ScoreEntry[];
+  monthKey: string;
+  memberId: string;
+  memberName: string;
+  items: ReplayLogItem[];
+  editedEntry?: {
+    entryId: string;
+    metricId: string;
+    metricName: string;
+    basePoints: number;
+    multiplier: number;
+  };
+  nowMs?: number;
+}): ScoreReplayPayload {
+  const nowMs = params.nowMs ?? Date.now();
+  const member = params.members.find((m) => m.id === params.memberId);
+
+  const beforeRankings = computeMonthRankings(params.members, params.entries, params.monthKey);
+  const beforeBadgesMap = computeBadgesByMember(params.members, params.entries, params.monthKey, nowMs);
+  const beforeBadgeIds = new Set((beforeBadgesMap[params.memberId] ?? []).map((b) => b.id));
+
+  const beforeTotals: ScoreReplaySnapshot['totalsByMember'] = {};
+  for (const r of beforeRankings) {
+    beforeTotals[r.memberId] = {
+      totalPoints: r.totalPoints,
+      todayPoints: computeMemberTodayPoints(r.memberId, params.entries),
+      rank: r.rank,
+    };
+  }
+
+  const beforeTarget = beforeTotals[params.memberId] ?? {
+    totalPoints: 0,
+    todayPoints: 0,
+    rank: params.members.length || 1,
+  };
+
+  let afterEntries: ScoreEntry[];
+  if (params.editedEntry) {
+    const ed = params.editedEntry;
+    afterEntries = params.entries.map((entry) => {
+      if (entry.id !== ed.entryId) return entry;
+      return {
+        ...entry,
+        metricId: ed.metricId,
+        metricName: ed.metricName,
+        basePoints: ed.basePoints,
+        multiplier: ed.multiplier,
+        totalPoints: roundPts(ed.basePoints * ed.multiplier),
+      };
+    });
+  } else {
+    const syntheticTs = { toMillis: () => nowMs } as ScoreEntry['createdAt'];
+    const appended: ScoreEntry[] = params.items.map((item, idx) => ({
+      id: `replay-proj-${nowMs}-${idx}`,
+      boardId: params.entries[0]?.boardId || '',
+      memberId: params.memberId,
+      memberName: params.memberName,
+      metricId: item.metricId,
+      metricName: item.metricName,
+      basePoints: item.basePoints,
+      multiplier: item.multiplier,
+      totalPoints: roundPts(item.basePoints * item.multiplier),
+      note: '',
+      submittedByAccountId: '',
+      submittedByName: '',
+      isShared: true,
+      createdAt: syntheticTs,
+      updatedAt: syntheticTs,
+    }));
+    afterEntries = [...params.entries, ...appended];
+  }
+
+  const afterRankings = computeMonthRankings(params.members, afterEntries, params.monthKey);
+  const afterBadgesMap = computeBadgesByMember(params.members, afterEntries, params.monthKey, nowMs);
+  const afterStatsMap = collectMemberBadgeStats(params.members, afterEntries, params.monthKey, nowMs);
+  const afterTargetStats = afterStatsMap.get(params.memberId);
+
+  const afterTotals: ScoreReplaySnapshot['totalsByMember'] = {};
+  for (const r of afterRankings) {
+    afterTotals[r.memberId] = {
+      totalPoints: r.totalPoints,
+      todayPoints: computeMemberTodayPoints(r.memberId, afterEntries),
+      rank: r.rank,
+    };
+  }
+
+  const afterTarget = afterTotals[params.memberId] ?? {
+    totalPoints: beforeTarget.totalPoints,
+    todayPoints: beforeTarget.todayPoints,
+    rank: beforeTarget.rank,
+  };
+
+  const deltaPoints = roundPts(afterTarget.totalPoints - beforeTarget.totalPoints);
+  const rankDelta = beforeTarget.rank - afterTarget.rank;
+  const isDeduction = deltaPoints < 0;
+  const hasPlacement = params.items.some((item) =>
+    isPlacementMetric(item.metricName, item.metricId, roundPts(item.basePoints * item.multiplier))
+  );
+  const crossedMilestone =
+    deltaPoints > 0 ? detectCrossedMilestone(beforeTarget.totalPoints, afterTarget.totalPoints) : null;
+
+  const newlyEarnedBadges: EarnedBadgeReveal[] = isDeduction
+    ? []
+    : (afterBadgesMap[params.memberId] ?? [])
+        .filter((badge) => !beforeBadgeIds.has(badge.id))
+        .map((badge) => {
+          const catalog = BADGE_CATALOG_MAP[badge.id];
+          return {
+            id: badge.id,
+            label: badge.label,
+            categoryLabel: catalog?.categoryLabel || 'Achievement',
+            isMilestone: Boolean(catalog?.isMilestone),
+            earnedReason: badge.reason,
+            triggeredByLabel: buildBadgeTriggerText(badge.id, params.items, afterTargetStats),
+          };
+        });
+
+  const shownItems = params.items.slice(0, 3).map(formatReplayItemLabel);
+  const extraCount = Math.max(0, params.items.length - 3);
+  const loggedSummary =
+    extraCount > 0
+      ? `${shownItems.join(' · ')} · +${extraCount} more`
+      : shownItems.join(' · ');
+
+  return {
+    id: `replay-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+    memberId: params.memberId,
+    memberName: params.memberName,
+    avatarColor: member?.avatarColor || '#0F2942',
+    monthKey: params.monthKey,
+    before: {
+      totalPoints: beforeTarget.totalPoints,
+      todayPoints: beforeTarget.todayPoints,
+      rank: beforeTarget.rank,
+      rowOrder: beforeRankings.map((r) => r.memberId),
+      totalsByMember: beforeTotals,
+    },
+    after: {
+      totalPoints: afterTarget.totalPoints,
+      todayPoints: afterTarget.todayPoints,
+      rank: afterTarget.rank,
+      rowOrder: afterRankings.map((r) => r.memberId),
+      totalsByMember: afterTotals,
+    },
+    deltaPoints,
+    rankDelta,
+    isDeduction,
+    hasPlacement,
+    crossedMilestone,
+    loggedSummary,
+    newlyEarnedBadges,
+    createdAtMs: nowMs,
+  };
+}
+

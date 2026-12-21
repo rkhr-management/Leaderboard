@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Award,
@@ -44,9 +44,12 @@ import {
   computeRisingStar,
   computeWeeklyMatchup,
   computeWeeklyMiniSprints,
+  formatSignedPts,
+  ScoreReplayPayload,
 } from '../utils/engagement';
 import { AnimatedNumber } from './AnimatedNumber';
 import { DrawerBadgeList, InlineBadgeIcons } from './BadgeIcons';
+import { ScoreReplayCard } from './ScoreReplayCard';
 
 interface LeaderboardViewProps {
   boardName?: string;
@@ -67,6 +70,9 @@ interface LeaderboardViewProps {
   onOpenAddMember: () => void;
   onRequireLogin?: (reason: string) => void;
   quickScoreSlot?: React.ReactNode;
+  activeReplay?: ScoreReplayPayload | null;
+  onClearReplay?: () => void;
+  onNavigateToBadges?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -100,6 +106,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onOpenAddMember,
   onRequireLogin,
   quickScoreSlot,
+  activeReplay = null,
+  onClearReplay,
+  onNavigateToBadges,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [timeframe, setTimeframe] = useState<TimeframeFilter>('month');
@@ -112,6 +121,50 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const [removingMember, setRemovingMember] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [standupCopied, setStandupCopied] = useState<'idle' | 'copied' | 'error'>('idle');
+
+  const [replayPhase, setReplayPhase] = useState<'holding' | 'counting' | 'sliding' | 'settled' | null>(null);
+  const rankingsSectionRef = useRef<HTMLDivElement | null>(null);
+  const desktopRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const mobileCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const desktopFirstRectsRef = useRef<Map<string, number>>(new Map());
+  const mobileFirstRectsRef = useRef<Map<string, number>>(new Map());
+  const flipCleanupTimersRef = useRef<number[]>([]);
+  const lastFlippedReplayIdRef = useRef<string | null>(null);
+
+  const clearInlineFlipStyles = useCallback(() => {
+    flipCleanupTimersRef.current.forEach((id) => window.clearTimeout(id));
+    flipCleanupTimersRef.current = [];
+    desktopRowRefs.current.forEach((el) => {
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.position = '';
+      el.style.zIndex = '';
+    });
+    mobileCardRefs.current.forEach((el) => {
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.position = '';
+      el.style.zIndex = '';
+    });
+  }, []);
+
+  const captureFirstRects = useCallback(() => {
+    const dMap = new Map<string, number>();
+    desktopRowRefs.current.forEach((el, id) => {
+      if (el.offsetParent !== null) {
+        dMap.set(id, el.getBoundingClientRect().top);
+      }
+    });
+    desktopFirstRectsRef.current = dMap;
+
+    const mMap = new Map<string, number>();
+    mobileCardRefs.current.forEach((el, id) => {
+      if (el.offsetParent !== null) {
+        mMap.set(id, el.getBoundingClientRect().top);
+      }
+    });
+    mobileFirstRectsRef.current = mMap;
+  }, []);
 
   const isSignedIn = Boolean(currentAccountId);
   const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
@@ -293,6 +346,267 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     return highest > 0 ? highest : 1;
   }, [rankedAllRows]);
 
+  const isReplayActive = Boolean(
+    activeReplay && replayPhase && activeReplay.monthKey === selectedMonth
+  );
+
+  // Stage rows and podium smoothly: hold before order during 'holding'/'counting',
+  // then switch to projected 'after' order on 'sliding', and settle onto live rows.
+  const displayRows: LeaderboardRow[] = useMemo(() => {
+    if (!activeReplay || !replayPhase || activeReplay.monthKey !== selectedMonth || replayPhase === 'settled') {
+      return rows;
+    }
+    const rowById = new Map(rows.map((r) => [r.member.id, r]));
+    const useAfterOrder = replayPhase === 'sliding';
+    const orderSource = useAfterOrder ? activeReplay.after.rowOrder : activeReplay.before.rowOrder;
+    const seen = new Set<string>();
+    const ordered: LeaderboardRow[] = [];
+
+    for (const id of orderSource) {
+      const base = rowById.get(id);
+      if (!base) continue;
+      seen.add(id);
+
+      const isTarget = id === activeReplay.memberId;
+      const beforeSnap = activeReplay.before.totalsByMember[id];
+      const afterSnap = activeReplay.after.totalsByMember[id];
+
+      if (replayPhase === 'holding') {
+        ordered.push(
+          beforeSnap
+            ? {
+                ...base,
+                totalPoints: beforeSnap.totalPoints,
+                todayPoints: beforeSnap.todayPoints,
+                rank: beforeSnap.rank,
+              }
+            : base
+        );
+      } else if (replayPhase === 'counting') {
+        if (isTarget) {
+          ordered.push({
+            ...base,
+            totalPoints: activeReplay.after.totalPoints,
+            todayPoints: activeReplay.after.todayPoints,
+            rank: beforeSnap?.rank ?? activeReplay.before.rank,
+          });
+        } else {
+          ordered.push(
+            beforeSnap
+              ? {
+                  ...base,
+                  totalPoints: beforeSnap.totalPoints,
+                  todayPoints: beforeSnap.todayPoints,
+                  rank: beforeSnap.rank,
+                }
+              : base
+          );
+        }
+      } else {
+        ordered.push(
+          afterSnap
+            ? {
+                ...base,
+                totalPoints: afterSnap.totalPoints,
+                todayPoints: afterSnap.todayPoints,
+                rank: afterSnap.rank,
+              }
+            : base
+        );
+      }
+    }
+
+    for (const base of rows) {
+      if (!seen.has(base.member.id)) ordered.push(base);
+    }
+
+    return ordered;
+  }, [activeReplay, replayPhase, rows, selectedMonth]);
+
+  const displayTopThree = useMemo(() => {
+    if (!isReplayActive) return topThree;
+    return [...displayRows].sort((a, b) => a.rank - b.rank || b.totalPoints - a.totalPoints).slice(0, 3);
+  }, [displayRows, isReplayActive, topThree]);
+
+  const displayTopPositiveScore = useMemo(() => {
+    if (!isReplayActive) return topPositiveScore;
+    const highest = displayRows.reduce((max, r) => Math.max(max, r.totalPoints), 0);
+    return highest > 0 ? highest : 1;
+  }, [displayRows, isReplayActive, topPositiveScore]);
+
+  // 3-beat post-save replay controller: holding -> counting -> sliding -> settled
+  useEffect(() => {
+    if (!activeReplay) {
+      setReplayPhase(null);
+      lastFlippedReplayIdRef.current = null;
+      clearInlineFlipStyles();
+      return;
+    }
+
+    clearInlineFlipStyles();
+    lastFlippedReplayIdRef.current = null;
+
+    setViewMode('overall');
+    setTimeframe('month');
+    setSortMode('points_desc');
+    setSelectedMemberId(null);
+
+    const trimmedQuery = searchQuery.trim().toLowerCase();
+    if (trimmedQuery) {
+      const targetMember = members.find((m) => m.id === activeReplay.memberId);
+      const matches =
+        targetMember &&
+        (targetMember.name.toLowerCase().includes(trimmedQuery) ||
+          targetMember.role.toLowerCase().includes(trimmedQuery));
+      if (!matches) {
+        setSearchQuery('');
+      }
+    }
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      setReplayPhase('settled');
+      const raf = window.requestAnimationFrame(() => {
+        const desktopEl = desktopRowRefs.current.get(activeReplay.memberId);
+        const mobileEl = mobileCardRefs.current.get(activeReplay.memberId);
+        const targetEl =
+          desktopEl && desktopEl.offsetParent !== null
+            ? desktopEl
+            : mobileEl && mobileEl.offsetParent !== null
+              ? mobileEl
+              : rankingsSectionRef.current;
+        targetEl?.scrollIntoView({ behavior: 'auto', block: 'center' });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    setReplayPhase('holding');
+
+    // Scroll starting slot into view after React commits viewMode/search updates
+    let scrollRaf2 = 0;
+    const scrollRaf1 = window.requestAnimationFrame(() => {
+      scrollRaf2 = window.requestAnimationFrame(() => {
+        const desktopEl = desktopRowRefs.current.get(activeReplay.memberId);
+        const mobileEl = mobileCardRefs.current.get(activeReplay.memberId);
+        const targetEl =
+          desktopEl && desktopEl.offsetParent !== null
+            ? desktopEl
+            : mobileEl && mobileEl.offsetParent !== null
+              ? mobileEl
+              : rankingsSectionRef.current;
+        targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+
+    const isDrop = activeReplay.isDeduction || activeReplay.rankDelta < 0;
+    const slideDurationMs = isDrop
+      ? 680
+      : Math.min(920, 720 + Math.abs(activeReplay.rankDelta) * 45);
+
+    const countTimer = window.setTimeout(() => {
+      setReplayPhase('counting');
+    }, 460);
+
+    const slideTimer = window.setTimeout(() => {
+      captureFirstRects();
+      setReplayPhase('sliding');
+    }, 1140);
+
+    const settleTimer = window.setTimeout(() => {
+      setReplayPhase('settled');
+    }, 1140 + slideDurationMs + 80);
+
+    return () => {
+      window.cancelAnimationFrame(scrollRaf1);
+      window.cancelAnimationFrame(scrollRaf2);
+      window.clearTimeout(countTimer);
+      window.clearTimeout(slideTimer);
+      window.clearTimeout(settleTimer);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeReplay?.id]);
+
+  // Compositor-only FLIP sliding when switching from pre-save order to post-save order
+  useLayoutEffect(() => {
+    if (replayPhase !== 'sliding' || !activeReplay) return;
+    if (lastFlippedReplayIdRef.current === activeReplay.id) return;
+    lastFlippedReplayIdRef.current = activeReplay.id;
+
+    const isDrop = activeReplay.isDeduction || activeReplay.rankDelta < 0;
+    const durationMs = isDrop
+      ? 680
+      : Math.min(920, 720 + Math.abs(activeReplay.rankDelta) * 45);
+    const easing = isDrop
+      ? 'cubic-bezier(0.25, 0.1, 0.25, 1)'
+      : 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+    const animateGroup = (
+      refs: Map<string, HTMLElement>,
+      firstRects: Map<string, number>
+    ) => {
+      const moving: Array<{ el: HTMLElement; deltaY: number; isTarget: boolean }> = [];
+      refs.forEach((el, id) => {
+        if (el.offsetParent === null) return;
+        const firstTop = firstRects.get(id);
+        if (firstTop === undefined) return;
+        const lastTop = el.getBoundingClientRect().top;
+        const deltaY = firstTop - lastTop;
+        if (Math.abs(deltaY) < 0.5) return;
+        moving.push({ el, deltaY, isTarget: id === activeReplay.memberId });
+      });
+
+      if (moving.length === 0) return;
+
+      // Invert immediately with no transition
+      for (const item of moving) {
+        item.el.style.transition = 'none';
+        item.el.style.transform = `translate3d(0, ${item.deltaY}px, 0)`;
+        item.el.style.position = 'relative';
+        item.el.style.zIndex = item.isTarget ? '20' : '5';
+      }
+
+      // Force synchronous reflow so the starting transform commits before transitioning to 0
+      void moving[0].el.getBoundingClientRect();
+
+      const rafId = window.requestAnimationFrame(() => {
+        for (const item of moving) {
+          item.el.style.transition = `transform ${durationMs}ms ${easing}`;
+          item.el.style.transform = 'translate3d(0, 0, 0)';
+        }
+      });
+
+      const cleanupTimer = window.setTimeout(() => {
+        window.cancelAnimationFrame(rafId);
+        for (const item of moving) {
+          item.el.style.transition = '';
+          item.el.style.transform = '';
+          item.el.style.position = '';
+          item.el.style.zIndex = '';
+        }
+      }, durationMs + 50);
+
+      flipCleanupTimersRef.current.push(cleanupTimer);
+    };
+
+    animateGroup(desktopRowRefs.current, desktopFirstRectsRef.current);
+    animateGroup(mobileCardRefs.current, mobileFirstRectsRef.current);
+  }, [activeReplay, replayPhase]);
+
+  useEffect(() => {
+    return () => {
+      clearInlineFlipStyles();
+    };
+  }, [clearInlineFlipStyles]);
+
+  const cancelReplayIfActive = useCallback(() => {
+    if (activeReplay && onClearReplay) {
+      onClearReplay();
+    }
+  }, [activeReplay, onClearReplay]);
+
   const myMemberIdSet = useMemo(() => {
     if (!currentAccountId) return new Set<string>();
     const ids = new Set<string>([`member-${currentAccountId}`]);
@@ -412,6 +726,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   };
 
   const openMemberDrawer = (memberId: string | null) => {
+    if (memberId) cancelReplayIfActive();
     setConfirmRemoveMember(false);
     setRemoveError(null);
     setSelectedMemberId(memberId);
@@ -462,7 +777,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       {quickScoreSlot}
 
       {/* Stepped 1 · 2 · 3 Podium */}
-      {!loading && topThree.length > 0 && (
+      {!loading && displayTopThree.length > 0 && (
         <section aria-label="Monthly Top 3 podium" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -473,7 +788,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 items-end">
-            {topThree.map((item, idx) => {
+            {displayTopThree.map((item, idx) => {
               const isFirst = idx === 0;
               const isSecond = idx === 1;
 
@@ -510,13 +825,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               const RankIcon = isFirst ? Crown : isSecond ? Medal : Award;
               const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
               const isTiedWithPrev =
-                idx > 0 && item.totalPoints > 0 && item.totalPoints === topThree[idx - 1].totalPoints;
+                idx > 0 && item.totalPoints > 0 && item.totalPoints === displayTopThree[idx - 1].totalPoints;
               const badgeLabel = isTiedWithPrev ? `Tied #${item.rank}` : rankText;
 
               const gapFromFirst =
-                idx === 0 || topThree[0].totalPoints <= 0
+                idx === 0 || displayTopThree[0].totalPoints <= 0
                   ? 0
-                  : Math.max(0, Math.round((topThree[0].totalPoints - item.totalPoints) * 100) / 100);
+                  : Math.max(0, Math.round((displayTopThree[0].totalPoints - item.totalPoints) * 100) / 100);
 
               const topSources = Object.entries(item.categoryTotals)
                 .sort((a, b) => b[1] - a[1])
@@ -586,7 +901,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
                       <div className="h-2 w-full bg-slate-100 rounded-sm overflow-hidden">
                         <div
-                          className={`h-full rk-bar-grow ${
+                          className={`h-full ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
                             isFirst
                               ? 'bg-amber-400'
                               : isSecond
@@ -598,7 +913,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               100,
                               Math.max(
                                 item.totalPoints > 0 ? 8 : 0,
-                                (item.totalPoints / topPositiveScore) * 100
+                                (item.totalPoints / displayTopPositiveScore) * 100
                               )
                             )}%`,
                           }}
@@ -661,7 +976,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <button
               type="button"
               aria-label="Previous month"
-              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
+              onClick={() => {
+                cancelReplayIfActive();
+                onChangeMonth(shiftMonthKey(selectedMonth, -1));
+              }}
               className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -672,7 +990,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <button
               type="button"
               aria-label="Next month"
-              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
+              onClick={() => {
+                cancelReplayIfActive();
+                onChangeMonth(shiftMonthKey(selectedMonth, 1));
+              }}
               className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
             >
               <ChevronRight className="w-4 h-4" />
@@ -681,7 +1002,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           {!isViewingCurrentMonth && (
             <button
               type="button"
-              onClick={() => onChangeMonth(currentMonthKey)}
+              onClick={() => {
+                cancelReplayIfActive();
+                onChangeMonth(currentMonthKey);
+              }}
               className="px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
             >
               Current Month
@@ -728,7 +1052,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           >
             <button
               type="button"
-              onClick={() => setTimeframe('month')}
+              onClick={() => {
+                cancelReplayIfActive();
+                setTimeframe('month');
+              }}
               className={`px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 timeframe === 'month'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -740,7 +1067,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             {isViewingCurrentMonth && (
               <button
                 type="button"
-                onClick={() => setTimeframe('today')}
+                onClick={() => {
+                  cancelReplayIfActive();
+                  setTimeframe('today');
+                }}
                 className={`inline-flex items-center gap-1 px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   timeframe === 'today'
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -1164,7 +1494,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                cancelReplayIfActive();
+                setSearchQuery(e.target.value);
+              }}
               placeholder="Find teammate..."
               className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
             />
@@ -1177,7 +1510,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           >
             <button
               type="button"
-              onClick={() => setViewMode('overall')}
+              onClick={() => {
+                cancelReplayIfActive();
+                setViewMode('overall');
+              }}
               className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 viewMode === 'overall'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -1188,7 +1524,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('daily')}
+              onClick={() => {
+                cancelReplayIfActive();
+                setViewMode('daily');
+              }}
               className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 viewMode === 'daily'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -1207,7 +1546,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <select
               aria-label="Sort leaderboard"
               value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              onChange={(e) => {
+                cancelReplayIfActive();
+                setSortMode(e.target.value as SortMode);
+              }}
               className="w-full sm:w-auto text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
             >
               <option value="points_desc">Highest Points</option>
@@ -1238,8 +1580,21 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       )}
 
+      {/* Post-Save Rank-Shift & Newly Earned Badge Reveal Card */}
+      {isReplayActive && activeReplay && replayPhase && (
+        <ScoreReplayCard
+          replay={activeReplay}
+          phase={replayPhase}
+          onDismiss={() => onClearReplay?.()}
+          onViewBadges={onNavigateToBadges}
+        />
+      )}
+
       {/* Full-Width Rankings / Day-Wise Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div
+        ref={rankingsSectionRef}
+        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      >
         {loading ? (
           <div className="divide-y divide-slate-100">
             {[1, 2, 3, 4].map((skeleton) => (
@@ -1281,12 +1636,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <>
             {/* Mobile Rankings List (Zero Horizontal Scroll) */}
             <div className="md:hidden divide-y divide-slate-100">
-              {rows.map((row) => {
+              {displayRows.map((row) => {
                 const isSelected = selectedMemberId === row.member.id;
                 const allowRowScore = canModifyMemberScore(row.member);
                 const pct =
                   row.totalPoints > 0
-                    ? Math.min(100, Math.max(4, (row.totalPoints / topPositiveScore) * 100))
+                    ? Math.min(100, Math.max(4, (row.totalPoints / displayTopPositiveScore) * 100))
                     : 0;
                 const isSelf =
                   Boolean(currentAccountId) &&
@@ -1295,14 +1650,32 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 const topCats = Object.entries(row.categoryTotals)
                   .sort((a, b) => b[1] - a[1])
                   .slice(0, 2);
+                const isReplayTarget = isReplayActive && activeReplay?.memberId === row.member.id;
+                const showSlideCue =
+                  isReplayTarget && (replayPhase === 'sliding' || replayPhase === 'settled');
+                const reachedFirst =
+                  isReplayTarget && activeReplay?.after.rank === 1 && (activeReplay?.rankDelta ?? 0) > 0;
+                const targetBg = !isReplayTarget
+                  ? isSelected
+                    ? 'bg-slate-100/80'
+                    : isSelf
+                      ? 'bg-slate-50/70'
+                      : 'bg-white'
+                  : activeReplay?.isDeduction || (activeReplay?.rankDelta ?? 0) < 0
+                    ? 'bg-red-50 shadow-sm relative z-20'
+                    : reachedFirst
+                      ? 'bg-amber-50 shadow-sm relative z-20'
+                      : 'bg-emerald-50 shadow-sm relative z-20';
 
                 return (
                   <div
                     key={row.member.id}
+                    ref={(el) => {
+                      if (el) mobileCardRefs.current.set(row.member.id, el);
+                      else mobileCardRefs.current.delete(row.member.id);
+                    }}
                     onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
-                    className={`p-3.5 space-y-2.5 cursor-pointer transition-colors ${
-                      isSelected ? 'bg-slate-100/80' : isSelf ? 'bg-slate-50/70' : 'bg-white'
-                    }`}
+                    className={`p-3.5 space-y-2.5 cursor-pointer transition-colors ${targetBg}`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1326,11 +1699,28 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           {getInitials(row.member.name)}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                             <span className="truncate">{row.member.name}</span>
                             {isSelf && (
                               <span className="text-xs font-medium text-[#C81E1E] shrink-0">
                                 · You
+                              </span>
+                            )}
+                            {isReplayTarget && activeReplay && (
+                              <span
+                                className={`font-mono tabular-nums text-[11px] font-bold shrink-0 ${
+                                  activeReplay.isDeduction || activeReplay.rankDelta < 0
+                                    ? 'text-[#C81E1E]'
+                                    : reachedFirst
+                                      ? 'text-amber-700'
+                                      : 'text-emerald-700'
+                                }`}
+                              >
+                                {showSlideCue && activeReplay.rankDelta > 0
+                                  ? `↑ ${activeReplay.rankDelta} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
+                                  : showSlideCue && activeReplay.rankDelta < 0
+                                    ? `↓ ${Math.abs(activeReplay.rankDelta)} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
+                                    : `${formatSignedPts(activeReplay.deltaPoints)} pts`}
                               </span>
                             )}
                           </p>
@@ -1347,7 +1737,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
                       <div className="text-right shrink-0">
                         <p className="text-base font-bold font-mono tabular-nums text-slate-900">
-                          {formatPoints(row.totalPoints)} <span className="text-xs font-normal text-slate-500">pts</span>
+                          <AnimatedNumber
+                            value={row.totalPoints}
+                            formatter={formatPoints}
+                            durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                          />{' '}
+                          <span className="text-xs font-normal text-slate-500">pts</span>
                         </p>
                         <p
                           className={`text-[11px] font-mono tabular-nums font-semibold ${
@@ -1359,11 +1754,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           }`}
                         >
                           Today{' '}
-                          {row.todayPoints !== 0
-                            ? row.todayPoints > 0
-                              ? `+${formatPoints(row.todayPoints)}`
-                              : formatPoints(row.todayPoints)
-                            : '0'}
+                          <AnimatedNumber
+                            value={row.todayPoints}
+                            durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                            formatter={(val) => {
+                              const rounded = Math.round(val * 100) / 100;
+                              if (Math.abs(rounded) < 0.01) return '0';
+                              return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
+                            }}
+                          />
                         </p>
                       </div>
                     </div>
@@ -1371,7 +1770,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <div className="space-y-1">
                       <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
                         <div
-                          className={`h-full rk-bar-grow ${
+                          className={`h-full ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
                             row.rank === 1
                               ? 'bg-amber-400'
                               : row.rank === 2
@@ -1473,29 +1872,45 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {rows.map((row) => {
+                  {displayRows.map((row) => {
                     const isSelected = selectedMemberId === row.member.id;
                     const allowRowScore = canModifyMemberScore(row.member);
                     const pct =
                       row.totalPoints > 0
-                        ? Math.min(100, Math.max(4, (row.totalPoints / topPositiveScore) * 100))
+                        ? Math.min(100, Math.max(4, (row.totalPoints / displayTopPositiveScore) * 100))
                         : 0;
                     const isSelf =
                       Boolean(currentAccountId) &&
                       (row.member.linkedAccountId === currentAccountId ||
                         row.member.id === `member-${currentAccountId}`);
+                    const isReplayTarget = isReplayActive && activeReplay?.memberId === row.member.id;
+                    const showSlideCue =
+                      isReplayTarget && (replayPhase === 'sliding' || replayPhase === 'settled');
+                    const reachedFirst =
+                      isReplayTarget && activeReplay?.after.rank === 1 && (activeReplay?.rankDelta ?? 0) > 0;
+                    const rowBg = !isReplayTarget
+                      ? isSelected
+                        ? 'bg-slate-100/80'
+                        : isSelf
+                          ? 'bg-slate-50/70 hover:bg-slate-100/60'
+                          : isReplayActive
+                            ? 'bg-white hover:bg-slate-50'
+                            : 'hover:bg-slate-50'
+                      : activeReplay?.isDeduction || (activeReplay?.rankDelta ?? 0) < 0
+                        ? 'bg-red-50 shadow-md relative z-20'
+                        : reachedFirst
+                          ? 'bg-amber-50 shadow-md relative z-20'
+                          : 'bg-emerald-50 shadow-md relative z-20';
 
                     return (
                       <tr
                         key={row.member.id}
+                        ref={(el) => {
+                          if (el) desktopRowRefs.current.set(row.member.id, el);
+                          else desktopRowRefs.current.delete(row.member.id);
+                        }}
                         onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
-                        className={`cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-slate-100/80'
-                            : isSelf
-                              ? 'bg-slate-50/70 hover:bg-slate-100/60'
-                              : 'hover:bg-slate-50'
-                        }`}
+                        className={`cursor-pointer transition-colors ${rowBg}`}
                       >
                         <td className="py-3 pl-5 pr-3 font-mono tabular-nums text-xs font-bold">
                           <span
@@ -1521,7 +1936,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               {getInitials(row.member.name)}
                             </div>
                             <div className="min-w-0 flex-1 max-w-md">
-                              <p className="font-semibold text-slate-900 flex items-center gap-1.5 min-w-0">
+                              <p className="font-semibold text-slate-900 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                                 <span className="truncate">{row.member.name}</span>
                                 <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
                                 {isSelf && (
@@ -1529,11 +1944,28 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                     · You
                                   </span>
                                 )}
+                                {isReplayTarget && activeReplay && (
+                                  <span
+                                    className={`font-mono tabular-nums text-[11px] font-bold shrink-0 ${
+                                      activeReplay.isDeduction || activeReplay.rankDelta < 0
+                                        ? 'text-[#C81E1E]'
+                                        : reachedFirst
+                                          ? 'text-amber-700'
+                                          : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {showSlideCue && activeReplay.rankDelta > 0
+                                      ? `↑ ${activeReplay.rankDelta} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
+                                      : showSlideCue && activeReplay.rankDelta < 0
+                                        ? `↓ ${Math.abs(activeReplay.rankDelta)} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
+                                        : `${formatSignedPts(activeReplay.deltaPoints)} pts`}
+                                  </span>
+                                )}
                               </p>
                               <div className="mt-1 flex items-center gap-2">
                                 <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
                                   <div
-                                    className={`h-full rk-bar-grow ${
+                                    className={`h-full ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
                                       row.rank === 1
                                         ? 'bg-amber-400'
                                         : row.rank === 2
@@ -1570,14 +2002,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                 : 'text-slate-400'
                           }`}
                         >
-                          {row.todayPoints !== 0
-                            ? row.todayPoints > 0
-                              ? `+${formatPoints(row.todayPoints)}`
-                              : formatPoints(row.todayPoints)
-                            : '0'}
+                          <AnimatedNumber
+                            value={row.todayPoints}
+                            durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                            formatter={(val) => {
+                              const rounded = Math.round(val * 100) / 100;
+                              if (Math.abs(rounded) < 0.01) return '0';
+                              return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
+                            }}
+                          />
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
-                          {formatPoints(row.totalPoints)}
+                          <AnimatedNumber
+                            value={row.totalPoints}
+                            formatter={formatPoints}
+                            durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                          />
                         </td>
                         <td
                           className="py-3 pl-3 pr-5 text-right"

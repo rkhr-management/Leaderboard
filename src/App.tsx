@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Award,
@@ -71,8 +71,12 @@ import {
   ScoreEntry,
   VALIDATION_LIMITS,
 } from './types';
-import { getCurrentMonthKey } from './utils/dateUtils';
-import { CelebrationEvent, evaluateCelebration } from './utils/engagement';
+import { getCurrentMonthKey, toMonthKey } from './utils/dateUtils';
+import {
+  buildScoreReplayPayload,
+  CelebrationEvent,
+  ScoreReplayPayload,
+} from './utils/engagement';
 import {
   loadSoundEnabled,
   playScoreFeedback,
@@ -129,10 +133,93 @@ function MainApp() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
   const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
+  const [activeReplay, setActiveReplay] = useState<ScoreReplayPayload | null>(null);
+  const confettiTimerRef = useRef<number | null>(null);
 
   const handleCelebrationComplete = useCallback((id: string) => {
     setCelebrationEvent((prev) => (prev && prev.id === id ? null : prev));
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (confettiTimerRef.current !== null) {
+        window.clearTimeout(confettiTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerReplayAfterSave = useCallback(
+    (payload: ScoreReplayPayload) => {
+      if (confettiTimerRef.current !== null) {
+        window.clearTimeout(confettiTimerRef.current);
+        confettiTimerRef.current = null;
+      }
+
+      setActiveReplay(payload);
+      setActiveTab('leaderboard');
+      setSelectedMonth(payload.monthKey);
+
+      if (payload.isDeduction || payload.deltaPoints === 0) {
+        return;
+      }
+
+      const isMajor =
+        payload.rankDelta > 0 ||
+        payload.newlyEarnedBadges.length > 0 ||
+        payload.crossedMilestone !== null ||
+        payload.hasPlacement;
+
+      playScoreFeedback({
+        enabled: soundEnabled,
+        kind: isMajor ? 'major' : 'tap',
+      });
+
+      if (isMajor) {
+        const prefersReduced =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const fire = () => {
+          setCelebrationEvent({
+            id: `replay-confetti-${payload.id}`,
+            memberName: payload.memberName,
+            deltaPoints: payload.deltaPoints,
+            headline: `+${payload.deltaPoints} pts`,
+            sublabel: '',
+            confetti: true,
+            kind: 'major',
+            confettiOnly: true,
+          });
+        };
+        if (prefersReduced) {
+          fire();
+        } else {
+          confettiTimerRef.current = window.setTimeout(() => {
+            confettiTimerRef.current = null;
+            fire();
+          }, 1140);
+        }
+      }
+    },
+    [soundEnabled]
+  );
+
+  const handleClearReplay = useCallback(() => {
+    if (confettiTimerRef.current !== null) {
+      window.clearTimeout(confettiTimerRef.current);
+      confettiTimerRef.current = null;
+    }
+    setActiveReplay(null);
+  }, []);
+
+  const handleNavigateTab = useCallback(
+    (tab: ActiveTab) => {
+      if (tab !== 'leaderboard') {
+        handleClearReplay();
+      }
+      setActiveTab(tab);
+    },
+    [handleClearReplay]
+  );
 
   const handleToggleSound = () => {
     setSoundEnabled((prev) => {
@@ -278,6 +365,7 @@ function MainApp() {
     const url = new URL(window.location.href);
     url.searchParams.set('board', clean);
     window.history.pushState({}, '', url.toString());
+    handleClearReplay();
     setBoardId(clean);
     setActiveTab('leaderboard');
     setMobileMenuOpen(false);
@@ -454,10 +542,11 @@ function MainApp() {
     }>;
   }) => {
     if (!session) return;
-    const pendingCelebration = evaluateCelebration({
+    const replayMonthKey = getCurrentMonthKey();
+    const pendingReplay = buildScoreReplayPayload({
       members,
       entries,
-      monthKey: selectedMonth,
+      monthKey: replayMonthKey,
       memberId: payload.memberId,
       memberName: payload.memberName,
       items: payload.items,
@@ -468,13 +557,7 @@ function MainApp() {
       submittedByAccountId: session.accountId,
       submittedByName: session.name,
     });
-    if (pendingCelebration) {
-      setCelebrationEvent(pendingCelebration);
-      playScoreFeedback({
-        enabled: soundEnabled,
-        kind: pendingCelebration.kind === 'major' ? 'major' : 'tap',
-      });
-    }
+    triggerReplayAfterSave(pendingReplay);
   };
 
   useEffect(() => {
@@ -554,7 +637,7 @@ function MainApp() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleNavigateTab(item.id)}
                   className={`inline-flex items-center gap-1.5 py-5 text-xs lg:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'border-[#C81E1E] text-[#0F2942]'
@@ -651,7 +734,7 @@ function MainApp() {
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(item.id);
+                        handleNavigateTab(item.id);
                         setMobileMenuOpen(false);
                       }}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg ${
@@ -802,6 +885,9 @@ function MainApp() {
               onDeleteMember={handleDeleteMemberSafe}
               onOpenAddMember={openAddMemberFlow}
               onRequireLogin={(reason) => requireLogin(reason)}
+              activeReplay={activeReplay}
+              onClearReplay={handleClearReplay}
+              onNavigateToBadges={() => handleNavigateTab('badges')}
               quickScoreSlot={
                 <QuickScoreStrip
                   metrics={metrics}
@@ -1028,7 +1114,7 @@ function MainApp() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleNavigateTab(item.id)}
                   className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
                     active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-slate-900'
                   }`}
@@ -1102,10 +1188,11 @@ function MainApp() {
               }
               onDeleteMetric={(metricId) => deleteBoardMetric(boardId, metricId)}
               onSubmitScore={async (payload) => {
-                const pendingCelebration = evaluateCelebration({
+                const replayMonthKey = getCurrentMonthKey();
+                const pendingReplay = buildScoreReplayPayload({
                   members,
                   entries,
-                  monthKey: selectedMonth,
+                  monthKey: replayMonthKey,
                   memberId: payload.memberId,
                   memberName: payload.memberName,
                   items: [
@@ -1123,22 +1210,50 @@ function MainApp() {
                   submittedByAccountId: session.accountId,
                   submittedByName: session.name,
                 });
-                if (pendingCelebration) {
-                  setCelebrationEvent(pendingCelebration);
-                  playScoreFeedback({
-                    enabled: soundEnabled,
-                    kind: pendingCelebration.kind === 'major' ? 'major' : 'tap',
-                  });
-                }
+                triggerReplayAfterSave(pendingReplay);
               }}
               onSubmitBatch={handleQuickLogBatch}
-              onUpdateScore={(payload) =>
-                updateScoreEntry({
+              onUpdateScore={async (payload) => {
+                const targetEntry =
+                  editingEntry && editingEntry.id === payload.entryId
+                    ? editingEntry
+                    : entries.find((e) => e.id === payload.entryId) || null;
+                const replayMonthKey = targetEntry
+                  ? toMonthKey(targetEntry.createdAt?.toMillis?.() ?? Date.now())
+                  : selectedMonth;
+                const pendingReplay = targetEntry
+                  ? buildScoreReplayPayload({
+                      members,
+                      entries,
+                      monthKey: replayMonthKey,
+                      memberId: targetEntry.memberId,
+                      memberName: targetEntry.memberName,
+                      items: [
+                        {
+                          metricId: payload.metricId,
+                          metricName: payload.metricName,
+                          basePoints: payload.basePoints,
+                          multiplier: payload.multiplier,
+                        },
+                      ],
+                      editedEntry: {
+                        entryId: payload.entryId,
+                        metricId: payload.metricId,
+                        metricName: payload.metricName,
+                        basePoints: payload.basePoints,
+                        multiplier: payload.multiplier,
+                      },
+                    })
+                  : null;
+                await updateScoreEntry({
                   boardId,
                   ...payload,
                   editedByAccountId: session.accountId,
-                })
-              }
+                });
+                if (pendingReplay) {
+                  triggerReplayAfterSave(pendingReplay);
+                }
+              }}
             />
           </div>
         </div>

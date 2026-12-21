@@ -156,36 +156,38 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
         />
       )}
 
-      <div
-        key={event.id}
-        className={`relative pointer-events-none flex items-center gap-2.5 rounded-xl border shadow-lg px-4 py-2.5 rk-float-pop ${
-          isMajor
-            ? 'bg-[#0F2942] border-[#1E3A5F] text-white'
-            : 'bg-white border-emerald-200 text-slate-900'
-        }`}
-      >
-        <Icon
-          className={`w-4 h-4 shrink-0 ${
-            isMajor ? 'text-amber-400' : 'text-emerald-600'
-          }`}
-        />
-        <span
-          className={`text-base font-bold font-mono tabular-nums ${
-            isMajor ? 'text-emerald-300' : 'text-emerald-700'
+      {!event.confettiOnly && (
+        <div
+          key={event.id}
+          className={`relative pointer-events-none flex items-center gap-2.5 rounded-xl border shadow-lg px-4 py-2.5 rk-float-pop ${
+            isMajor
+              ? 'bg-[#0F2942] border-[#1E3A5F] text-white'
+              : 'bg-white border-emerald-200 text-slate-900'
           }`}
         >
-          {event.headline}
-        </span>
-        {event.sublabel && (
+          <Icon
+            className={`w-4 h-4 shrink-0 ${
+              isMajor ? 'text-amber-400' : 'text-emerald-600'
+            }`}
+          />
           <span
-            className={`text-xs font-medium ${
-              isMajor ? 'text-slate-200' : 'text-slate-600'
+            className={`text-base font-bold font-mono tabular-nums ${
+              isMajor ? 'text-emerald-300' : 'text-emerald-700'
             }`}
           >
-            {event.sublabel}
+            {event.headline}
           </span>
-        )}
-      </div>
+          {event.sublabel && (
+            <span
+              className={`text-xs font-medium ${
+                isMajor ? 'text-slate-200' : 'text-slate-600'
+              }`}
+            >
+              {event.sublabel}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 };
