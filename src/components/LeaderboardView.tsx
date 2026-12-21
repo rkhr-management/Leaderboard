@@ -34,7 +34,10 @@ import {
   toDateKey,
   toMonthKey,
 } from '../utils/dateUtils';
-import { computeBadgesByMember } from '../utils/engagement';
+import {
+  computeBadgesByMember,
+  computeWeeklyMiniSprints,
+} from '../utils/engagement';
 import { DrawerBadgeList, InlineBadgeIcons } from './BadgeIcons';
 
 interface LeaderboardViewProps {
@@ -111,6 +114,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const badgesByMember = useMemo(
     () => computeBadgesByMember(members, entries, selectedMonth),
     [members, entries, selectedMonth]
+  );
+
+  // Weekly Mini-Sprint spans Mon–Sat across ALL loaded entries (cross-month safe, skips Sundays)
+  const weeklySprint = useMemo(
+    () => computeWeeklyMiniSprints(members, entries),
+    [members, entries]
   );
 
   const filteredEntries = useMemo(() => {
@@ -596,6 +605,104 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       </section>
 
+      {/* Weekly Mini-Sprint (Mon–Sat) Strip */}
+      {!loading && members.length > 0 && (
+        <section
+          aria-label="Weekly Mini-Sprint"
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200"
+        >
+          {[
+            {
+              side: weeklySprint.currentWeek,
+              note: weeklySprint.isSundayView ? 'Completed' : 'Resets Monday',
+              isCurrent: true,
+            },
+            {
+              side: weeklySprint.lastWeek,
+              note: 'Final',
+              isCurrent: false,
+            },
+          ].map(({ side, note, isCurrent }) => (
+            <div
+              key={side.label}
+              className="px-4 py-3 flex items-center justify-between gap-3 min-w-0"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                {side.leader ? (
+                  <div
+                    className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
+                    style={{ backgroundColor: side.leader.avatarColor }}
+                  >
+                    {getInitials(side.leader.memberName)}
+                  </div>
+                ) : (
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+                      side.tiedNames.length > 0
+                        ? 'bg-amber-50 border-amber-200 text-amber-600'
+                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    <Crown className="w-4 h-4" />
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
+                    <span className="font-semibold text-slate-700">{side.label}</span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums">{side.rangeLabel}</span>
+                  </p>
+
+                  {side.leader ? (
+                    <p className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+                      {isCurrent && (
+                        <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      )}
+                      <span className="truncate">{side.leader.memberName}</span>
+                    </p>
+                  ) : side.tiedNames.length > 0 ? (
+                    <p className="text-sm font-semibold text-amber-800 truncate">
+                      {side.tiedNames.slice(0, 2).join(', ')}
+                      {side.tiedNames.length > 2 ? ` +${side.tiedNames.length - 2}` : ''}
+                    </p>
+                  ) : (
+                    <p className="text-sm font-medium text-slate-500 truncate">
+                      {side.isCompleted ? 'No winner last week' : 'No leader yet'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-right shrink-0">
+                <p
+                  className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
+                    side.leader
+                      ? 'text-emerald-700'
+                      : side.tiedNames.length > 0
+                        ? 'text-amber-700'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {side.leader
+                    ? `+${formatPoints(side.leader.points)} pts`
+                    : side.tiedNames.length > 0
+                      ? `${side.tiedNames.length}-way tie`
+                      : 'Open'}
+                </p>
+                <p className="text-[11px] text-slate-400 whitespace-nowrap">
+                  {side.tiedNames.length > 0
+                    ? `+${formatPoints(side.topPoints)} each`
+                    : note}
+                </p>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
       {/* Stepped 1 · 2 · 3 Podium */}
       {!loading && topThree.length > 0 && (
         <section aria-label="Monthly Top 3 podium" className="space-y-3">
@@ -695,9 +802,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             {getInitials(item.member.name)}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-base font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
-                              <span className="truncate">{item.member.name}</span>
-                              <InlineBadgeIcons badges={badgesByMember[item.member.id]} size="sm" />
+                            <p className="text-base font-bold text-slate-900 truncate">
+                              {item.member.name}
                             </p>
                             <p className="text-xs text-slate-500 truncate">
                               {item.member.role || 'Teammate'}
@@ -737,6 +843,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           }}
                         />
                       </div>
+
+                      {badgesByMember[item.member.id]?.length > 0 && (
+                        <div className="pt-0.5">
+                          <InlineBadgeIcons badges={badgesByMember[item.member.id]} size="md" />
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -974,7 +1086,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5 min-w-0">
                             <span className="truncate">{row.member.name}</span>
-                            <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
                             {isSelf && (
                               <span className="text-xs font-medium text-[#C81E1E] shrink-0">
                                 · You
@@ -984,6 +1095,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           <p className="text-xs text-slate-500 truncate">
                             {row.member.role || 'Teammate'}
                           </p>
+                          {badgesByMember[row.member.id]?.length > 0 && (
+                            <div className="mt-1">
+                              <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
+                            </div>
+                          )}
                         </div>
                       </div>
 

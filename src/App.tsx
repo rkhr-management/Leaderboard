@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Award,
   BarChart3,
   Check,
   Copy,
@@ -19,6 +20,7 @@ import { LoginModal } from './components/LoginModal';
 import { AccountModal } from './components/AccountModal';
 import { QuickScoreStrip } from './components/QuickScoreStrip';
 import { LeaderboardView } from './components/LeaderboardView';
+import { BadgesShowcaseView } from './components/BadgesShowcaseView';
 import { AdminInsightsView } from './components/AdminInsightsView';
 import { ScoreLoggerPanel } from './components/ScoreLoggerPanel';
 import { ActivityFeed } from './components/ActivityFeed';
@@ -485,6 +487,7 @@ function MainApp() {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
+    { id: 'badges', label: 'Badges', icon: Award },
     ...(isAdmin ? [{ id: 'insights' as ActiveTab, label: 'Insights', icon: BarChart3 }] : []),
     { id: 'activity', label: 'Activity', icon: Activity },
     { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal },
@@ -815,6 +818,18 @@ function MainApp() {
           </>
         )}
 
+        {activeTab === 'badges' && (
+          <BadgesShowcaseView
+            members={members}
+            entries={entries}
+            loading={boardInitializing}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+            currentAccountId={session?.accountId || null}
+            onRequireLogin={(reason) => requireLogin(reason)}
+          />
+        )}
+
         {activeTab === 'insights' && isAdmin && (
           <AdminInsightsView
             members={members}
@@ -974,7 +989,7 @@ function MainApp() {
         aria-label="Mobile navigation"
         className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
       >
-        <div className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} h-14`}>
+        <div className="grid grid-cols-5 h-14">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -993,14 +1008,16 @@ function MainApp() {
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => openLogScoreFlow()}
-            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#C81E1E]"
-          >
-            <Plus className="w-5 h-5" />
-            <span>Add Score</span>
-          </button>
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={() => openLogScoreFlow()}
+              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#C81E1E]"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Add Score</span>
+            </button>
+          )}
         </div>
       </nav>
 

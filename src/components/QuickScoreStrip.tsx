@@ -9,6 +9,7 @@ import {
   Plus,
   SlidersHorizontal,
   Star,
+  Target,
   Volume2,
   VolumeX,
   Zap,
@@ -29,6 +30,7 @@ import {
 import {
   computeMemberStreak,
   computeMemberTodayPoints,
+  computeRankRivalHint,
   formatAbsPts,
   simulateRankPreview,
 } from '../utils/engagement';
@@ -177,6 +179,17 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - targetProgress);
   const hitTarget = targetTodayPoints >= safeDailyTarget;
+
+  const rankRival = useMemo(() => {
+    if (!effectiveMember) return null;
+    return computeRankRivalHint({
+      members,
+      entries,
+      metrics,
+      monthKey: selectedMonth,
+      memberId: effectiveMember.id,
+    });
+  }, [effectiveMember, entries, members, metrics, selectedMonth]);
 
   const rankPreview = useMemo(() => {
     if (!bundle.hasSelection || !effectiveMember || bundle.totalPoints === 0) return null;
@@ -547,6 +560,34 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
           </button>
         </div>
       </div>
+
+      {rankRival && (
+        <div
+          aria-label="Personal rank rival"
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 pt-2 border-t border-slate-100"
+        >
+          <Target
+            className={`w-3.5 h-3.5 shrink-0 ${
+              rankRival.kind === 'leading'
+                ? 'text-emerald-600'
+                : rankRival.kind === 'tied_first'
+                  ? 'text-amber-600'
+                  : 'text-[#C81E1E]'
+            }`}
+          />
+          <span className="font-semibold text-slate-800 font-mono tabular-nums">
+            {rankRival.headline}
+          </span>
+          {rankRival.actionHint && (
+            <>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span className="text-slate-600">{rankRival.actionHint}</span>
+            </>
+          )}
+        </div>
+      )}
 
       {flashMsg && (
         <div

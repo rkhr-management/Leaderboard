@@ -311,7 +311,7 @@ export interface LeaderboardRow {
   dailyTotals: Record<string, number>;
 }
 
-export type ActiveTab = 'leaderboard' | 'insights' | 'activity' | 'manage';
+export type ActiveTab = 'leaderboard' | 'badges' | 'insights' | 'activity' | 'manage';
 export type TimeframeFilter = 'month' | 'today';
 export type SortMode = 'points_desc' | 'entries_desc' | 'name_asc';
 export type LeaderboardMode = 'overall' | 'daily';
