@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, ChevronLeft, ChevronRight, Crown, ShieldCheck, Users, X } from 'lucide-react';
+import { Award, Check, ChevronLeft, ChevronRight, Circle, Crown, ShieldCheck, Users, X } from 'lucide-react';
 import { BoardMember, ScoreEntry } from '../types';
 import {
   formatMonthLabel,
@@ -370,6 +370,27 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
                 Minimum requirement: <span className="font-mono font-semibold text-slate-700">{inspectedItem.catalog.minLabel}</span>
                 {!inspectedItem.catalog.isMilestone && ' · Ties stay open until one teammate pulls ahead'}
               </p>
+              {inspectedItem.stageChecklist && (
+                <div className="pt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1.5">
+                  {inspectedItem.stageChecklist.map((stage) => (
+                    <span
+                      key={stage.label}
+                      className={`inline-flex items-center gap-1.5 text-xs ${
+                        stage.done
+                          ? 'text-emerald-700 font-semibold'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {stage.done ? (
+                        <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5 shrink-0 text-slate-300" />
+                      )}
+                      <span className="truncate">{stage.label}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Current Holder / Tie Banner */}

@@ -47,6 +47,10 @@ const BADGE_META: Record<BadgeId, BadgeMeta> = {
     bgClass: 'bg-emerald-50',
     borderClass: 'border-emerald-200',
   },
+  all_rounder: {
+    bgClass: 'bg-cyan-50',
+    borderClass: 'border-cyan-200',
+  },
 };
 
 /**
@@ -146,6 +150,14 @@ export const BadgeMedallion: React.FC<{
       bgBot: '#D1FAE5',
       fg: '#047857',
       accent: '#10B981',
+    },
+    all_rounder: {
+      ring: '#0E7490',
+      rim: '#A5F3FC',
+      bgTop: '#ECFEFF',
+      bgBot: '#CFFAFE',
+      fg: '#155E75',
+      accent: '#0F2942',
     },
   };
 
@@ -352,6 +364,35 @@ export const BadgeMedallion: React.FC<{
             d="M25.8 32.5l4.4 4.4 8.5-8.9"
             stroke={p.bgTop}
             strokeWidth="3.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
+      )}
+
+      {badgeId === 'all_rounder' && (
+        <g>
+          {/* Full-cycle 5-stage connected pentagon */}
+          <circle cx="32" cy="32" r="14.5" stroke={p.fg} strokeWidth="2.2" fill="none" />
+          <path
+            d="M32 17.5L45.8 27.5 40.5 43.7H23.5L18.2 27.5 32 17.5z"
+            stroke={p.accent}
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+            fill={p.rim}
+            fillOpacity="0.4"
+          />
+          {/* 5 stage nodes */}
+          <circle cx="32" cy="17.5" r="3.1" fill={p.fg} />
+          <circle cx="45.8" cy="27.5" r="3.1" fill={p.fg} />
+          <circle cx="40.5" cy="43.7" r="3.1" fill={p.fg} />
+          <circle cx="23.5" cy="43.7" r="3.1" fill={p.fg} />
+          <circle cx="18.2" cy="27.5" r="3.1" fill={p.fg} />
+          {/* Center check */}
+          <path
+            d="M27.8 32.5l3 3 5.7-6"
+            stroke={p.accent}
+            strokeWidth="3"
             strokeLinecap="round"
             strokeLinejoin="round"
           />

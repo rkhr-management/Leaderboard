@@ -11,7 +11,8 @@ export type BadgeId =
   | 'consistency_champ'
   | 'hot_hand'
   | 'speedy_closer'
-  | 'zero_dropoffs';
+  | 'zero_dropoffs'
+  | 'all_rounder';
 
 export type BadgeCategory = 'placements' | 'momentum' | 'milestones';
 
@@ -170,6 +171,20 @@ export const BADGE_CATALOG: BadgeCatalogEntry[] = [
     minValue: 3,
     accentHex: '#059669',
   },
+  {
+    id: 'all_rounder',
+    label: 'All-Rounder',
+    category: 'milestones',
+    categoryLabel: 'Milestones',
+    howToEarn:
+      'Log every core stage in the same month: CV Shortlisted, Interview Appeared, Offer Released, Placement, and Google Review.',
+    shortRule: 'All 5 stages in one month',
+    minLabel: '5 of 5 stages',
+    unitSuffix: 'stages',
+    isMilestone: true,
+    minValue: 5,
+    accentHex: '#0E7490',
+  },
 ];
 
 export const BADGE_CATALOG_MAP: Record<BadgeId, BadgeCatalogEntry> = BADGE_CATALOG.reduce(
@@ -233,6 +248,7 @@ export interface BadgeShowcaseItem {
   personalHint: string | null;
   isHeldByCurrentUser: boolean;
   currentUserProgressRatio: number | null;
+  stageChecklist?: Array<{ label: string; done: boolean }>;
 }
 
 export interface BadgeShowcaseSummary {
@@ -394,6 +410,30 @@ export function isInterviewAppeared(
   const id = metricId.trim().toLowerCase();
   if (isExcludedNegativeName(name)) return false;
   return id === 'stage-interview-conducted' || name.includes('interview');
+}
+
+export function isCvShortlisted(
+  metricName: string,
+  metricId = '',
+  points = 0
+): boolean {
+  if (points <= 0) return false;
+  const name = metricName.trim().toLowerCase();
+  const id = metricId.trim().toLowerCase();
+  if (isExcludedNegativeName(name)) return false;
+  return id === 'stage-cv-shortlisted' || name.includes('shortlist') || /\bcv\b/.test(name);
+}
+
+export function isOfferReleased(
+  metricName: string,
+  metricId = '',
+  points = 0
+): boolean {
+  if (points <= 0) return false;
+  const name = metricName.trim().toLowerCase();
+  const id = metricId.trim().toLowerCase();
+  if (isExcludedNegativeName(name)) return false;
+  return id === 'stage-offer-released' || name.includes('offer');
 }
 
 function dateKeyToDayNumber(dateKey: string): number {
@@ -767,11 +807,14 @@ export function evaluateCelebration(params: {
 
 interface MemberBadgeStats {
   placementCount: number;
+  cvCount: number;
   interviewCount: number;
+  offerCount: number;
   linkedInPoints: number;
   naukriPoints: number;
   shinePoints: number;
   reviewCount: number;
+  allRounderStages: number;
   streakDays: number;
   bestDayNet: number;
   bestDayKey: string | null;
@@ -797,11 +840,14 @@ function collectMemberBadgeStats(
   for (const m of members) {
     stats.set(m.id, {
       placementCount: 0,
+      cvCount: 0,
       interviewCount: 0,
+      offerCount: 0,
       linkedInPoints: 0,
       naukriPoints: 0,
       shinePoints: 0,
       reviewCount: 0,
+      allRounderStages: 0,
       streakDays: 0,
       bestDayNet: 0,
       bestDayKey: null,
@@ -836,8 +882,14 @@ function collectMemberBadgeStats(
       bucket.placementCount = roundPts(bucket.placementCount + qty);
       placementEventsByMember.get(entry.memberId)!.push({ dateKey, qty });
     }
+    if (isCvShortlisted(entry.metricName, entry.metricId, entry.totalPoints)) {
+      bucket.cvCount = roundPts(bucket.cvCount + qty);
+    }
     if (isInterviewAppeared(entry.metricName, entry.metricId, entry.totalPoints)) {
       bucket.interviewCount = roundPts(bucket.interviewCount + qty);
+    }
+    if (isOfferReleased(entry.metricName, entry.metricId, entry.totalPoints)) {
+      bucket.offerCount = roundPts(bucket.offerCount + qty);
     }
     if (isLinkedInPlacement(entry.metricName, entry.metricId, entry.totalPoints)) {
       bucket.linkedInPoints = roundPts(bucket.linkedInPoints + entry.totalPoints);
@@ -855,6 +907,12 @@ function collectMemberBadgeStats(
 
   for (const m of members) {
     const bucket = stats.get(m.id)!;
+    bucket.allRounderStages =
+      (bucket.cvCount >= 1 ? 1 : 0) +
+      (bucket.interviewCount >= 1 ? 1 : 0) +
+      (bucket.offerCount >= 1 ? 1 : 0) +
+      (bucket.placementCount >= 1 ? 1 : 0) +
+      (bucket.reviewCount >= 1 ? 1 : 0);
     bucket.streakDays = computeMemberStreak(m.id, entries, referenceMs);
 
     const dailyPeak = computeHighestSingleDayNet(dailyNetByMember.get(m.id)!);
@@ -891,6 +949,8 @@ function getBadgeMetricValue(badgeId: BadgeId, s: MemberBadgeStats): number {
       return s.peak7DayPlacements;
     case 'zero_dropoffs':
       return s.negativeEntries === 0 ? s.positiveEntries : 0;
+    case 'all_rounder':
+      return s.allRounderStages;
   }
 }
 
@@ -914,6 +974,8 @@ function formatBadgeValue(badgeId: BadgeId, value: number): string {
       return `${value} in 7d`;
     case 'zero_dropoffs':
       return `${value} clean ${value === 1 ? 'log' : 'logs'}`;
+    case 'all_rounder':
+      return `${value}/5 stages`;
   }
 }
 
@@ -943,6 +1005,8 @@ function buildBadgeReason(badgeId: BadgeId, s: MemberBadgeStats): string {
       })`;
     case 'zero_dropoffs':
       return `Clean sheet · ${s.positiveEntries} positive logs, 0 negatives`;
+    case 'all_rounder':
+      return `Full cycle · hit all 5 stages this month`;
   }
 }
 
@@ -974,7 +1038,11 @@ export function computeBadgesByMember(
       for (const m of members) {
         const s = stats.get(m.id);
         if (!s) continue;
-        if (s.positiveEntries >= catalog.minValue && s.negativeEntries === 0) {
+        const earnedMilestone =
+          catalog.id === 'all_rounder'
+            ? s.allRounderStages >= catalog.minValue
+            : s.positiveEntries >= catalog.minValue && s.negativeEntries === 0;
+        if (earnedMilestone) {
           result[m.id].push({
             id: catalog.id,
             label: catalog.label,
@@ -1031,6 +1099,88 @@ export function computeBadgeShowcaseData(
     const myStats = currentMemberId ? stats.get(currentMemberId) : undefined;
 
     if (catalog.isMilestone) {
+      if (catalog.id === 'all_rounder') {
+        const holders = members
+          .map((m) => ({ member: m, s: stats.get(m.id)! }))
+          .filter(({ s }) => s.allRounderStages >= catalog.minValue)
+          .sort((a, b) => b.s.positiveEntries - a.s.positiveEntries)
+          .map(({ member, s }): BadgeContender => ({
+            memberId: member.id,
+            memberName: member.name,
+            avatarColor: member.avatarColor || '#0F2942',
+            value: s.allRounderStages,
+            formattedValue: formatBadgeValue(catalog.id, s.allRounderStages),
+          }));
+
+        const contenders = members
+          .map((m) => ({ member: m, s: stats.get(m.id)! }))
+          .filter(({ s }) => s.allRounderStages > 0)
+          .sort(
+            (a, b) =>
+              b.s.allRounderStages - a.s.allRounderStages ||
+              b.s.positiveEntries - a.s.positiveEntries
+          )
+          .slice(0, 3)
+          .map(({ member, s }): BadgeContender => ({
+            memberId: member.id,
+            memberName: member.name,
+            avatarColor: member.avatarColor || '#0F2942',
+            value: s.allRounderStages,
+            formattedValue: formatBadgeValue(catalog.id, s.allRounderStages),
+          }));
+
+        const status: BadgeShowcaseItem['status'] = holders.length > 0 ? 'claimed' : 'open';
+        if (status === 'claimed') claimedCount += 1;
+        else openCount += 1;
+
+        const isHeldByCurrentUser = Boolean(
+          currentMemberId && holders.some((h) => h.memberId === currentMemberId)
+        );
+
+        let stageChecklist: Array<{ label: string; done: boolean }> | undefined;
+        let personalHint: string | null = null;
+        let currentUserProgressRatio: number | null = null;
+
+        if (myStats) {
+          stageChecklist = [
+            { label: 'CV Shortlisted', done: myStats.cvCount >= 1 },
+            { label: 'Interview', done: myStats.interviewCount >= 1 },
+            { label: 'Offer', done: myStats.offerCount >= 1 },
+            { label: 'Placement', done: myStats.placementCount >= 1 },
+            { label: 'Google Review', done: myStats.reviewCount >= 1 },
+          ];
+          const missing = stageChecklist.filter((st) => !st.done).map((st) => st.label);
+          if (isHeldByCurrentUser) {
+            personalHint = 'You hold this badge · all 5 stages hit';
+            currentUserProgressRatio = 1;
+          } else {
+            personalHint = `You: ${myStats.allRounderStages}/5 stages · Need: ${missing.join(', ')}`;
+            currentUserProgressRatio = myStats.allRounderStages / 5;
+          }
+        }
+
+        const statusLine =
+          holders.length === 0
+            ? 'Open · Hit all 5 stages'
+            : holders.length === 1
+              ? `Held by ${holders[0].memberName}`
+              : `Held by ${holders.length} teammates`;
+
+        return {
+          catalog,
+          status,
+          soleLeader: null,
+          tiedLeaders: [],
+          milestoneHolders: holders,
+          topContenders: holders.length > 0 ? holders.slice(0, 3) : contenders,
+          statusLine,
+          personalHint,
+          isHeldByCurrentUser,
+          currentUserProgressRatio,
+          stageChecklist,
+        };
+      }
+
       const holders = members
         .map((m) => ({ member: m, s: stats.get(m.id)! }))
         .filter(({ s }) => s.positiveEntries >= catalog.minValue && s.negativeEntries === 0)
@@ -1360,24 +1510,180 @@ function cleanRuleLabel(name: string): string {
 function buildActionSuggestion(gap: number, metrics: BoardMetric[]): string | null {
   const positiveRules = metrics
     .map((m) => ({
+      id: m.id,
+      rawName: m.name,
       name: cleanRuleLabel(m.name),
       points: roundPts(m.defaultPoints * m.multiplier),
     }))
-    .filter((r) => r.points > 0)
-    .sort((a, b) => a.points - b.points);
+    .filter((r) => r.points > 0);
 
   if (positiveRules.length === 0) return null;
 
-  // Pick the smallest positive rule whose value covers the gap cleanly
-  const singleCover = positiveRules.find((r) => r.points >= gap);
-  if (singleCover) {
-    return `1 ${singleCover.name} (+${formatAbsPts(singleCover.points)}) flips it`;
+  const cv = positiveRules.find((r) => isCvShortlisted(r.rawName, r.id, r.points));
+  const interview = positiveRules.find((r) => isInterviewAppeared(r.rawName, r.id, r.points));
+  const offer = positiveRules.find((r) => isOfferReleased(r.rawName, r.id, r.points));
+  const review = positiveRules.find((r) => isGoogleReview(r.rawName, r.id, r.points));
+  const naukri = positiveRules.find((r) => isNaukriPlacement(r.rawName, r.id, r.points));
+  const shine = positiveRules.find((r) => isShinePlacement(r.rawName, r.id, r.points));
+  const linkedin = positiveRules.find((r) => isLinkedInPlacement(r.rawName, r.id, r.points));
+
+  const hasStandardPipeline = Boolean(
+    cv || interview || offer || naukri || shine || linkedin
+  );
+
+  // Fallback for fully custom non-recruitment boards
+  if (!hasStandardPipeline) {
+    const sorted = [...positiveRules].sort((a, b) => a.points - b.points);
+    const single = sorted.find((r) => r.points >= gap);
+    if (single) return `1 ${single.name} (+${formatAbsPts(single.points)}) flips it`;
+    const best = sorted[sorted.length - 1];
+    const needed = Math.max(2, Math.ceil(gap / best.points));
+    return `${needed}× ${best.name} (+${formatAbsPts(best.points)}) closes it`;
   }
 
-  // Otherwise use the highest-value positive rule with count needed
-  const best = positiveRules[positiveRules.length - 1];
-  const needed = Math.max(2, Math.ceil(gap / best.points));
-  return `${needed}× ${best.name} (+${formatAbsPts(best.points)}) closes it`;
+  // 1) Standalone early-pipeline steps (no join needed yet)
+  const standaloneSteps: Array<{ label: string; points: number }> = [];
+  if (cv) standaloneSteps.push({ label: '1 CV Shortlisted', points: cv.points });
+  if (interview) standaloneSteps.push({ label: '1 Interview', points: interview.points });
+  if (offer) standaloneSteps.push({ label: '1 Offer', points: offer.points });
+  if (interview && review) {
+    standaloneSteps.push({
+      label: '1 Interview + 1 Review',
+      points: roundPts(interview.points + review.points),
+    });
+  }
+  if (cv && interview) {
+    standaloneSteps.push({
+      label: '1 CV + 1 Interview',
+      points: roundPts(cv.points + interview.points),
+    });
+  }
+  if (cv && interview && review) {
+    standaloneSteps.push({
+      label: '1 CV + 1 Interview + 1 Review',
+      points: roundPts(cv.points + interview.points + review.points),
+    });
+  }
+  if (interview && offer) {
+    standaloneSteps.push({
+      label: '1 Interview + 1 Offer',
+      points: roundPts(interview.points + offer.points),
+    });
+  }
+  if (cv && interview && offer) {
+    standaloneSteps.push({
+      label: '1 CV + 1 Interview + 1 Offer',
+      points: roundPts(cv.points + interview.points + offer.points),
+    });
+  }
+  if (cv && interview && offer && review) {
+    standaloneSteps.push({
+      label: '1 CV + 1 Int + 1 Offer + 1 Review',
+      points: roundPts(cv.points + interview.points + offer.points + review.points),
+    });
+  }
+
+  const standaloneHit = standaloneSteps
+    .sort((a, b) => a.points - b.points)
+    .find((c) => c.points >= gap);
+  if (standaloneHit) {
+    return `${standaloneHit.label} (+${formatAbsPts(standaloneHit.points)}) flips it`;
+  }
+
+  // 2) Single realistic placement cycle (ALWAYS includes Interview + Offer first!)
+  const joinSources = [
+    { rule: naukri, short: 'Naukri' },
+    { rule: shine, short: 'Shine' },
+    { rule: linkedin, short: 'LinkedIn' },
+  ].filter((s): s is { rule: NonNullable<typeof s.rule>; short: string } => Boolean(s.rule));
+
+  const singleCycles: Array<{ label: string; points: number }> = [];
+  for (const src of joinSources) {
+    const corePts = roundPts(
+      (interview?.points ?? 0) + (offer?.points ?? 0) + src.rule.points
+    );
+    const coreLabelParts = [
+      interview ? '1 Interview' : null,
+      offer ? '1 Offer' : null,
+      `1 ${src.short}`,
+    ].filter(Boolean);
+    singleCycles.push({ label: coreLabelParts.join(' + '), points: corePts });
+
+    if (cv) {
+      singleCycles.push({
+        label: ['1 CV', interview ? '1 Int' : null, offer ? '1 Offer' : null, `1 ${src.short}`]
+          .filter(Boolean)
+          .join(' + '),
+        points: roundPts(corePts + cv.points),
+      });
+    }
+    if (review) {
+      // Google Review is allowed right after an Interview
+      singleCycles.push({
+        label: [
+          interview ? '1 Int' : null,
+          offer ? '1 Offer' : null,
+          `1 ${src.short}`,
+          '1 Review',
+        ]
+          .filter(Boolean)
+          .join(' + '),
+        points: roundPts(corePts + review.points),
+      });
+    }
+    if (cv && review) {
+      singleCycles.push({
+        label: [
+          '1 CV',
+          interview ? '1 Int' : null,
+          offer ? '1 Offer' : null,
+          `1 ${src.short}`,
+          '1 Review',
+        ]
+          .filter(Boolean)
+          .join(' + '),
+        points: roundPts(corePts + cv.points + review.points),
+      });
+    }
+  }
+
+  const singleCycleHit = singleCycles
+    .sort((a, b) => a.points - b.points)
+    .find((c) => c.points >= gap);
+  if (singleCycleHit) {
+    return `${singleCycleHit.label} (+${formatAbsPts(singleCycleHit.points)}) flips it`;
+  }
+
+  // 3) Larger gaps (> 1 full hire): express as full realistic hire cycles, NEVER bare "2× LinkedIn"
+  const bestJoin = [...joinSources].sort((a, b) => b.rule.points - a.rule.points)[0];
+  if (bestJoin) {
+    const fullCyclePts = roundPts(
+      (cv?.points ?? 0) +
+        (interview?.points ?? 0) +
+        (offer?.points ?? 0) +
+        bestJoin.rule.points
+    );
+    const fullCycleCount = Math.max(2, Math.ceil(gap / fullCyclePts));
+    // Check if (n-1) LinkedIn cycles + 1 smaller cycle covers it cleanly
+    if (fullCycleCount >= 2) {
+      const rem = roundPts(gap - (fullCycleCount - 1) * fullCyclePts);
+      const smallerMatch = [...standaloneSteps, ...singleCycles]
+        .filter((c) => c.points >= rem && c.points < fullCyclePts)
+        .sort((a, b) => a.points - b.points)[0];
+      if (smallerMatch && joinSources.some((j) => smallerMatch.label.includes(j.short))) {
+        const smallSrc = joinSources.find((j) => smallerMatch.label.includes(j.short))!.short;
+        return `${fullCycleCount - 1} full ${bestJoin.short} + 1 ${smallSrc} cycle closes it`;
+      }
+    }
+    return `${fullCycleCount} full ${bestJoin.short} cycles (w/ Int & Offer, +${formatAbsPts(
+      fullCyclePts
+    )} ea) closes it`;
+  }
+
+  const fallbackSorted = [...positiveRules].sort((a, b) => b.points - a.points);
+  const topRule = fallbackSorted[0];
+  const needed = Math.max(2, Math.ceil(gap / topRule.points));
+  return `${needed}× ${topRule.name} (+${formatAbsPts(topRule.points)}) closes it`;
 }
 
 export function computeRankRivalHint(params: {
@@ -1393,8 +1699,10 @@ export function computeRankRivalHint(params: {
   if (!current) return null;
 
   if (current.entryCount === 0 && current.totalPoints === 0) {
-    const firstLeader = rankings.find((r) => r.totalPoints > 0);
-    if (!firstLeader) {
+    const nearestAhead = [...rankings]
+      .filter((r) => r.memberId !== current.memberId && r.totalPoints > 0)
+      .sort((a, b) => a.totalPoints - b.totalPoints)[0];
+    if (!nearestAhead) {
       return {
         kind: 'starter',
         headline: 'Open board this month',
@@ -1402,9 +1710,9 @@ export function computeRankRivalHint(params: {
         fullText: 'Open board this month · Log your first score to claim #1',
       };
     }
-    const gap = roundPts(firstLeader.totalPoints);
+    const gap = roundPts(nearestAhead.totalPoints);
     const suggestion = buildActionSuggestion(gap, params.metrics);
-    const headline = `${formatAbsPts(gap)} pts to tie #1 (${firstLeader.memberName})`;
+    const headline = `${formatAbsPts(gap)} pts behind #${nearestAhead.rank} (${nearestAhead.memberName})`;
     return {
       kind: 'chasing',
       headline,
@@ -1472,4 +1780,643 @@ export function computeRankRivalHint(params: {
     actionHint: suggestion,
     fullText: suggestion ? `${headline} · ${suggestion}` : headline,
   };
+}
+
+export interface RisingStarData {
+  member: {
+    memberId: string;
+    memberName: string;
+    avatarColor: string;
+  } | null;
+  thisWeekPts: number;
+  lastWeekPts: number;
+  deltaPts: number;
+  percentGain: number | null;
+  tiedNames: string[];
+  badgeText: string;
+  subText: string;
+}
+
+export interface WeeklyMatchupPair {
+  isPersonal: boolean;
+  isBye: boolean;
+  left: {
+    memberId: string;
+    memberName: string;
+    avatarColor: string;
+    thisWeekPts: number;
+    lastWeekPts: number;
+  };
+  right: {
+    memberId: string;
+    memberName: string;
+    avatarColor: string;
+    thisWeekPts: number;
+    lastWeekPts: number;
+  } | null;
+  diffPts: number;
+  headline: string;
+  subText: string;
+  leftSharePct: number;
+}
+
+function getWorkweekBounds(referenceMs: number = Date.now()) {
+  const ref = new Date(referenceMs);
+  ref.setHours(12, 0, 0, 0);
+  const day = ref.getDay();
+  const isSundayView = day === 0;
+
+  const curMon = new Date(ref);
+  curMon.setDate(ref.getDate() - (isSundayView ? 6 : day - 1));
+  const curSat = new Date(curMon);
+  curSat.setDate(curMon.getDate() + 5);
+
+  const prevMon = new Date(curMon);
+  prevMon.setDate(curMon.getDate() - 7);
+  const prevSat = new Date(prevMon);
+  prevSat.setDate(prevMon.getDate() + 5);
+
+  const toStart = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+  const toEnd = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+
+  return {
+    curStart: toStart(curMon),
+    curEnd: toEnd(curSat),
+    prevStart: toStart(prevMon),
+    prevEnd: toEnd(prevSat),
+    isSundayView,
+  };
+}
+
+function computeWeeklyTotalsMap(
+  members: BoardMember[],
+  entries: ScoreEntry[],
+  startMs: number,
+  endMs: number
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const m of members) totals.set(m.id, 0);
+  for (const entry of entries) {
+    const ms = entry.createdAt?.toMillis?.() ?? 0;
+    if (!ms || ms < startMs || ms > endMs) continue;
+    if (new Date(ms).getDay() === 0) continue;
+    if (!totals.has(entry.memberId)) continue;
+    totals.set(entry.memberId, roundPts((totals.get(entry.memberId) ?? 0) + entry.totalPoints));
+  }
+  return totals;
+}
+
+/**
+ * Compares Mon–Sat points this week vs last week across all loaded entries
+ * and spotlights the biggest positive point jumper.
+ */
+export function computeRisingStar(
+  members: BoardMember[],
+  entries: ScoreEntry[],
+  referenceMs: number = Date.now()
+): RisingStarData {
+  if (members.length === 0) {
+    return {
+      member: null,
+      thisWeekPts: 0,
+      lastWeekPts: 0,
+      deltaPts: 0,
+      percentGain: null,
+      tiedNames: [],
+      badgeText: 'Open',
+      subText: 'Log scores to track jumps',
+    };
+  }
+
+  const { curStart, curEnd, prevStart, prevEnd } = getWorkweekBounds(referenceMs);
+  const thisMap = computeWeeklyTotalsMap(members, entries, curStart, curEnd);
+  const lastMap = computeWeeklyTotalsMap(members, entries, prevStart, prevEnd);
+
+  const allPositiveGainers = members
+    .map((m) => {
+      const thisWeekPts = thisMap.get(m.id) ?? 0;
+      const lastWeekPts = lastMap.get(m.id) ?? 0;
+      const deltaPts = roundPts(thisWeekPts - lastWeekPts);
+      const percentGain =
+        lastWeekPts > 0 ? Math.round((deltaPts / lastWeekPts) * 100) : null;
+      return { member: m, thisWeekPts, lastWeekPts, deltaPts, percentGain };
+    })
+    .filter((c) => c.thisWeekPts > 0 && c.deltaPts > 0)
+    .sort((a, b) => b.deltaPts - a.deltaPts || b.thisWeekPts - a.thisWeekPts);
+
+  // Identify sole current-week leader so Monday morning doesn't repeat the same card twice
+  const sortedThisWeek = [...members]
+    .map((m) => ({ id: m.id, pts: thisMap.get(m.id) ?? 0 }))
+    .filter((r) => r.pts > 0)
+    .sort((a, b) => b.pts - a.pts);
+  const soleWeekLeaderId =
+    sortedThisWeek.length === 1 ||
+    (sortedThisWeek.length > 1 && sortedThisWeek[0].pts > sortedThisWeek[1].pts)
+      ? sortedThisWeek[0].id
+      : null;
+
+  // Prefer true week-over-week improvers (scored last week AND beat it this week)
+  const returningImprovers = allPositiveGainers.filter((c) => c.lastWeekPts > 0);
+  // Otherwise spotlight the biggest newcomer who isn't duplicating the sole weekly leader card
+  const distinctNewcomers = allPositiveGainers.filter((c) => c.member.id !== soleWeekLeaderId);
+
+  const candidates =
+    returningImprovers.length > 0
+      ? returningImprovers
+      : distinctNewcomers.length > 0
+        ? distinctNewcomers
+        : [];
+
+  if (candidates.length === 0) {
+    return {
+      member: null,
+      thisWeekPts: 0,
+      lastWeekPts: 0,
+      deltaPts: 0,
+      percentGain: null,
+      tiedNames: [],
+      badgeText: 'Open',
+      subText:
+        allPositiveGainers.length > 0
+          ? 'Score to challenge week jump'
+          : 'Beat last week to lead',
+    };
+  }
+
+  const bestDelta = candidates[0].deltaPts;
+  const tied = candidates.filter((c) => c.deltaPts === bestDelta);
+  if (tied.length > 1) {
+    return {
+      member: null,
+      thisWeekPts: candidates[0].thisWeekPts,
+      lastWeekPts: candidates[0].lastWeekPts,
+      deltaPts: bestDelta,
+      percentGain: null,
+      tiedNames: tied.map((t) => t.member.name),
+      badgeText: `+${formatAbsPts(bestDelta)} jump`,
+      subText: `${tied.length}-way tie vs last week`,
+    };
+  }
+
+  const top = candidates[0];
+  return {
+    member: {
+      memberId: top.member.id,
+      memberName: top.member.name,
+      avatarColor: top.member.avatarColor || '#0F2942',
+    },
+    thisWeekPts: top.thisWeekPts,
+    lastWeekPts: top.lastWeekPts,
+    deltaPts: top.deltaPts,
+    percentGain: top.percentGain,
+    tiedNames: [],
+    badgeText:
+      top.percentGain !== null
+        ? `+${formatAbsPts(top.deltaPts)} pts (+${top.percentGain}%)`
+        : `+${formatAbsPts(top.deltaPts)} pts`,
+    subText:
+      top.lastWeekPts > 0
+        ? `${formatAbsPts(top.lastWeekPts)} → ${formatAbsPts(top.thisWeekPts)} vs last wk`
+        : 'New surge this week',
+  };
+}
+
+/**
+ * Deterministically pairs teammates with similar last-week scores for a tight Mon–Sat duel.
+ * Shows the signed-in teammate's personal matchup, or the closest live duel for Admin/public.
+ */
+export function computeWeeklyMatchup(
+  members: BoardMember[],
+  entries: ScoreEntry[],
+  currentMemberId?: string | null,
+  referenceMs: number = Date.now()
+): WeeklyMatchupPair | null {
+  if (members.length < 1) return null;
+
+  const { curStart, curEnd, prevStart, prevEnd } = getWorkweekBounds(referenceMs);
+  const thisMap = computeWeeklyTotalsMap(members, entries, curStart, curEnd);
+  const lastMap = computeWeeklyTotalsMap(members, entries, prevStart, prevEnd);
+
+  const sortedByLastWeek = [...members]
+    .map((m) => ({
+      memberId: m.id,
+      memberName: m.name,
+      avatarColor: m.avatarColor || '#0F2942',
+      thisWeekPts: thisMap.get(m.id) ?? 0,
+      lastWeekPts: lastMap.get(m.id) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.lastWeekPts - a.lastWeekPts ||
+        b.thisWeekPts - a.thisWeekPts ||
+        a.memberName.localeCompare(b.memberName)
+    );
+
+  if (sortedByLastWeek.length === 1) {
+    const solo = sortedByLastWeek[0];
+    const diff = roundPts(solo.thisWeekPts - solo.lastWeekPts);
+    return {
+      isPersonal: Boolean(currentMemberId && solo.memberId === currentMemberId),
+      isBye: true,
+      left: solo,
+      right: null,
+      diffPts: diff,
+      headline: `Solo pace vs last wk`,
+      subText:
+        solo.lastWeekPts > 0
+          ? diff >= 0
+            ? `+${formatAbsPts(diff)} above last week`
+            : `${formatAbsPts(diff)} to match last wk`
+          : 'Log scores to set pace',
+      leftSharePct: 100,
+    };
+  }
+
+  const pairs: Array<{
+    left: (typeof sortedByLastWeek)[number];
+    right: (typeof sortedByLastWeek)[number] | null;
+  }> = [];
+
+  for (let i = 0; i < sortedByLastWeek.length; i += 2) {
+    if (i + 1 < sortedByLastWeek.length) {
+      pairs.push({
+        left: sortedByLastWeek[i],
+        right: sortedByLastWeek[i + 1],
+      });
+    } else if (i > 0) {
+      // Odd roster count: pair the leftover teammate with their closest score neighbor
+      // so everyone gets a real 1v1 duel instead of a lonely "Solo target".
+      pairs.push({
+        left: sortedByLastWeek[i],
+        right: sortedByLastWeek[i - 1],
+      });
+    } else {
+      pairs.push({
+        left: sortedByLastWeek[i],
+        right: null,
+      });
+    }
+  }
+
+  const buildPairInfo = (
+    pair: (typeof pairs)[number],
+    isPersonal: boolean
+  ): WeeklyMatchupPair => {
+    if (!pair.right) {
+      const solo = pair.left;
+      const diff = roundPts(solo.thisWeekPts - solo.lastWeekPts);
+      return {
+        isPersonal,
+        isBye: true,
+        left: solo,
+        right: null,
+        diffPts: diff,
+        headline: `${solo.memberName.split(' ')[0]} · Solo target`,
+        subText:
+          solo.lastWeekPts > 0
+            ? diff >= 0
+              ? `+${formatAbsPts(diff)} ahead of last wk`
+              : `${formatAbsPts(diff)} to beat last wk`
+            : `This wk: ${formatAbsPts(solo.thisWeekPts)} pts`,
+        leftSharePct: 100,
+      };
+    }
+
+    let left = pair.left;
+    let right = pair.right;
+    if (isPersonal && currentMemberId && right.memberId === currentMemberId) {
+      left = pair.right;
+      right = pair.left;
+    }
+
+    const diffPts = roundPts(left.thisWeekPts - right.thisWeekPts);
+    const leftPos = Math.max(0, left.thisWeekPts);
+    const rightPos = Math.max(0, right.thisWeekPts);
+    const totalPos = leftPos + rightPos;
+    const leftSharePct =
+      totalPos > 0 ? Math.min(92, Math.max(8, Math.round((leftPos / totalPos) * 100))) : 50;
+
+    const lFirst = isPersonal ? 'You' : left.memberName.split(' ')[0];
+    const rFirst = right.memberName.split(' ')[0];
+
+    const headline = `${lFirst} vs ${rFirst}`;
+    const subText =
+      left.thisWeekPts === 0 && right.thisWeekPts === 0
+        ? 'Even · 0–0 so far'
+        : diffPts === 0
+          ? `Tied ${formatAbsPts(left.thisWeekPts)}–${formatAbsPts(right.thisWeekPts)}`
+          : diffPts > 0
+            ? isPersonal
+              ? `+${formatAbsPts(diffPts)} ahead`
+              : `${lFirst} leads by ${formatAbsPts(diffPts)}`
+            : isPersonal
+              ? `${formatAbsPts(diffPts)} behind`
+              : `${rFirst} leads by ${formatAbsPts(diffPts)}`;
+
+    return {
+      isPersonal,
+      isBye: false,
+      left,
+      right,
+      diffPts,
+      headline,
+      subText,
+      leftSharePct,
+    };
+  };
+
+  if (currentMemberId) {
+    const personalPair = pairs.find(
+      (p) => p.left.memberId === currentMemberId || p.right?.memberId === currentMemberId
+    );
+    if (personalPair) {
+      return buildPairInfo(personalPair, true);
+    }
+  }
+
+  // Admin / signed-out: spotlight the closest active duel (or first pair if all 0)
+  const twoPlayerPairs = pairs.filter((p) => p.right !== null);
+  const activePairs = twoPlayerPairs.filter(
+    (p) => p.left.thisWeekPts > 0 || (p.right?.thisWeekPts ?? 0) > 0
+  );
+  const pool = activePairs.length > 0 ? activePairs : twoPlayerPairs;
+  pool.sort(
+    (a, b) =>
+      Math.abs(a.left.thisWeekPts - (a.right?.thisWeekPts ?? 0)) -
+      Math.abs(b.left.thisWeekPts - (b.right?.thisWeekPts ?? 0))
+  );
+
+  return buildPairInfo(pool[0], false);
+}
+
+/**
+ * Formats a clean WhatsApp/Slack standup recap of the current leaderboard state.
+ * Uses strictly positive public standings (never private notes or negative entries).
+ */
+export function buildStandupSummaryText(params: {
+  boardName: string;
+  monthLabel: string;
+  topThree: Array<{ rank: number; name: string; points: number; todayPoints: number }>;
+  weeklySprint: WeeklyMiniSprintData;
+  risingStar: RisingStarData;
+  badgesByMember: Record<string, EarnedBadge[]>;
+  members: BoardMember[];
+  activeContributorsCount: number;
+  shareUrl?: string;
+}): string {
+  const lines: string[] = [];
+  lines.push(`*${params.boardName} — ${params.monthLabel}*`);
+  lines.push(`Live Standup Recap`);
+  lines.push('');
+
+  if (params.topThree.length > 0 && params.topThree[0].points > 0) {
+    lines.push('*Top 3 Podium*');
+    const medals = ['🥇', '🥈', '🥉'];
+    params.topThree.forEach((row, idx) => {
+      const prefix = medals[idx] || `#${row.rank}`;
+      const todayBit = row.todayPoints > 0 ? ` (Today +${formatAbsPts(row.todayPoints)})` : '';
+      lines.push(`${prefix} ${row.name} — ${formatAbsPts(row.points)} pts${todayBit}`);
+    });
+    lines.push('');
+  } else {
+    lines.push('*Top 3 Podium*: Open race — log first scores to claim #1');
+    lines.push('');
+  }
+
+  const cur = params.weeklySprint.currentWeek;
+  lines.push(`*${cur.label} (${cur.rangeLabel})*`);
+  if (cur.leader) {
+    lines.push(`👑 ${cur.leader.memberName} — +${formatAbsPts(cur.leader.points)} pts`);
+  } else if (cur.tiedNames.length > 0) {
+    lines.push(`Tied: ${cur.tiedNames.join(', ')} (+${formatAbsPts(cur.topPoints)} pts each)`);
+  } else {
+    lines.push('Open race — log today to lead');
+  }
+
+  const prev = params.weeklySprint.lastWeek;
+  if (prev.leader) {
+    lines.push(`Last Week Winner: ${prev.leader.memberName} (+${formatAbsPts(prev.leader.points)} pts)`);
+  }
+
+  if (params.risingStar.member) {
+    lines.push(
+      `🚀 *Rising Star:* ${params.risingStar.member.memberName} (${params.risingStar.badgeText})`
+    );
+  }
+
+  // Highlight sole-leader badge holders cleanly
+  const holderLines: string[] = [];
+  for (const catalog of BADGE_CATALOG) {
+    if (catalog.isMilestone) continue;
+    const holders = params.members.filter((m) =>
+      (params.badgesByMember[m.id] ?? []).some((b) => b.id === catalog.id)
+    );
+    if (holders.length === 1) {
+      holderLines.push(`${catalog.label}: ${holders[0].name}`);
+    }
+  }
+
+  if (holderLines.length > 0) {
+    lines.push('');
+    lines.push('*Current Badge Holders*');
+    holderLines.forEach((h) => lines.push(`• ${h}`));
+  }
+
+  lines.push('');
+  lines.push(
+    `Active: ${params.activeContributorsCount} of ${params.members.length} teammates`
+  );
+  if (params.shareUrl) {
+    lines.push(`View live board: ${params.shareUrl}`);
+  }
+
+  return lines.join('\n');
+}
+
+export interface NextBadgeHint {
+  badgeId: BadgeId;
+  label: string;
+  actionText: string;
+  progressRatio: number;
+  isTiedForLead: boolean;
+}
+
+/**
+ * Returns the closest unclaimed badges the given member can earn next this month,
+ * ordered by closeness (tied-for-lead first, then highest progress toward claiming/winning).
+ */
+export function computeNextBadgeHints(
+  members: BoardMember[],
+  entries: ScoreEntry[],
+  monthKey: string,
+  memberId: string,
+  limit = 3,
+  referenceMs: number = Date.now()
+): NextBadgeHint[] {
+  const showcase = computeBadgeShowcaseData(
+    members,
+    entries,
+    monthKey,
+    memberId,
+    referenceMs
+  );
+
+  const stats = collectMemberBadgeStats(members, entries, monthKey, referenceMs);
+  const myStats = stats.get(memberId);
+  if (!myStats) return [];
+
+  const scored: Array<NextBadgeHint & { score: number }> = [];
+
+  for (const item of showcase.items) {
+    if (item.isHeldByCurrentUser) continue;
+    const { catalog, status, soleLeader, tiedLeaders } = item;
+
+    if (catalog.id === 'zero_dropoffs') {
+      if (myStats.negativeEntries > 0) continue; // Cannot earn this month once a negative exists
+      const left = Math.max(1, catalog.minValue - myStats.positiveEntries);
+      const ratio = myStats.positiveEntries / catalog.minValue;
+      scored.push({
+        badgeId: catalog.id,
+        label: catalog.label,
+        actionText: `${left} more positive ${left === 1 ? 'log' : 'logs'} (no negatives)`,
+        progressRatio: ratio,
+        isTiedForLead: false,
+        score: 70 + ratio * 25,
+      });
+      continue;
+    }
+
+    if (catalog.id === 'all_rounder') {
+      const checklist = item.stageChecklist ?? [];
+      const missing = checklist.filter((s) => !s.done).map((s) => s.label);
+      const ratio = myStats.allRounderStages / 5;
+      scored.push({
+        badgeId: catalog.id,
+        label: catalog.label,
+        actionText:
+          missing.length > 0
+            ? `${myStats.allRounderStages}/5 stages · Need ${missing.slice(0, 2).join(', ')}${
+                missing.length > 2 ? ` +${missing.length - 2}` : ''
+              }`
+            : 'Complete all 5 stages',
+        progressRatio: ratio,
+        isTiedForLead: false,
+        score: myStats.allRounderStages >= 3 ? 65 + ratio * 30 : 30 + ratio * 30,
+      });
+      continue;
+    }
+
+    const myVal = getBadgeMetricValue(catalog.id, myStats);
+    const isTied =
+      status === 'tied' && tiedLeaders.some((t) => t.memberId === memberId);
+
+    if (isTied) {
+      const stepLabel =
+        catalog.id === 'consistency_champ'
+          ? '1 more positive day wins it'
+          : catalog.id === 'review_star'
+            ? '1 more review wins it'
+            : catalog.id === 'interview_pro'
+              ? '1 more interview wins it'
+              : catalog.id === 'top_closer' || catalog.id === 'speedy_closer'
+                ? '1 more placement wins it'
+                : 'Next positive log wins it';
+      scored.push({
+        badgeId: catalog.id,
+        label: catalog.label,
+        actionText: `Tied · ${stepLabel}`,
+        progressRatio: 0.94,
+        isTiedForLead: true,
+        score: 120,
+      });
+      continue;
+    }
+
+    const targetVal =
+      status === 'open'
+        ? catalog.minValue
+        : soleLeader
+          ? soleLeader.value
+          : tiedLeaders[0]?.value ?? catalog.minValue;
+
+    const ratio = targetVal > 0 ? Math.min(0.95, myVal / targetVal) : 0;
+    let actionText = '';
+
+    if (catalog.id === 'review_star') {
+      const diff = Math.max(1, Math.floor(targetVal - myVal) + (status === 'open' ? 0 : 1));
+      actionText =
+        status === 'open'
+          ? 'Log 1 Google Review (after an interview)'
+          : `${diff} more ${diff === 1 ? 'review' : 'reviews'} to take lead`;
+    } else if (catalog.id === 'interview_pro') {
+      const diff = Math.max(1, Math.floor(targetVal - myVal) + (status === 'open' ? 0 : 1));
+      actionText =
+        status === 'open'
+          ? 'Log 1 Interview Appeared'
+          : `${diff} more ${diff === 1 ? 'interview' : 'interviews'} to lead`;
+    } else if (catalog.id === 'consistency_champ') {
+      const needed =
+        status === 'open'
+          ? Math.max(1, catalog.minValue - myVal)
+          : Math.max(1, targetVal - myVal + 1);
+      actionText = `${needed} more ${needed === 1 ? 'day' : 'days'} streak`;
+    } else if (catalog.id === 'speedy_closer') {
+      const diff =
+        status === 'open'
+          ? Math.max(1, Math.ceil(catalog.minValue - myVal))
+          : Math.max(1, Math.floor(targetVal - myVal) + 1);
+      actionText = `${diff} more ${diff === 1 ? 'placement' : 'placements'} in 7d`;
+    } else if (catalog.id === 'top_closer') {
+      const diff =
+        status === 'open'
+          ? Math.max(1, Math.ceil(catalog.minValue - myVal))
+          : Math.max(1, Math.floor(targetVal - myVal) + 1);
+      actionText = `${diff} more ${diff === 1 ? 'placement' : 'placements'} to lead`;
+    } else if (
+      catalog.id === 'naukri_specialist' ||
+      catalog.id === 'shine_specialist' ||
+      catalog.id === 'linkedin_pro'
+    ) {
+      const portal =
+        catalog.id === 'naukri_specialist'
+          ? 'Naukri'
+          : catalog.id === 'shine_specialist'
+            ? 'Shine'
+            : 'LinkedIn';
+      const gap = status === 'open' ? 0 : roundPts(targetVal - myVal);
+      actionText =
+        status === 'open'
+          ? `1st ${portal} join claims it`
+          : `+${formatAbsPts(gap + 1)} ${portal} pts to lead`;
+    } else if (catalog.id === 'hot_hand') {
+      const gap = status === 'open' ? 0 : roundPts(targetVal - myVal);
+      actionText =
+        status === 'open'
+          ? 'Log any net positive day'
+          : `+${formatAbsPts(gap + 1)} pts in 1 day to beat`;
+    } else {
+      actionText = catalog.minLabel;
+    }
+
+    scored.push({
+      badgeId: catalog.id,
+      label: catalog.label,
+      actionText,
+      progressRatio: ratio,
+      isTiedForLead: false,
+      score:
+        (status === 'open' ? 48 : 38) +
+        ratio * 42 +
+        (catalog.id === 'consistency_champ' && myVal >= 1 ? 8 : 0) +
+        (catalog.id === 'review_star' ? 5 : 0) +
+        (catalog.id === 'interview_pro' ? 5 : 0),
+    });
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ score: _score, ...rest }) => rest);
 }

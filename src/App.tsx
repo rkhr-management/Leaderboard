@@ -3,6 +3,7 @@ import {
   Activity,
   Award,
   BarChart3,
+  BookOpen,
   Check,
   Copy,
   FolderPlus,
@@ -21,6 +22,7 @@ import { AccountModal } from './components/AccountModal';
 import { QuickScoreStrip } from './components/QuickScoreStrip';
 import { LeaderboardView } from './components/LeaderboardView';
 import { BadgesShowcaseView } from './components/BadgesShowcaseView';
+import { HowToUseView } from './components/HowToUseView';
 import { AdminInsightsView } from './components/AdminInsightsView';
 import { ScoreLoggerPanel } from './components/ScoreLoggerPanel';
 import { ActivityFeed } from './components/ActivityFeed';
@@ -490,6 +492,7 @@ function MainApp() {
     { id: 'badges', label: 'Badges', icon: Award },
     ...(isAdmin ? [{ id: 'insights' as ActiveTab, label: 'Insights', icon: BarChart3 }] : []),
     { id: 'activity', label: 'Activity', icon: Activity },
+    { id: 'guide', label: 'How to Use', icon: BookOpen },
     { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal },
   ];
 
@@ -542,7 +545,7 @@ function MainApp() {
           {/* Zone 2: Clean Single-Line Navigation */}
           <nav
             aria-label="Main navigation"
-            className="hidden md:flex items-center gap-6 shrink-0"
+            className="hidden md:flex items-center gap-4 lg:gap-5 shrink-0"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -552,13 +555,13 @@ function MainApp() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 py-5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 py-5 text-xs lg:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'border-[#C81E1E] text-[#0F2942]'
                       : 'border-transparent text-slate-500 hover:text-[#0F2942]'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0" />
                   <span>{item.label}</span>
                 </button>
               );
@@ -799,6 +802,8 @@ function MainApp() {
             />
 
             <LeaderboardView
+              boardName={board?.name || 'RK HR Team Scoreboard'}
+              shareUrl={shareUrl}
               members={members}
               entries={entries}
               loading={boardInitializing}
@@ -826,6 +831,20 @@ function MainApp() {
             selectedMonth={selectedMonth}
             onChangeMonth={setSelectedMonth}
             currentAccountId={session?.accountId || null}
+            onRequireLogin={(reason) => requireLogin(reason)}
+          />
+        )}
+
+        {activeTab === 'guide' && (
+          <HowToUseView
+            metrics={metrics}
+            members={members}
+            entries={entries}
+            selectedMonth={selectedMonth}
+            dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
+            currentAccountId={session?.accountId || null}
+            isAdmin={isAdmin}
+            onNavigate={(tab) => setActiveTab(tab)}
             onRequireLogin={(reason) => requireLogin(reason)}
           />
         )}
@@ -990,24 +1009,26 @@ function MainApp() {
         className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
       >
         <div className="grid grid-cols-5 h-14">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            const shortLabel = item.id === 'manage' ? 'Rules' : item.label;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                  active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Icon className={`w-5 h-5 ${active ? 'text-[#C81E1E]' : ''}`} />
-                <span className="truncate max-w-full px-1">{shortLabel}</span>
-              </button>
-            );
-          })}
+          {navItems
+            .filter((item) => item.id !== 'guide')
+            .map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              const shortLabel = item.id === 'manage' ? 'Rules' : item.label;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                    active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`w-5 h-5 ${active ? 'text-[#C81E1E]' : ''}`} />
+                  <span className="truncate max-w-full px-1">{shortLabel}</span>
+                </button>
+              );
+            })}
           {!isAdmin && (
             <button
               type="button"

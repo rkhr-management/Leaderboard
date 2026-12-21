@@ -30,10 +30,12 @@ import {
 import {
   computeMemberStreak,
   computeMemberTodayPoints,
+  computeNextBadgeHints,
   computeRankRivalHint,
   formatAbsPts,
   simulateRankPreview,
 } from '../utils/engagement';
+import { BadgeMedallion } from './BadgeIcons';
 
 interface QuickScoreStripProps {
   metrics: BoardMetric[];
@@ -190,6 +192,17 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       memberId: effectiveMember.id,
     });
   }, [effectiveMember, entries, members, metrics, selectedMonth]);
+
+  const nextBadge = useMemo(() => {
+    if (!effectiveMember) return null;
+    return computeNextBadgeHints(
+      members,
+      entries,
+      selectedMonth,
+      effectiveMember.id,
+      1
+    )[0] ?? null;
+  }, [effectiveMember, entries, members, selectedMonth]);
 
   const rankPreview = useMemo(() => {
     if (!bundle.hasSelection || !effectiveMember || bundle.totalPoints === 0) return null;
@@ -561,30 +574,50 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         </div>
       </div>
 
-      {rankRival && (
+      {(rankRival || nextBadge) && (
         <div
-          aria-label="Personal rank rival"
-          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 pt-2 border-t border-slate-100"
+          aria-label="Personal rank rival and next badge"
+          className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100"
         >
-          <Target
-            className={`w-3.5 h-3.5 shrink-0 ${
-              rankRival.kind === 'leading'
-                ? 'text-emerald-600'
-                : rankRival.kind === 'tied_first'
-                  ? 'text-amber-600'
-                  : 'text-[#C81E1E]'
-            }`}
-          />
-          <span className="font-semibold text-slate-800 font-mono tabular-nums">
-            {rankRival.headline}
-          </span>
-          {rankRival.actionHint && (
-            <>
+          {rankRival && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <Target
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  rankRival.kind === 'leading'
+                    ? 'text-emerald-600'
+                    : rankRival.kind === 'tied_first'
+                      ? 'text-amber-600'
+                      : 'text-[#C81E1E]'
+                }`}
+              />
+              <span className="font-semibold text-slate-800 font-mono tabular-nums">
+                {rankRival.headline}
+              </span>
+              {rankRival.actionHint && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <span className="text-slate-600">{rankRival.actionHint}</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {nextBadge && (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <BadgeMedallion badgeId={nextBadge.badgeId} size={18} />
+              <span className="text-slate-500 whitespace-nowrap">Next badge:</span>
+              <span className="font-semibold text-slate-900 whitespace-nowrap">
+                {nextBadge.label}
+              </span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
-              <span className="text-slate-600">{rankRival.actionHint}</span>
-            </>
+              <span className="font-mono tabular-nums text-slate-600 truncate">
+                {nextBadge.actionText}
+              </span>
+            </div>
           )}
         </div>
       )}

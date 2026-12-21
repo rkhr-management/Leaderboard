@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Award,
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -12,7 +13,10 @@ import {
   Pencil,
   Plus,
   Search,
+  Share2,
+  Swords,
   Trash2,
+  TrendingUp,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -35,12 +39,17 @@ import {
   toMonthKey,
 } from '../utils/dateUtils';
 import {
+  buildStandupSummaryText,
   computeBadgesByMember,
+  computeRisingStar,
+  computeWeeklyMatchup,
   computeWeeklyMiniSprints,
 } from '../utils/engagement';
 import { DrawerBadgeList, InlineBadgeIcons } from './BadgeIcons';
 
 interface LeaderboardViewProps {
+  boardName?: string;
+  shareUrl?: string;
   members: BoardMember[];
   entries: ScoreEntry[];
   loading: boolean;
@@ -71,6 +80,8 @@ function formatPoints(value: number): string {
 }
 
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
+  boardName,
+  shareUrl,
   members,
   entries,
   loading,
@@ -97,6 +108,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const [confirmRemoveMember, setConfirmRemoveMember] = useState(false);
   const [removingMember, setRemovingMember] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [standupCopied, setStandupCopied] = useState<'idle' | 'copied' | 'error'>('idle');
 
   const isSignedIn = Boolean(currentAccountId);
   const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
@@ -120,6 +132,24 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const weeklySprint = useMemo(
     () => computeWeeklyMiniSprints(members, entries),
     [members, entries]
+  );
+
+  const risingStar = useMemo(
+    () => computeRisingStar(members, entries),
+    [members, entries]
+  );
+
+  const currentMemberIdForDuel = useMemo(() => {
+    if (!currentAccountId) return null;
+    const matched = members.find(
+      (m) => m.linkedAccountId === currentAccountId || m.id === `member-${currentAccountId}`
+    );
+    return matched?.id ?? null;
+  }, [currentAccountId, members]);
+
+  const weeklyMatchup = useMemo(
+    () => computeWeeklyMatchup(members, entries, currentMemberIdForDuel),
+    [members, entries, currentMemberIdForDuel]
   );
 
   const filteredEntries = useMemo(() => {
@@ -524,6 +554,52 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            disabled={loading || members.length === 0}
+            onClick={async () => {
+              const text = buildStandupSummaryText({
+                boardName: boardName || 'RK HR Team Scoreboard',
+                monthLabel,
+                topThree: topThree.map((r) => ({
+                  rank: r.rank,
+                  name: r.member.name,
+                  points: r.totalPoints,
+                  todayPoints: r.todayPoints,
+                })),
+                weeklySprint,
+                risingStar,
+                badgesByMember,
+                members,
+                activeContributorsCount,
+                shareUrl,
+              });
+              try {
+                await navigator.clipboard.writeText(text);
+                setStandupCopied('copied');
+                setTimeout(() => setStandupCopied('idle'), 2400);
+              } catch {
+                setStandupCopied('error');
+                setTimeout(() => setStandupCopied('idle'), 2800);
+              }
+            }}
+            title="Copy a WhatsApp / Slack ready standup recap of the current leaderboard"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+          >
+            {standupCopied === 'copied' ? (
+              <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            ) : (
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              {standupCopied === 'copied'
+                ? 'Recap Copied'
+                : standupCopied === 'error'
+                  ? 'Copy Failed'
+                  : 'Copy Recap'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -605,72 +681,144 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       </section>
 
-      {/* Weekly Mini-Sprint (Mon–Sat) Strip */}
+      {/* Weekly Mini-Sprint, Rising Star & 1v1 Matchup Strip */}
       {!loading && members.length > 0 && (
         <section
-          aria-label="Weekly Mini-Sprint"
-          className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200"
+          aria-label="Weekly momentum highlights"
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200"
         >
-          {[
-            {
-              side: weeklySprint.currentWeek,
-              note: weeklySprint.isSundayView ? 'Completed' : 'Resets Monday',
-              isCurrent: true,
-            },
-            {
-              side: weeklySprint.lastWeek,
-              note: 'Final',
-              isCurrent: false,
-            },
-          ].map(({ side, note, isCurrent }) => (
-            <div
-              key={side.label}
-              className="px-4 py-3 flex items-center justify-between gap-3 min-w-0"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {side.leader ? (
-                  <div
-                    className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
-                    style={{ backgroundColor: side.leader.avatarColor }}
-                  >
-                    {getInitials(side.leader.memberName)}
+          {/* Row 1: This Week & Last Week Sprint Leaders */}
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+            {[
+              {
+                side: weeklySprint.currentWeek,
+                note: weeklySprint.isSundayView ? 'Completed' : 'Resets Monday',
+                isCurrent: true,
+              },
+              {
+                side: weeklySprint.lastWeek,
+                note: 'Final',
+                isCurrent: false,
+              },
+            ].map(({ side, note, isCurrent }) => (
+              <div
+                key={side.label}
+                className="px-4 py-3 flex items-center justify-between gap-3 min-w-0"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {side.leader ? (
+                    <div
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
+                      style={{ backgroundColor: side.leader.avatarColor }}
+                    >
+                      {getInitials(side.leader.memberName)}
+                    </div>
+                  ) : (
+                    <div
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+                        side.tiedNames.length > 0
+                          ? 'bg-amber-50 border-amber-200 text-amber-600'
+                          : 'bg-slate-50 border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <Crown className="w-4 h-4" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
+                      <span className="font-semibold text-slate-700">{side.label}</span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums">{side.rangeLabel}</span>
+                    </p>
+
+                    {side.leader ? (
+                      <p className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+                        {isCurrent && (
+                          <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        )}
+                        <span className="truncate">{side.leader.memberName}</span>
+                      </p>
+                    ) : side.tiedNames.length > 0 ? (
+                      <p className="text-sm font-semibold text-amber-800 truncate">
+                        {side.tiedNames.slice(0, 2).join(', ')}
+                        {side.tiedNames.length > 2 ? ` +${side.tiedNames.length - 2}` : ''}
+                      </p>
+                    ) : (
+                      <p className="text-sm font-medium text-slate-500 truncate">
+                        {side.isCompleted ? 'No winner last week' : 'No leader yet'}
+                      </p>
+                    )}
                   </div>
-                ) : (
-                  <div
-                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
-                      side.tiedNames.length > 0
-                        ? 'bg-amber-50 border-amber-200 text-amber-600'
-                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                </div>
+
+                <div className="text-right shrink-0">
+                  <p
+                    className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
+                      side.leader
+                        ? 'text-emerald-700'
+                        : side.tiedNames.length > 0
+                          ? 'text-amber-700'
+                          : 'text-slate-500'
                     }`}
                   >
-                    <Crown className="w-4 h-4" />
+                    {side.leader
+                      ? `+${formatPoints(side.leader.points)} pts`
+                      : side.tiedNames.length > 0
+                        ? `${side.tiedNames.length}-way tie`
+                        : 'Open'}
+                  </p>
+                  <p className="text-[11px] text-slate-400 whitespace-nowrap">
+                    {side.tiedNames.length > 0
+                      ? `+${formatPoints(side.topPoints)} each`
+                      : note}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Row 2: Rising Star (Biggest Jumper) & Friendly 1v1 Weekly Matchup */}
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 bg-slate-50/40">
+            {/* Rising Star */}
+            <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+              <div className="flex items-center gap-3 min-w-0">
+                {risingStar.member ? (
+                  <div
+                    className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
+                    style={{ backgroundColor: risingStar.member.avatarColor }}
+                  >
+                    {getInitials(risingStar.member.memberName)}
+                  </div>
+                ) : (
+                  <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 bg-emerald-50 border border-emerald-200 text-emerald-700">
+                    <TrendingUp className="w-4 h-4" />
                   </div>
                 )}
 
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
-                    <span className="font-semibold text-slate-700">{side.label}</span>
+                    <TrendingUp className="w-3 h-3 text-emerald-600 shrink-0" />
+                    <span className="font-semibold text-slate-700">Rising Star</span>
                     <span aria-hidden="true" className="text-slate-300">
                       ·
                     </span>
-                    <span className="font-mono tabular-nums">{side.rangeLabel}</span>
+                    <span>vs last week</span>
                   </p>
-
-                  {side.leader ? (
-                    <p className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
-                      {isCurrent && (
-                        <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      )}
-                      <span className="truncate">{side.leader.memberName}</span>
+                  {risingStar.member ? (
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {risingStar.member.memberName}
                     </p>
-                  ) : side.tiedNames.length > 0 ? (
+                  ) : risingStar.tiedNames.length > 0 ? (
                     <p className="text-sm font-semibold text-amber-800 truncate">
-                      {side.tiedNames.slice(0, 2).join(', ')}
-                      {side.tiedNames.length > 2 ? ` +${side.tiedNames.length - 2}` : ''}
+                      {risingStar.tiedNames.slice(0, 2).join(', ')}
+                      {risingStar.tiedNames.length > 2 ? ` +${risingStar.tiedNames.length - 2}` : ''}
                     </p>
                   ) : (
                     <p className="text-sm font-medium text-slate-500 truncate">
-                      {side.isCompleted ? 'No winner last week' : 'No leader yet'}
+                      Open jumper slot
                     </p>
                   )}
                 </div>
@@ -679,27 +827,94 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               <div className="text-right shrink-0">
                 <p
                   className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
-                    side.leader
+                    risingStar.member
                       ? 'text-emerald-700'
-                      : side.tiedNames.length > 0
+                      : risingStar.tiedNames.length > 0
                         ? 'text-amber-700'
                         : 'text-slate-500'
                   }`}
                 >
-                  {side.leader
-                    ? `+${formatPoints(side.leader.points)} pts`
-                    : side.tiedNames.length > 0
-                      ? `${side.tiedNames.length}-way tie`
-                      : 'Open'}
+                  {risingStar.badgeText}
                 </p>
-                <p className="text-[11px] text-slate-400 whitespace-nowrap">
-                  {side.tiedNames.length > 0
-                    ? `+${formatPoints(side.topPoints)} each`
-                    : note}
+                <p className="text-[11px] text-slate-400 font-mono tabular-nums whitespace-nowrap">
+                  {risingStar.subText}
                 </p>
               </div>
             </div>
-          ))}
+
+            {/* Friendly 1v1 Weekly Matchup */}
+            {weeklyMatchup && (
+              <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="flex items-center -space-x-2 shrink-0">
+                    <span
+                      className="w-8 h-8 rounded-lg border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
+                      style={{ backgroundColor: weeklyMatchup.left.avatarColor }}
+                      title={weeklyMatchup.left.memberName}
+                    >
+                      {getInitials(weeklyMatchup.left.memberName)}
+                    </span>
+                    {weeklyMatchup.right && (
+                      <span
+                        className="w-8 h-8 rounded-lg border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
+                        style={{ backgroundColor: weeklyMatchup.right.avatarColor }}
+                        title={weeklyMatchup.right.memberName}
+                      >
+                        {getInitials(weeklyMatchup.right.memberName)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
+                      <Swords className="w-3 h-3 text-[#C81E1E] shrink-0" />
+                      <span className="font-semibold text-slate-700">
+                        {weeklyMatchup.isPersonal ? 'Your Weekly Duel' : 'Closest Weekly Duel'}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span>Mon–Sat</span>
+                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {weeklyMatchup.headline}
+                      </p>
+                      <span
+                        className={`text-xs font-bold font-mono tabular-nums shrink-0 ${
+                          weeklyMatchup.isBye
+                            ? 'text-[#0F2942]'
+                            : weeklyMatchup.diffPts > 0
+                              ? 'text-emerald-700'
+                              : weeklyMatchup.diffPts < 0
+                                ? 'text-[#C81E1E]'
+                                : 'text-slate-500'
+                        }`}
+                      >
+                        {weeklyMatchup.subText}
+                      </span>
+                    </div>
+                    {!weeklyMatchup.isBye && weeklyMatchup.right && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0">
+                          {formatPoints(weeklyMatchup.left.thisWeekPts)}
+                        </span>
+                        <div className="h-1.5 flex-1 bg-red-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#0F2942] transition-all duration-300"
+                            style={{ width: `${weeklyMatchup.leftSharePct}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0">
+                          {formatPoints(weeklyMatchup.right.thisWeekPts)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </section>
       )}
 
