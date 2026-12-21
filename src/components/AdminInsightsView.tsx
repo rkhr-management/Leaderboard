@@ -187,13 +187,20 @@ function TrendTooltip({
   label,
 }: {
   active?: boolean;
-  payload?: Array<{ name?: string; value?: number; color?: string; dataKey?: string }>;
+  payload?: Array<{
+    name?: string;
+    value?: number;
+    color?: string;
+    dataKey?: string;
+    payload?: { tooltipLabel?: string };
+  }>;
   label?: string;
 }) {
   if (!active || !payload || payload.length === 0) return null;
+  const heading = payload[0]?.payload?.tooltipLabel || label;
   return (
     <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1">
-      <p className="font-semibold text-slate-900">{label}</p>
+      <p className="font-semibold text-slate-900">{heading}</p>
       {payload.map((entry) => (
         <div key={entry.dataKey || entry.name} className="flex items-center justify-between gap-4">
           <span className="flex items-center gap-1.5 text-slate-600">
@@ -369,12 +376,25 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       bucket.set(key, cur);
     }
 
-    const result: Array<{ label: string; positive: number; negative: number; net: number }> = [];
+    const result: Array<{
+      label: string;
+      tooltipLabel: string;
+      positive: number;
+      negative: number;
+      net: number;
+    }> = [];
     for (let day = 1; day <= maxDay; day += 1) {
       const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       const val = bucket.get(key) ?? { positive: 0, negative: 0, net: 0 };
+      const dateObj = new Date(year, month - 1, day);
+      const tooltipLabel = dateObj.toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+      });
       result.push({
         label: `${day}`,
+        tooltipLabel,
         positive: roundPts(val.positive),
         negative: roundPts(val.negative),
         net: roundPts(val.net),
@@ -403,6 +423,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       const val = bucket.get(mk) ?? { positive: 0, negative: 0, net: 0 };
       return {
         label: formatShortMonthLabel(mk).replace(/\s+\d{4}$/, ''),
+        tooltipLabel: formatMonthLabel(mk),
         positive: roundPts(val.positive),
         negative: roundPts(val.negative),
         net: roundPts(val.net),
