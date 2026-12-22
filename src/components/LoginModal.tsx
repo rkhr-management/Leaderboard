@@ -139,7 +139,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
       if (info.isAdminEmail) {
         const status = await getAdminPasswordStatus();
-        setStep(status.configured ? 'admin_signin' : 'admin_setup');
+        if (status.backend === 'server') {
+          setStep(status.configured ? 'admin_signin' : 'admin_setup');
+        } else {
+          setStep(info.hasPassword ? 'admin_signin' : 'admin_setup');
+        }
       } else if (!info.exists) {
         setStep('signup');
       } else if (info.passwordResetUnlocked) {
@@ -248,7 +252,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     },
     admin_setup: {
       title: 'Set Up Admin Password',
-      subtitle: `First-time setup for ${ADMIN_EMAIL}. Your password is saved securely on the server.`,
+      subtitle: `First-time setup for ${ADMIN_EMAIL}. Choose a password to protect admin access.`,
     },
     signin: {
       title: `Welcome back, ${lookup?.name || ''}`.trim(),

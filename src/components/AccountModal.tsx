@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, KeyRound, LogOut, Trash2, X } from 'lucide-react';
 import { AccountSession, isPrimaryAdmin, VALIDATION_LIMITS } from '../types';
+import { getAdminPasswordStatus } from '../services/boardService';
 import { PasswordInput } from './PasswordInput';
 
 interface AccountModalProps {
@@ -42,10 +43,26 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [adminUsesServerSecret, setAdminUsesServerSecret] = useState(false);
   const passwordSectionRef = useRef<HTMLDivElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const primaryAdmin = isPrimaryAdmin(session);
   const hasPassword = Boolean(session.hasPassword);
+
+  useEffect(() => {
+    if (!primaryAdmin) return;
+    let active = true;
+    getAdminPasswordStatus()
+      .then((status) => {
+        if (active) setAdminUsesServerSecret(status.backend === 'server');
+      })
+      .catch(() => {
+        if (active) setAdminUsesServerSecret(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [primaryAdmin]);
 
   useEffect(() => {
     if (initialFocusSection === 'password' && !primaryAdmin) {
@@ -212,7 +229,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             </h3>
           </div>
 
-          {primaryAdmin ? (
+          {primaryAdmin && adminUsesServerSecret ? (
             <p className="text-xs text-slate-600 leading-relaxed">
               The primary admin password is managed securely on the server via the{' '}
               <span className="font-mono text-slate-900">ADMIN_PASSWORD</span> environment secret.

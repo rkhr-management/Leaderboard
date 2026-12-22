@@ -307,9 +307,9 @@ function MainApp() {
           setSession(null);
           return;
         }
-        const nextHasPassword = isPrimaryAdmin(session)
-          ? true
-          : Boolean(record.hasPassword && record.passwordSalt && record.passwordHash);
+        const nextHasPassword = Boolean(
+          record.hasPassword && record.passwordSalt && record.passwordHash
+        );
         if (session.hasPassword !== nextHasPassword) {
           const updated: AccountSession = { ...session, hasPassword: nextHasPassword };
           saveStoredSession(updated);

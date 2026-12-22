@@ -117,6 +117,7 @@ export type AdminPasswordMode = 'env' | 'claimed' | 'setup_required';
 export interface AdminPasswordStatus {
   configured: boolean;
   mode: AdminPasswordMode;
+  backend: 'server' | 'firestore';
 }
 
 export interface AccountAuthLookup {
@@ -227,11 +228,24 @@ async function verifyPasswordHash(
 }
 
 export async function getAdminPasswordStatus(): Promise<AdminPasswordStatus> {
-  const res = await fetch('/api/auth/admin-status', { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error('Unable to check admin sign-in status. Please try again.');
+  try {
+    const res = await fetch('/api/auth/admin-status', { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return { configured: false, mode: 'setup_required', backend: 'firestore' };
+    }
+    const data = (await res.json()) as Partial<AdminPasswordStatus>;
+    if (data.mode === 'env' || data.mode === 'claimed' || data.mode === 'setup_required') {
+      return {
+        configured: Boolean(data.configured),
+        mode: data.mode,
+        backend: 'server',
+      };
+    }
+    return { configured: false, mode: 'setup_required', backend: 'firestore' };
+  } catch {
+    return { configured: false, mode: 'setup_required', backend: 'firestore' };
   }
-  return (await res.json()) as AdminPasswordStatus;
 }
 
 export async function setupAdminPassword(password: string): Promise<void> {
@@ -342,12 +356,42 @@ export async function authenticateOrCreateAccount(params: {
   let sessionHasPassword = Boolean(existingAccount?.hasPassword);
 
   if (isAdminEmail) {
-    if (params.mode === 'admin_setup') {
-      await setupAdminPassword(params.password);
+    const adminStatus = await getAdminPasswordStatus();
+    if (adminStatus.backend === 'server') {
+      if (params.mode === 'admin_setup') {
+        await setupAdminPassword(params.password);
+      } else {
+        await verifyAdminPassword(params.password);
+      }
+      sessionHasPassword = true;
+    } else if (
+      params.mode === 'admin_setup' ||
+      !(existingAccount?.hasPassword && existingAccount.passwordSalt && existingAccount.passwordHash)
+    ) {
+      const validPassword = validatePasswordInput(params.password);
+      const { salt, hash } = await hashPasswordWithSalt(validPassword);
+      nextPasswordFields = {
+        hasPassword: true,
+        passwordSalt: salt,
+        passwordHash: hash,
+        passwordResetUnlocked: false,
+        passwordUpdatedAt: serverTimestamp(),
+      };
+      sessionHasPassword = true;
     } else {
-      await verifyAdminPassword(params.password);
+      if (!params.password) {
+        throw new Error('Please enter the admin password.');
+      }
+      const ok = await verifyPasswordHash(
+        params.password,
+        existingAccount.passwordSalt,
+        existingAccount.passwordHash
+      );
+      if (!ok) {
+        throw new Error('Incorrect admin password.');
+      }
+      sessionHasPassword = true;
     }
-    sessionHasPassword = true;
   } else if (params.mode === 'signup') {
     const validPassword = validatePasswordInput(params.password);
     const { salt, hash } = await hashPasswordWithSalt(validPassword);
