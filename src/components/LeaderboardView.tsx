@@ -1199,9 +1199,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     >
                       <div className="flex flex-col items-center w-full px-0.5 sm:px-2 pb-3 sm:pb-4 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1">
                         <div className="relative flex flex-col items-center">
-                          {isFirst && (
+                          {isFirst ? (
                             <svg
-                              key={`crown-${item.member.id}`}
+                              key={`crown-1-${item.member.id}`}
                               viewBox="0 0 36 22"
                               fill="none"
                               xmlns="http://www.w3.org/2000/svg"
@@ -1219,6 +1219,52 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               <circle cx="1.8" cy="6.2" r="1.6" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" />
                               <circle cx="34.2" cy="6.2" r="1.6" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" />
                               <rect x="6" y="16" width="24" height="2" rx="1" fill="#FDE68A" fillOpacity="0.65" />
+                            </svg>
+                          ) : isSecond ? (
+                            <svg
+                              key={`crown-2-${item.member.id}`}
+                              viewBox="0 0 36 22"
+                              fill="none"
+                              xmlns="http://www.w3.org/2000/svg"
+                              aria-hidden="true"
+                              className="w-5 h-3.5 sm:w-7 sm:h-4.5 -mb-0.5 sm:-mb-1 z-10 drop-shadow-xs rk-crown-settle"
+                            >
+                              <path
+                                d="M4 18L2.5 7.5L11 12.5L18 4L25 12.5L33.5 7.5L32 18C31.8 19.2 30.8 20 29.6 20H6.4C5.2 20 4.2 19.2 4 18Z"
+                                fill="#CBD5E1"
+                                stroke="#475569"
+                                strokeWidth="1.5"
+                                strokeLinejoin="round"
+                              />
+                              <circle cx="18" cy="3.6" r="1.8" fill="#F8FAFC" stroke="#475569" strokeWidth="1" />
+                              <circle cx="2.8" cy="7.2" r="1.4" fill="#F8FAFC" stroke="#475569" strokeWidth="0.9" />
+                              <circle cx="33.2" cy="7.2" r="1.4" fill="#F8FAFC" stroke="#475569" strokeWidth="0.9" />
+                              <rect x="7" y="16" width="22" height="1.8" rx="0.9" fill="#F8FAFC" fillOpacity="0.75" />
+                            </svg>
+                          ) : (
+                            <svg
+                              key={`crest-3-${item.member.id}`}
+                              viewBox="0 0 36 22"
+                              fill="none"
+                              xmlns="http://www.w3.org/2000/svg"
+                              aria-hidden="true"
+                              className="w-5 h-3.5 sm:w-6.5 sm:h-4 -mb-0.5 sm:-mb-1 z-10 drop-shadow-xs rk-crown-settle"
+                            >
+                              <path
+                                d="M5.5 18.5C3.5 15 2.5 11.2 4 8.2C6.8 11 9.8 12.6 13.2 13.2L18 4.5L22.8 13.2C26.2 12.6 29.2 11 32 8.2C33.5 11.2 32.5 15 30.5 18.5C29.8 19.5 28.8 20 27.6 20H8.4C7.2 20 6.2 19.5 5.5 18.5Z"
+                                fill="#DC2626"
+                                stroke="#7F1D1D"
+                                strokeWidth="1.4"
+                                strokeLinejoin="round"
+                              />
+                              <path
+                                d="M18 8.2L19.4 11.1L22.5 11.5L20.2 13.6L20.8 16.5H15.2L15.8 13.6L13.5 11.5L16.6 11.1L18 8.2Z"
+                                fill="#FED7AA"
+                                stroke="#7F1D1D"
+                                strokeWidth="0.9"
+                                strokeLinejoin="round"
+                              />
+                              <rect x="8" y="16.4" width="20" height="1.8" rx="0.9" fill="#FCA5A5" fillOpacity="0.65" />
                             </svg>
                           )}
 
