@@ -4,6 +4,7 @@ import {
   Check,
   ExternalLink,
   FolderKanban,
+  KeyRound,
   Plus,
   Shield,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
   ADMIN_EMAIL,
   BoardMember,
   DEFAULT_BOARD_ID,
+  PasswordResetRequest,
   ScoreBoard,
   VALIDATION_LIMITS,
 } from '../types';
@@ -28,6 +30,9 @@ interface TeamMembersViewProps {
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
   shareUrl: string;
+  passwordResetRequests?: PasswordResetRequest[];
+  onApproveResetRequest?: (request: PasswordResetRequest) => Promise<void>;
+  onDismissResetRequest?: (request: PasswordResetRequest) => Promise<void>;
   onAddMember: (name: string, role: string) => Promise<BoardMember>;
   onDeleteMember: (memberId: string) => Promise<void>;
   onToggleMemberAdmin: (memberId: string, nextIsAdmin: boolean) => Promise<void>;
@@ -50,6 +55,9 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   isAdmin,
   isPrimaryAdmin,
   shareUrl,
+  passwordResetRequests = [],
+  onApproveResetRequest,
+  onDismissResetRequest,
   onAddMember,
   onDeleteMember,
   onToggleMemberAdmin,
@@ -67,6 +75,55 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   const [boardErrorMsg, setBoardErrorMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [resolvingResetId, setResolvingResetId] = useState<string | null>(null);
+  const [resetErrorMsg, setResetErrorMsg] = useState<string | null>(null);
+  const [resetNoticeMsg, setResetNoticeMsg] = useState<string | null>(null);
+
+  const pendingResets = passwordResetRequests.filter((r) => r.status === 'pending');
+  const recentResolvedResets = passwordResetRequests
+    .filter((r) => r.status !== 'pending')
+    .slice(0, 5);
+
+  const formatResetTime = (req: PasswordResetRequest): string => {
+    const ms = req.updatedAt?.toMillis?.() || req.createdAt?.toMillis?.();
+    if (!ms) return 'Just now';
+    return new Date(ms).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
+
+  const handleApproveReset = async (req: PasswordResetRequest) => {
+    if (!onApproveResetRequest) return;
+    setResolvingResetId(req.requestId);
+    setResetErrorMsg(null);
+    setResetNoticeMsg(null);
+    try {
+      await onApproveResetRequest(req);
+      setResetNoticeMsg(`Unlocked ${req.requesterName}'s account so they can pick a new password.`);
+    } catch (err) {
+      setResetErrorMsg(err instanceof Error ? err.message : 'Unable to approve reset request.');
+    } finally {
+      setResolvingResetId(null);
+    }
+  };
+
+  const handleDismissReset = async (req: PasswordResetRequest) => {
+    if (!onDismissResetRequest) return;
+    setResolvingResetId(req.requestId);
+    setResetErrorMsg(null);
+    setResetNoticeMsg(null);
+    try {
+      await onDismissResetRequest(req);
+      setResetNoticeMsg(`Dismissed request from ${req.requesterName}.`);
+    } catch (err) {
+      setResetErrorMsg(err instanceof Error ? err.message : 'Unable to dismiss reset request.');
+    } finally {
+      setResolvingResetId(null);
+    }
+  };
 
   const handleCopy = async () => {
     try {
@@ -400,6 +457,120 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
       </div>
 
       <div className="lg:col-span-5 space-y-6">
+        {isPrimaryAdmin && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <KeyRound className="w-4 h-4 text-[#C81E1E] shrink-0" />
+                <h3 className="text-base font-semibold text-slate-900 truncate">
+                  Password Reset Requests
+                </h3>
+              </div>
+              {pendingResets.length > 0 && (
+                <span className="px-2 py-0.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-full tabular-nums shrink-0">
+                  {pendingResets.length}
+                </span>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3">
+              {resetErrorMsg && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                >
+                  {resetErrorMsg}
+                </div>
+              )}
+
+              {resetNoticeMsg && (
+                <div
+                  role="status"
+                  className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800"
+                >
+                  {resetNoticeMsg}
+                </div>
+              )}
+
+              {pendingResets.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No pending forgot-password requests right now.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {pendingResets.map((req) => {
+                    const busy = resolvingResetId === req.requestId;
+                    return (
+                      <div
+                        key={req.requestId}
+                        className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 truncate">
+                              {req.requesterName}
+                            </p>
+                            <p className="text-[11px] text-slate-500">{formatResetTime(req)}</p>
+                          </div>
+                          <span className="text-[11px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                            Pending
+                          </span>
+                        </div>
+                        {req.note && (
+                          <p className="text-xs text-slate-700 leading-relaxed break-words">
+                            &ldquo;{req.note}&rdquo;
+                          </p>
+                        )}
+                        <div className="flex items-center justify-end gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDismissReset(req)}
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-60"
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleApproveReset(req)}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] disabled:opacity-60"
+                          >
+                            {busy ? 'Updating...' : 'Approve (Unlock)'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {recentResolvedResets.length > 0 && (
+                <div className="pt-3 border-t border-slate-100 space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Recent
+                  </p>
+                  {recentResolvedResets.map((req) => (
+                    <div
+                      key={req.requestId}
+                      className="flex items-center justify-between gap-2 text-xs text-slate-600"
+                    >
+                      <span className="truncate">{req.requesterName}</span>
+                      <span
+                        className={`text-[11px] font-medium shrink-0 ${
+                          req.status === 'approved' ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {req.status === 'approved' ? 'Unlocked' : 'Dismissed'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {isAdmin ? (
           <form
             onSubmit={handleSubmit}

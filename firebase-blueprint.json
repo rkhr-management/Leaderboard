@@ -31,6 +31,30 @@
           "type": "array",
           "description": "Bounded list of board IDs the account has joined (max 20)."
         },
+        "hasPassword": {
+          "type": "boolean",
+          "description": "True when the teammate has configured a salted password hash."
+        },
+        "passwordSalt": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "passwordResetUnlocked": {
+          "type": "boolean",
+          "description": "True after hello@rkhrm.com approves a reset so the teammate picks a new password on next sign-in."
+        },
+        "passwordUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -301,12 +325,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PasswordResetRequest": {
+      "title": "PasswordResetRequest",
+      "description": "Forgot-password unlock request reviewed by the primary admin (hello@rkhrm.com). Stores no plaintext email PII.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "dismissed"]
+        },
+        "resolvedByAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requestId", "accountId", "requesterName", "note", "status", "resolvedByAccountId", "isShared", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/accounts/{accountId}": {
       "schema": { "$ref": "#/entities/Account" },
       "description": "Email-hashed user account records (no plaintext email PII stored)."
+    },
+    "/passwordResetRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PasswordResetRequest" },
+      "description": "Teammate forgot-password unlock requests reviewed by hello@rkhrm.com."
     },
     "/boards/{boardId}": {
       "schema": { "$ref": "#/entities/ScoreBoard" },

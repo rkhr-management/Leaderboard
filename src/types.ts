@@ -22,6 +22,9 @@ export const VALIDATION_LIMITS = {
   MIN_DAILY_TARGET: 1,
   MAX_DAILY_TARGET: 10000,
   DEFAULT_DAILY_TARGET: 100,
+  MIN_PASSWORD_LEN: 6,
+  MAX_PASSWORD_LEN: 128,
+  MAX_RESET_NOTE_LEN: 160,
 } as const;
 
 export const DEFAULT_BOARD_ID = 'team-main';
@@ -45,6 +48,7 @@ export interface AccountSession {
   name: string;
   email: string;
   department: string;
+  hasPassword?: boolean;
 }
 
 export function isPrimaryAdmin(session: AccountSession | null): boolean {
@@ -76,6 +80,25 @@ export interface AccountRecord {
   emailHash: string;
   department: string;
   joinedBoardIds: string[];
+  hasPassword?: boolean;
+  passwordSalt?: string;
+  passwordHash?: string;
+  passwordResetUnlocked?: boolean;
+  passwordUpdatedAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type PasswordResetStatus = 'pending' | 'approved' | 'dismissed';
+
+export interface PasswordResetRequest {
+  requestId: string;
+  accountId: string;
+  requesterName: string;
+  note: string;
+  status: PasswordResetStatus;
+  resolvedByAccountId: string;
+  isShared: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

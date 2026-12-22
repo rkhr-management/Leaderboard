@@ -38,6 +38,7 @@ import { AnimatedNumber } from './AnimatedNumber';
 import { BadgeMedallion } from './BadgeIcons';
 
 interface QuickScoreStripProps {
+  boardId: string;
   metrics: BoardMetric[];
   members: BoardMember[];
   entries: ScoreEntry[];
@@ -65,6 +66,70 @@ interface QuickScoreStripProps {
   expandRequestSeq?: number;
 }
 
+const DRAFT_STORAGE_PREFIX = 'pointledger_quick_draft_v1:';
+
+interface QuickScoreDraft {
+  quantities: Record<string, string>;
+  adminTargetId: string;
+  candidateNote: string;
+  updatedAt: number;
+}
+
+function getDraftStorageKey(boardId: string, accountId: string): string {
+  return `${DRAFT_STORAGE_PREFIX}${boardId}:${accountId}`;
+}
+
+function hasAnyDraftContent(draft: {
+  quantities?: Record<string, string>;
+  candidateNote?: string;
+}): boolean {
+  const hasQty = Object.values(draft.quantities || {}).some((val) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0;
+  });
+  const hasNote = Boolean((draft.candidateNote || '').trim());
+  return hasQty || hasNote;
+}
+
+export function hasQuickScoreDraft(boardId: string, accountId: string | null): boolean {
+  if (!accountId) return false;
+  try {
+    const raw = localStorage.getItem(getDraftStorageKey(boardId, accountId));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<QuickScoreDraft>;
+    return hasAnyDraftContent(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function loadQuickScoreDraft(boardId: string, accountId: string | null): QuickScoreDraft | null {
+  if (!accountId) return null;
+  try {
+    const raw = localStorage.getItem(getDraftStorageKey(boardId, accountId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<QuickScoreDraft>;
+    if (!hasAnyDraftContent(parsed)) return null;
+    return {
+      quantities: parsed.quantities && typeof parsed.quantities === 'object' ? parsed.quantities : {},
+      adminTargetId: typeof parsed.adminTargetId === 'string' ? parsed.adminTargetId : '',
+      candidateNote: typeof parsed.candidateNote === 'string' ? parsed.candidateNote : '',
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clearQuickScoreDraft(boardId: string, accountId: string | null): void {
+  if (!accountId) return;
+  try {
+    localStorage.removeItem(getDraftStorageKey(boardId, accountId));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function findMetricDef(
   def: RecruitmentStageDef,
   metrics: BoardMetric[]
@@ -85,6 +150,7 @@ function findMetricDef(
 }
 
 export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
+  boardId,
   metrics,
   members,
   entries,
@@ -105,10 +171,61 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   const [adminTargetId, setAdminTargetId] = useState<string>('');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [candidateNote, setCandidateNote] = useState('');
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
+
+  // Restore saved draft when board or signed-in account changes
+  useEffect(() => {
+    if (!currentAccountId) {
+      setQuantities({});
+      setAdminTargetId('');
+      setCandidateNote('');
+      setDraftRestored(false);
+      setHydratedKey(null);
+      return;
+    }
+    const key = getDraftStorageKey(boardId, currentAccountId);
+    const saved = loadQuickScoreDraft(boardId, currentAccountId);
+    if (saved) {
+      setQuantities(saved.quantities);
+      setAdminTargetId(saved.adminTargetId);
+      setCandidateNote(saved.candidateNote);
+      setDraftRestored(true);
+    } else {
+      setQuantities({});
+      setAdminTargetId('');
+      setCandidateNote('');
+      setDraftRestored(false);
+    }
+    setHydratedKey(key);
+  }, [boardId, currentAccountId]);
+
+  // Auto-save draft whenever quantities, target, or note change
+  useEffect(() => {
+    if (!currentAccountId) return;
+    const key = getDraftStorageKey(boardId, currentAccountId);
+    if (hydratedKey !== key) return;
+    if (hasAnyDraftContent({ quantities, candidateNote })) {
+      try {
+        const payload: QuickScoreDraft = {
+          quantities,
+          adminTargetId,
+          candidateNote,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem(key, JSON.stringify(payload));
+      } catch {
+        // Ignore storage errors
+      }
+    } else {
+      clearQuickScoreDraft(boardId, currentAccountId);
+      setDraftRestored(false);
+    }
+  }, [adminTargetId, boardId, candidateNote, currentAccountId, hydratedKey, quantities]);
 
   useEffect(() => {
     if (expandRequestSeq > 0) {
@@ -295,6 +412,8 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       );
       setQuantities({});
       setCandidateNote('');
+      setDraftRestored(false);
+      clearQuickScoreDraft(boardId, currentAccountId);
       setExpanded(false);
       setTimeout(() => setFlashMsg(null), 3000);
     } finally {
@@ -617,6 +736,40 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         >
           <Check className="w-4 h-4 shrink-0 rk-pop-tick" />
           <span>{flashMsg}</span>
+        </div>
+      )}
+
+      {draftRestored && !flashMsg && (
+        <div
+          role="status"
+          className="mt-2.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>
+            <strong>Draft restored</strong> — your unsaved scores are still here.
+          </span>
+          <div className="flex items-center gap-2">
+            {!expanded && (
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                className="font-semibold text-[#0F2942] hover:underline"
+              >
+                Open
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setQuantities({});
+                setCandidateNote('');
+                setDraftRestored(false);
+                clearQuickScoreDraft(boardId, currentAccountId);
+              }}
+              className="font-medium text-amber-800 hover:text-amber-950 hover:underline"
+            >
+              Clear
+            </button>
+          </div>
         </div>
       )}
 

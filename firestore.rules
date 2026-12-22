@@ -46,13 +46,32 @@ service cloud.firestore {
     // Strict entity schema validators (no resource/existing references)
     function isValidAccount(data) {
       return data.keys().hasAll(['accountId', 'name', 'emailHash', 'department', 'joinedBoardIds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['accountId', 'name', 'emailHash', 'department', 'joinedBoardIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['accountId', 'name', 'emailHash', 'department', 'joinedBoardIds', 'hasPassword', 'passwordSalt', 'passwordHash', 'passwordResetUnlocked', 'passwordUpdatedAt', 'createdAt', 'updatedAt'])
         && isValidId(data.accountId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.emailHash is string && data.emailHash.size() == 64 && data.emailHash.matches('^[a-f0-9]+$')
         && data.department is string && data.department.size() <= 60
         && data.joinedBoardIds is list && data.joinedBoardIds.size() <= 20
         && (data.joinedBoardIds.size() == 0 || data.joinedBoardIds[0] is string)
+        && (!('hasPassword' in data) || data.hasPassword is bool)
+        && (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() == 32 && data.passwordSalt.matches('^[a-f0-9]+$')))
+        && (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]+$')))
+        && (!('passwordResetUnlocked' in data) || data.passwordResetUnlocked is bool)
+        && (!('passwordUpdatedAt' in data) || data.passwordUpdatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPasswordResetRequest(data) {
+      return data.keys().hasAll(['requestId', 'accountId', 'requesterName', 'note', 'status', 'resolvedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['requestId', 'accountId', 'requesterName', 'note', 'status', 'resolvedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.requestId)
+        && isValidId(data.accountId)
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80
+        && data.note is string && data.note.size() <= 160
+        && data.status in ['pending', 'approved', 'dismissed']
+        && data.resolvedByAccountId is string && data.resolvedByAccountId.size() <= 128
+        && data.isShared is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -138,8 +157,36 @@ service cloud.firestore {
         && incoming().emailHash == existing().emailHash
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'joinedBoardIds', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'joinedBoardIds', 'hasPassword', 'passwordSalt', 'passwordHash', 'passwordResetUnlocked', 'passwordUpdatedAt', 'updatedAt']);
       allow delete: if isValidId(accountId);
+    }
+
+    // Forgot-password unlock requests reviewed by hello@rkhrm.com (no plaintext email PII)
+    match /passwordResetRequests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if resource.data.isShared == true
+        && resource.data.status in ['pending', 'approved', 'dismissed'];
+      allow create: if isValidId(requestId)
+        && isValidPasswordResetRequest(incoming())
+        && incoming().requestId == requestId
+        && incoming().status == 'pending'
+        && incoming().resolvedByAccountId == ''
+        && incoming().isShared == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isValidPasswordResetRequest(incoming())
+        && incoming().requestId == existing().requestId
+        && incoming().accountId == existing().accountId
+        && incoming().isShared == existing().isShared
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['requesterName', 'note', 'status', 'resolvedByAccountId', 'updatedAt'])
+        && (
+          (incoming().status in ['approved', 'dismissed'] && isScoreAdminAccountId(incoming().resolvedByAccountId))
+          || (incoming().status == 'pending' && incoming().resolvedByAccountId == '')
+        );
+      allow delete: if isValidId(requestId);
     }
 
     // Shareable team scoreboards (publicly viewable via link)

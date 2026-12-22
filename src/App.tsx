@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   FolderPlus,
+  KeyRound,
   LogIn,
   Menu,
   Plus,
@@ -19,7 +20,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginModal } from './components/LoginModal';
 import { AccountModal } from './components/AccountModal';
-import { QuickScoreStrip } from './components/QuickScoreStrip';
+import { hasQuickScoreDraft, QuickScoreStrip } from './components/QuickScoreStrip';
 import { LeaderboardView } from './components/LeaderboardView';
 import { BadgesShowcaseView } from './components/BadgesShowcaseView';
 import { HowToUseView } from './components/HowToUseView';
@@ -33,24 +34,30 @@ import {
   addBoardMember,
   addBoardMetric,
   applyRecruitmentStagePresets,
+  approvePasswordResetRequest,
+  authenticateOrCreateAccount,
+  changeAccountPassword,
   createNewBoard,
   deleteAccountAndAllData,
   deleteBoard,
   deleteBoardMember,
   deleteBoardMetric,
   deleteScoreEntry,
+  dismissPasswordResetRequest,
   ensureBoardInitialized,
   loadStoredSession,
-  loginWithEmailAndName,
+  LoginAuthMode,
   logScoreBatch,
   logScoreEntry,
   sanitizeId,
   saveStoredSession,
+  setAccountPassword,
   setMemberAdminStatus,
   subscribeToBoard,
   subscribeToEntries,
   subscribeToMembers,
   subscribeToMetrics,
+  subscribeToPasswordResetRequests,
   subscribeToSharedBoards,
   updateAccountProfile,
   updateBoardDetails,
@@ -67,6 +74,7 @@ import {
   DEFAULT_BOARD_ID,
   isPrimaryAdmin,
   isScoreAdmin,
+  PasswordResetRequest,
   ScoreBoard,
   ScoreEntry,
   VALIDATION_LIMITS,
@@ -98,6 +106,8 @@ function MainApp() {
   const [loginPromptReason, setLoginPromptReason] = useState<string | undefined>(undefined);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const [showAccountModal, setShowAccountModal] = useState(false);
+  const [accountFocusSection, setAccountFocusSection] = useState<'profile' | 'password'>('profile');
+  const [passwordResetRequests, setPasswordResetRequests] = useState<PasswordResetRequest[]>([]);
 
   const [boardId, setBoardId] = useState<string>(() => readBoardIdFromUrl());
   const [boardRefreshKey, setBoardRefreshKey] = useState(0);
@@ -295,6 +305,15 @@ function MainApp() {
         if (!record) {
           saveStoredSession(null);
           setSession(null);
+          return;
+        }
+        const nextHasPassword = isPrimaryAdmin(session)
+          ? true
+          : Boolean(record.hasPassword && record.passwordSalt && record.passwordHash);
+        if (session.hasPassword !== nextHasPassword) {
+          const updated: AccountSession = { ...session, hasPassword: nextHasPassword };
+          saveStoredSession(updated);
+          setSession(updated);
         }
       })
       .catch(() => {
@@ -304,6 +323,20 @@ function MainApp() {
       active = false;
     };
   }, [session?.accountId]);
+
+  useEffect(() => {
+    if (!isPrimary) {
+      setPasswordResetRequests([]);
+      return;
+    }
+    const unsub = subscribeToPasswordResetRequests(
+      (list) => setPasswordResetRequests(list),
+      () => {
+        // Keep current list on transient error
+      }
+    );
+    return () => unsub();
+  }, [isPrimary]);
 
   useEffect(() => {
     let cancelled = false;
@@ -375,8 +408,14 @@ function MainApp() {
     setShowLoginModal(true);
   };
 
-  const handleLogin = async (data: { name: string; email: string; department: string }) => {
-    const loggedIn = await loginWithEmailAndName({
+  const handleLogin = async (data: {
+    name: string;
+    email: string;
+    department: string;
+    password: string;
+    mode: LoginAuthMode;
+  }) => {
+    const loggedIn = await authenticateOrCreateAccount({
       ...data,
       currentBoardId: boardId,
     });
@@ -614,17 +653,23 @@ function MainApp() {
     }
   }, [activeTab, isAdmin]);
 
+  const pendingResetCount = useMemo(
+    () => (isPrimary ? passwordResetRequests.filter((r) => r.status === 'pending').length : 0),
+    [isPrimary, passwordResetRequests]
+  );
+
   const navItems: {
     id: ActiveTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
   }[] = [
     { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
     { id: 'badges', label: 'Badges', icon: Award },
     ...(isAdmin ? [{ id: 'insights' as ActiveTab, label: 'Insights', icon: BarChart3 }] : []),
     { id: 'activity', label: 'Activity', icon: Activity },
     { id: 'guide', label: 'How to Use', icon: BookOpen },
-    { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal },
+    { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal, badge: pendingResetCount },
   ];
 
   const availableBoards = useMemo(() => {
@@ -697,6 +742,11 @@ function MainApp() {
                 >
                   <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0" />
                   <span>{item.label}</span>
+                  {item.badge && item.badge > 0 ? (
+                    <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums">
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -869,6 +919,32 @@ function MainApp() {
 
       {/* Main Content */}
       <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-5 sm:space-y-6">
+        {session && !isPrimary && session.hasPassword === false && (
+          <div
+            role="region"
+            aria-label="Account security reminder"
+            className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          >
+            <div className="flex items-center gap-2.5 min-w-0 text-xs text-amber-950">
+              <KeyRound className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                <strong>Protect your account</strong> — set a password so only you can sign in with{' '}
+                <span className="font-mono">{session.email}</span>.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAccountFocusSection('password');
+                setShowAccountModal(true);
+              }}
+              className="inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] whitespace-nowrap shrink-0"
+            >
+              Set Password
+            </button>
+          </div>
+        )}
+
         {dataError && (
           <div
             role="alert"
@@ -927,6 +1003,7 @@ function MainApp() {
               onNavigateToBadges={() => handleNavigateTab('badges')}
               quickScoreSlot={
                 <QuickScoreStrip
+                  boardId={boardId}
                   metrics={metrics}
                   members={members}
                   entries={entries}
@@ -1038,6 +1115,11 @@ function MainApp() {
                 >
                   <Users className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Teammates &amp; Boards</span>
+                  {pendingResetCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums shrink-0">
+                      {pendingResetCount}
+                    </span>
+                  )}
                 </button>
               </div>
 
@@ -1095,6 +1177,22 @@ function MainApp() {
                 isAdmin={isAdmin}
                 isPrimaryAdmin={isPrimary}
                 shareUrl={shareUrl}
+                passwordResetRequests={passwordResetRequests}
+                onApproveResetRequest={async (req) => {
+                  if (!session || !isPrimary) return;
+                  await approvePasswordResetRequest({
+                    requestId: req.requestId,
+                    accountId: req.accountId,
+                    adminAccountId: session.accountId,
+                  });
+                }}
+                onDismissResetRequest={async (req) => {
+                  if (!session || !isPrimary) return;
+                  await dismissPasswordResetRequest({
+                    requestId: req.requestId,
+                    adminAccountId: session.accountId,
+                  });
+                }}
                 onAddMember={(name, role) =>
                   addBoardMember({
                     boardId,
@@ -1462,13 +1560,30 @@ function MainApp() {
       {showAccountModal && session && (
         <AccountModal
           session={session}
-          onClose={() => setShowAccountModal(false)}
+          initialFocusSection={accountFocusSection}
+          hasUnsavedDraft={hasQuickScoreDraft(boardId, session.accountId)}
+          onClose={() => {
+            setShowAccountModal(false);
+            setAccountFocusSection('profile');
+          }}
           onUpdateProfile={async ({ name, department }) => {
             const updated = await updateAccountProfile({
               session,
               name,
               department,
               currentBoardId: boardId,
+            });
+            setSession(updated);
+          }}
+          onSetPassword={async (newPassword) => {
+            const updated = await setAccountPassword({ session, newPassword });
+            setSession(updated);
+          }}
+          onChangePassword={async ({ currentPassword, newPassword }) => {
+            const updated = await changeAccountPassword({
+              session,
+              currentPassword,
+              newPassword,
             });
             setSession(updated);
           }}

@@ -17,11 +17,13 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccountRecord,
   AccountSession,
+  ADMIN_EMAIL,
   ALL_STARTER_METRICS,
   BoardMember,
   BoardMetric,
   isRetiredMetric,
   MEMBER_COLOR_PALETTE,
+  PasswordResetRequest,
   ScoreBoard,
   ScoreEntry,
   ScoringPolicy,
@@ -110,21 +112,208 @@ export function saveStoredSession(session: AccountSession | null): void {
   }
 }
 
-export async function loginWithEmailAndName(params: {
-  name: string;
-  email: string;
-  department: string;
-  currentBoardId: string;
-}): Promise<AccountSession> {
-  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
-  const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
-  const cleanDept = clampString(params.department, VALIDATION_LIMITS.MAX_DEPARTMENT_LEN);
+export type AdminPasswordMode = 'env' | 'claimed' | 'setup_required';
 
-  if (!cleanName) throw new Error('Please enter your name.');
+export interface AdminPasswordStatus {
+  configured: boolean;
+  mode: AdminPasswordMode;
+}
+
+export interface AccountAuthLookup {
+  email: string;
+  accountId: string;
+  emailHash: string;
+  isAdminEmail: boolean;
+  exists: boolean;
+  name: string;
+  department: string;
+  hasPassword: boolean;
+  passwordResetUnlocked: boolean;
+}
+
+export type LoginAuthMode =
+  | 'signin'
+  | 'signup'
+  | 'reset_unlocked'
+  | 'admin_signin'
+  | 'admin_setup';
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim().toLowerCase();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function generateSaltHex(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return bytesToHex(bytes);
+}
+
+function constantTimeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function validatePasswordInput(password: string): string {
+  if (password.length < VALIDATION_LIMITS.MIN_PASSWORD_LEN) {
+    throw new Error(`Password must be at least ${VALIDATION_LIMITS.MIN_PASSWORD_LEN} characters.`);
+  }
+  if (password.length > VALIDATION_LIMITS.MAX_PASSWORD_LEN) {
+    throw new Error(`Password must be ${VALIDATION_LIMITS.MAX_PASSWORD_LEN} characters or fewer.`);
+  }
+  return password;
+}
+
+export async function hashPasswordWithSalt(
+  password: string,
+  existingSalt?: string
+): Promise<{ salt: string; hash: string }> {
+  const salt = existingSalt && /^[a-f0-9]{32}$/i.test(existingSalt)
+    ? existingSalt.toLowerCase()
+    : generateSaltHex();
+
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoder = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(password),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits']
+    );
+    const derived = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: hexToBytes(salt) as unknown as BufferSource,
+        iterations: 100_000,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      256
+    );
+    return { salt, hash: bytesToHex(new Uint8Array(derived)) };
+  }
+
+  throw new Error('Secure password hashing is unavailable in this browser.');
+}
+
+async function verifyPasswordHash(
+  password: string,
+  salt: string,
+  expectedHash: string
+): Promise<boolean> {
+  const { hash } = await hashPasswordWithSalt(password, salt);
+  return constantTimeEqualHex(hash.toLowerCase(), expectedHash.toLowerCase());
+}
+
+export async function getAdminPasswordStatus(): Promise<AdminPasswordStatus> {
+  const res = await fetch('/api/auth/admin-status', { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error('Unable to check admin sign-in status. Please try again.');
+  }
+  return (await res.json()) as AdminPasswordStatus;
+}
+
+export async function setupAdminPassword(password: string): Promise<void> {
+  validatePasswordInput(password);
+  const res = await fetch('/api/auth/admin-setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Unable to set up admin password.');
+  }
+}
+
+export async function verifyAdminPassword(password: string): Promise<void> {
+  if (!password) {
+    throw new Error('Please enter the admin password.');
+  }
+  const res = await fetch('/api/auth/admin-verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Incorrect admin password.');
+  }
+}
+
+export async function lookupAccountAuthState(rawEmail: string): Promise<AccountAuthLookup> {
+  const cleanEmail = clampString(rawEmail.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Please enter a valid email address.');
   }
 
+  const emailHash = await hashEmail(cleanEmail);
+  const accountId = sanitizeId(`acct-${emailHash.slice(0, 32)}`);
+  const isAdminEmail = cleanEmail === ADMIN_EMAIL.toLowerCase();
+  const accountPath = `accounts/${accountId}`;
+
+  let existingAccount: AccountRecord | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'accounts', accountId));
+    if (snap.exists()) {
+      existingAccount = snap.data() as AccountRecord;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, accountPath);
+  }
+
+  return {
+    email: cleanEmail,
+    accountId,
+    emailHash,
+    isAdminEmail,
+    exists: Boolean(existingAccount),
+    name: existingAccount?.name || (isAdminEmail ? 'RK HR Admin' : ''),
+    department: existingAccount?.department || (isAdminEmail ? 'Leadership' : ''),
+    hasPassword: Boolean(
+      existingAccount?.hasPassword &&
+        existingAccount?.passwordSalt &&
+        existingAccount?.passwordHash
+    ),
+    passwordResetUnlocked: Boolean(existingAccount?.passwordResetUnlocked),
+  };
+}
+
+export async function authenticateOrCreateAccount(params: {
+  name: string;
+  email: string;
+  department: string;
+  password: string;
+  mode: LoginAuthMode;
+  currentBoardId: string;
+}): Promise<AccountSession> {
+  const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  const isAdminEmail = cleanEmail === ADMIN_EMAIL.toLowerCase();
   const emailHash = await hashEmail(cleanEmail);
   const accountId = sanitizeId(`acct-${emailHash.slice(0, 32)}`);
   const accountRef = doc(db, 'accounts', accountId);
@@ -140,6 +329,83 @@ export async function loginWithEmailAndName(params: {
     handleFirestoreError(error, OperationType.GET, accountPath);
   }
 
+  const fallbackName = isAdminEmail ? 'RK HR Admin' : existingAccount?.name || '';
+  const cleanName = clampString(params.name || fallbackName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  const cleanDept = clampString(
+    params.department || existingAccount?.department || (isAdminEmail ? 'Leadership' : ''),
+    VALIDATION_LIMITS.MAX_DEPARTMENT_LEN
+  );
+
+  if (!cleanName) throw new Error('Please enter your name.');
+
+  let nextPasswordFields: Record<string, unknown> = {};
+  let sessionHasPassword = Boolean(existingAccount?.hasPassword);
+
+  if (isAdminEmail) {
+    if (params.mode === 'admin_setup') {
+      await setupAdminPassword(params.password);
+    } else {
+      await verifyAdminPassword(params.password);
+    }
+    sessionHasPassword = true;
+  } else if (params.mode === 'signup') {
+    const validPassword = validatePasswordInput(params.password);
+    const { salt, hash } = await hashPasswordWithSalt(validPassword);
+    nextPasswordFields = {
+      hasPassword: true,
+      passwordSalt: salt,
+      passwordHash: hash,
+      passwordResetUnlocked: false,
+      passwordUpdatedAt: serverTimestamp(),
+    };
+    sessionHasPassword = true;
+  } else if (params.mode === 'reset_unlocked') {
+    if (!existingAccount?.passwordResetUnlocked) {
+      throw new Error('This account has not been unlocked for password reset yet.');
+    }
+    const validPassword = validatePasswordInput(params.password);
+    const { salt, hash } = await hashPasswordWithSalt(validPassword);
+    nextPasswordFields = {
+      hasPassword: true,
+      passwordSalt: salt,
+      passwordHash: hash,
+      passwordResetUnlocked: false,
+      passwordUpdatedAt: serverTimestamp(),
+    };
+    sessionHasPassword = true;
+  } else if (existingAccount?.hasPassword && existingAccount.passwordSalt && existingAccount.passwordHash) {
+    if (!params.password) {
+      throw new Error('Please enter your password.');
+    }
+    const ok = await verifyPasswordHash(
+      params.password,
+      existingAccount.passwordSalt,
+      existingAccount.passwordHash
+    );
+    if (!ok) {
+      throw new Error('Incorrect password. Try again or request a reset.');
+    }
+    sessionHasPassword = true;
+  } else if (existingAccount) {
+    // Existing teammate migrating without a password yet: allow optional password creation
+    if (params.password) {
+      const validPassword = validatePasswordInput(params.password);
+      const { salt, hash } = await hashPasswordWithSalt(validPassword);
+      nextPasswordFields = {
+        hasPassword: true,
+        passwordSalt: salt,
+        passwordHash: hash,
+        passwordResetUnlocked: false,
+        passwordUpdatedAt: serverTimestamp(),
+      };
+      sessionHasPassword = true;
+    } else {
+      sessionHasPassword = false;
+    }
+  } else {
+    throw new Error('Please create a password for your new account.');
+  }
+
   const joined = existingAccount?.joinedBoardIds ? [...existingAccount.joinedBoardIds] : [];
   if (!joined.includes(params.currentBoardId)) {
     joined.unshift(params.currentBoardId);
@@ -152,6 +418,7 @@ export async function loginWithEmailAndName(params: {
         name: cleanName,
         department: cleanDept || existingAccount.department || '',
         joinedBoardIds: boundedJoined,
+        ...nextPasswordFields,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -161,6 +428,7 @@ export async function loginWithEmailAndName(params: {
         emailHash,
         department: cleanDept,
         joinedBoardIds: boundedJoined,
+        ...nextPasswordFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -209,9 +477,224 @@ export async function loginWithEmailAndName(params: {
     name: cleanName,
     email: cleanEmail,
     department: cleanDept,
+    hasPassword: sessionHasPassword,
   };
   saveStoredSession(session);
   return session;
+}
+
+export async function setAccountPassword(params: {
+  session: AccountSession;
+  newPassword: string;
+}): Promise<AccountSession> {
+  const validPassword = validatePasswordInput(params.newPassword);
+  const { salt, hash } = await hashPasswordWithSalt(validPassword);
+  const path = `accounts/${params.session.accountId}`;
+
+  try {
+    await updateDoc(doc(db, 'accounts', params.session.accountId), {
+      hasPassword: true,
+      passwordSalt: salt,
+      passwordHash: hash,
+      passwordResetUnlocked: false,
+      passwordUpdatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  const updated: AccountSession = { ...params.session, hasPassword: true };
+  saveStoredSession(updated);
+  return updated;
+}
+
+export async function changeAccountPassword(params: {
+  session: AccountSession;
+  currentPassword: string;
+  newPassword: string;
+}): Promise<AccountSession> {
+  const path = `accounts/${params.session.accountId}`;
+  const accountRef = doc(db, 'accounts', params.session.accountId);
+  let record: AccountRecord | null = null;
+  try {
+    const snap = await getDoc(accountRef);
+    if (!snap.exists()) {
+      throw new Error('Account not found.');
+    }
+    record = snap.data() as AccountRecord;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Account not found.') throw error;
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (record?.hasPassword && record.passwordSalt && record.passwordHash) {
+    const ok = await verifyPasswordHash(
+      params.currentPassword,
+      record.passwordSalt,
+      record.passwordHash
+    );
+    if (!ok) {
+      throw new Error('Current password is incorrect.');
+    }
+  }
+
+  return setAccountPassword({ session: params.session, newPassword: params.newPassword });
+}
+
+export async function submitPasswordResetRequest(params: {
+  email: string;
+  name?: string;
+  note?: string;
+}): Promise<{ alreadyPending: boolean }> {
+  const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (cleanEmail === ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('Admin password is managed through server settings.');
+  }
+
+  const emailHash = await hashEmail(cleanEmail);
+  const accountId = sanitizeId(`acct-${emailHash.slice(0, 32)}`);
+  const accountRef = doc(db, 'accounts', accountId);
+  let accountData: AccountRecord | null = null;
+
+  try {
+    const snap = await getDoc(accountRef);
+    if (snap.exists()) {
+      accountData = snap.data() as AccountRecord;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `accounts/${accountId}`);
+  }
+
+  if (!accountData) {
+    throw new Error('No account found for that email address.');
+  }
+
+  const requestId = sanitizeId(`reset-${accountId}`);
+  const requestRef = doc(db, 'passwordResetRequests', requestId);
+  const requestPath = `passwordResetRequests/${requestId}`;
+  const requesterName =
+    clampString(params.name || accountData.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN) ||
+    accountData.name;
+  const note = clampString(params.note || '', VALIDATION_LIMITS.MAX_RESET_NOTE_LEN);
+
+  let existingReq: PasswordResetRequest | null = null;
+  try {
+    const snap = await getDoc(requestRef);
+    if (snap.exists()) {
+      existingReq = snap.data() as PasswordResetRequest;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, requestPath);
+  }
+
+  if (existingReq?.status === 'pending') {
+    return { alreadyPending: true };
+  }
+
+  try {
+    if (existingReq) {
+      await updateDoc(requestRef, {
+        requesterName,
+        note,
+        status: 'pending',
+        resolvedByAccountId: '',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(requestRef, {
+        requestId,
+        accountId,
+        requesterName,
+        note,
+        status: 'pending',
+        resolvedByAccountId: '',
+        isShared: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existingReq ? OperationType.UPDATE : OperationType.CREATE,
+      requestPath
+    );
+  }
+
+  return { alreadyPending: false };
+}
+
+export function subscribeToPasswordResetRequests(
+  onData: (requests: PasswordResetRequest[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  const path = 'passwordResetRequests';
+  const q = query(
+    collection(db, 'passwordResetRequests'),
+    where('isShared', '==', true),
+    where('status', 'in', ['pending', 'approved', 'dismissed'])
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as PasswordResetRequest);
+      list.sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (b.status === 'pending' && a.status !== 'pending') return 1;
+        const aTime = a.updatedAt?.toMillis?.() ?? 0;
+        const bTime = b.updatedAt?.toMillis?.() ?? 0;
+        return bTime - aTime;
+      });
+      onData(list);
+    },
+    (error) => {
+      console.error(`Firestore subscription error on ${path}:`, error);
+      onError?.(error);
+    }
+  );
+}
+
+export async function approvePasswordResetRequest(params: {
+  requestId: string;
+  accountId: string;
+  adminAccountId: string;
+}): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'passwordResetRequests', params.requestId), {
+    status: 'approved',
+    resolvedByAccountId: params.adminAccountId,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'accounts', params.accountId), {
+    passwordResetUnlocked: true,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `passwordResetRequests/${params.requestId}`);
+  }
+}
+
+export async function dismissPasswordResetRequest(params: {
+  requestId: string;
+  adminAccountId: string;
+}): Promise<void> {
+  const path = `passwordResetRequests/${params.requestId}`;
+  try {
+    await updateDoc(doc(db, 'passwordResetRequests', params.requestId), {
+      status: 'dismissed',
+      resolvedByAccountId: params.adminAccountId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function verifySessionExists(accountId: string): Promise<AccountRecord | null> {
