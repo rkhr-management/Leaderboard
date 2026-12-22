@@ -4,9 +4,11 @@ import { toDateKey, toMonthKey } from './dateUtils';
 export type BadgeId =
   | 'top_closer'
   | 'interview_pro'
+  | 'offer_leader'
   | 'linkedin_pro'
   | 'naukri_specialist'
   | 'shine_specialist'
+  | 'ref_champion'
   | 'review_star'
   | 'consistency_champ'
   | 'hot_hand'
@@ -60,6 +62,20 @@ export const BADGE_CATALOG: BadgeCatalogEntry[] = [
     accentHex: '#4F46E5',
   },
   {
+    id: 'offer_leader',
+    label: 'Offer Leader',
+    category: 'placements',
+    categoryLabel: 'Placements & Sources',
+    howToEarn:
+      'Lead the board in total positive Offer Released logs this month. Declines and backouts are excluded.',
+    shortRule: 'Most offers released',
+    minLabel: '1+ offer',
+    unitSuffix: 'offers',
+    isMilestone: false,
+    minValue: 1,
+    accentHex: '#BE185D',
+  },
+  {
     id: 'linkedin_pro',
     label: 'LinkedIn Pro',
     category: 'placements',
@@ -100,6 +116,20 @@ export const BADGE_CATALOG: BadgeCatalogEntry[] = [
     isMilestone: false,
     minValue: 0.01,
     accentHex: '#EA580C',
+  },
+  {
+    id: 'ref_champion',
+    label: 'Ref Champion',
+    category: 'placements',
+    categoryLabel: 'Placements & Sources',
+    howToEarn:
+      'Lead the board in total positive referral joinings (Joined from Ref) this month. Exit deductions are excluded.',
+    shortRule: 'Most Joined from Ref',
+    minLabel: '1+ Ref join',
+    unitSuffix: 'joins',
+    isMilestone: false,
+    minValue: 1,
+    accentHex: '#7C3AED',
   },
   {
     id: 'review_star',
@@ -392,6 +422,23 @@ export function isShinePlacement(
   const id = metricId.trim().toLowerCase();
   if (isExcludedNegativeName(name)) return false;
   return id === 'source-shine' || name.includes('shine');
+}
+
+export function isRefPlacement(
+  metricName: string,
+  metricId = '',
+  points = 0
+): boolean {
+  if (points <= 0) return false;
+  const name = metricName.trim().toLowerCase();
+  const id = metricId.trim().toLowerCase();
+  if (isExcludedNegativeName(name)) return false;
+  return (
+    id === 'source-ref' ||
+    id === 'source-referral' ||
+    /\bref\b/.test(name) ||
+    name.includes('referral')
+  );
 }
 
 export function isGoogleReview(metricName: string, metricId = '', points = 0): boolean {
@@ -813,6 +860,7 @@ interface MemberBadgeStats {
   linkedInPoints: number;
   naukriPoints: number;
   shinePoints: number;
+  refJoinCount: number;
   reviewCount: number;
   allRounderStages: number;
   streakDays: number;
@@ -845,6 +893,7 @@ function collectMemberBadgeStats(
       linkedInPoints: 0,
       naukriPoints: 0,
       shinePoints: 0,
+      refJoinCount: 0,
       reviewCount: 0,
       allRounderStages: 0,
       streakDays: 0,
@@ -896,6 +945,9 @@ function collectMemberBadgeStats(
     if (isShinePlacement(entry.metricName, entry.metricId, entry.totalPoints)) {
       bucket.shinePoints = roundPts(bucket.shinePoints + entry.totalPoints);
     }
+    if (isRefPlacement(entry.metricName, entry.metricId, entry.totalPoints)) {
+      bucket.refJoinCount = roundPts(bucket.refJoinCount + qty);
+    }
     if (isGoogleReview(entry.metricName, entry.metricId, entry.totalPoints)) {
       bucket.reviewCount = roundPts(bucket.reviewCount + qty);
     }
@@ -928,12 +980,16 @@ function getBadgeMetricValue(badgeId: BadgeId, s: MemberBadgeStats): number {
       return s.placementCount;
     case 'interview_pro':
       return s.interviewCount;
+    case 'offer_leader':
+      return s.offerCount;
     case 'linkedin_pro':
       return s.linkedInPoints;
     case 'naukri_specialist':
       return s.naukriPoints;
     case 'shine_specialist':
       return s.shinePoints;
+    case 'ref_champion':
+      return s.refJoinCount;
     case 'review_star':
       return s.reviewCount;
     case 'consistency_champ':
@@ -955,10 +1011,14 @@ function formatBadgeValue(badgeId: BadgeId, value: number): string {
       return `${value} ${value === 1 ? 'placement' : 'placements'}`;
     case 'interview_pro':
       return `${value} ${value === 1 ? 'interview' : 'interviews'}`;
+    case 'offer_leader':
+      return `${value} ${value === 1 ? 'offer' : 'offers'}`;
     case 'linkedin_pro':
     case 'naukri_specialist':
     case 'shine_specialist':
       return `+${formatAbsPts(value)} pts`;
+    case 'ref_champion':
+      return `${value} ${value === 1 ? 'Ref join' : 'Ref joins'}`;
     case 'review_star':
       return `${value} ${value === 1 ? 'review' : 'reviews'}`;
     case 'consistency_champ':
@@ -980,12 +1040,16 @@ function buildBadgeReason(badgeId: BadgeId, s: MemberBadgeStats): string {
       return `Most placements this month (${s.placementCount})`;
     case 'interview_pro':
       return `Most interviews appeared (${s.interviewCount})`;
+    case 'offer_leader':
+      return `Most offers released (${s.offerCount})`;
     case 'linkedin_pro':
       return `Top LinkedIn points (+${formatAbsPts(s.linkedInPoints)} pts)`;
     case 'naukri_specialist':
       return `Top Naukri points (+${formatAbsPts(s.naukriPoints)} pts)`;
     case 'shine_specialist':
       return `Top Shine points (+${formatAbsPts(s.shinePoints)} pts)`;
+    case 'ref_champion':
+      return `Most Joined from Ref (${s.refJoinCount})`;
     case 'review_star':
       return `Most Google Reviews (${s.reviewCount})`;
     case 'consistency_champ':
@@ -2271,9 +2335,13 @@ export function computeNextBadgeHints(
             ? '1 more review wins it'
             : catalog.id === 'interview_pro'
               ? '1 more interview wins it'
-              : catalog.id === 'top_closer' || catalog.id === 'speedy_closer'
-                ? '1 more placement wins it'
-                : 'Next positive log wins it';
+              : catalog.id === 'offer_leader'
+                ? '1 more offer wins it'
+                : catalog.id === 'ref_champion'
+                  ? '1 more Ref join wins it'
+                  : catalog.id === 'top_closer' || catalog.id === 'speedy_closer'
+                    ? '1 more placement wins it'
+                    : 'Next positive log wins it';
       scored.push({
         badgeId: catalog.id,
         label: catalog.label,
@@ -2307,6 +2375,18 @@ export function computeNextBadgeHints(
         status === 'open'
           ? 'Log 1 Interview Appeared'
           : `${diff} more ${diff === 1 ? 'interview' : 'interviews'} to lead`;
+    } else if (catalog.id === 'offer_leader') {
+      const diff = Math.max(1, Math.floor(targetVal - myVal) + (status === 'open' ? 0 : 1));
+      actionText =
+        status === 'open'
+          ? 'Log 1 Offer Released'
+          : `${diff} more ${diff === 1 ? 'offer' : 'offers'} to lead`;
+    } else if (catalog.id === 'ref_champion') {
+      const diff = Math.max(1, Math.floor(targetVal - myVal) + (status === 'open' ? 0 : 1));
+      actionText =
+        status === 'open'
+          ? '1st Ref join claims it'
+          : `${diff} more Ref ${diff === 1 ? 'join' : 'joins'} to lead`;
     } else if (catalog.id === 'consistency_champ') {
       const needed =
         status === 'open'
@@ -2434,12 +2514,16 @@ function buildBadgeTriggerText(
         return isPlacementMetric(item.metricName, item.metricId, pts);
       case 'interview_pro':
         return isInterviewAppeared(item.metricName, item.metricId, pts);
+      case 'offer_leader':
+        return isOfferReleased(item.metricName, item.metricId, pts);
       case 'linkedin_pro':
         return isLinkedInPlacement(item.metricName, item.metricId, pts);
       case 'naukri_specialist':
         return isNaukriPlacement(item.metricName, item.metricId, pts);
       case 'shine_specialist':
         return isShinePlacement(item.metricName, item.metricId, pts);
+      case 'ref_champion':
+        return isRefPlacement(item.metricName, item.metricId, pts);
       case 'review_star':
         return isGoogleReview(item.metricName, item.metricId, pts);
       case 'all_rounder':

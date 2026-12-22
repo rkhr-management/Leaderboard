@@ -15,6 +15,10 @@ const BADGE_META: Record<BadgeId, BadgeMeta> = {
     bgClass: 'bg-indigo-50',
     borderClass: 'border-indigo-200',
   },
+  offer_leader: {
+    bgClass: 'bg-pink-50',
+    borderClass: 'border-pink-200',
+  },
   linkedin_pro: {
     bgClass: 'bg-blue-50',
     borderClass: 'border-blue-200',
@@ -26,6 +30,10 @@ const BADGE_META: Record<BadgeId, BadgeMeta> = {
   shine_specialist: {
     bgClass: 'bg-orange-50',
     borderClass: 'border-orange-200',
+  },
+  ref_champion: {
+    bgClass: 'bg-violet-50',
+    borderClass: 'border-violet-200',
   },
   review_star: {
     bgClass: 'bg-amber-50',
@@ -54,7 +62,7 @@ const BADGE_META: Record<BadgeId, BadgeMeta> = {
 };
 
 /**
- * Bespoke flat-vector enamel medallion SVG for each of the 10 badges.
+ * Bespoke flat-vector enamel medallion SVG for each badge.
  * Crisp both inline on the live leaderboard (18–24px) and at showcase size (56–64px),
  * with monochrome slate muted state when unclaimed.
  */
@@ -87,6 +95,14 @@ export const BadgeMedallion: React.FC<{
       fg: '#3730A3',
       accent: '#6366F1',
     },
+    offer_leader: {
+      ring: '#BE185D',
+      rim: '#FBCFE8',
+      bgTop: '#FDF2F8',
+      bgBot: '#FCE7F3',
+      fg: '#9D174D',
+      accent: '#EC4899',
+    },
     linkedin_pro: {
       ring: '#1D4ED8',
       rim: '#BFDBFE',
@@ -110,6 +126,14 @@ export const BadgeMedallion: React.FC<{
       bgBot: '#FFEDD5',
       fg: '#C2410C',
       accent: '#F59E0B',
+    },
+    ref_champion: {
+      ring: '#7C3AED',
+      rim: '#DDD6FE',
+      bgTop: '#F5F3FF',
+      bgBot: '#EDE9FE',
+      fg: '#5B21B6',
+      accent: '#8B5CF6',
     },
     review_star: {
       ring: '#B45309',
@@ -243,6 +267,31 @@ export const BadgeMedallion: React.FC<{
         </g>
       )}
 
+      {badgeId === 'offer_leader' && (
+        <g>
+          {/* Signed offer letter document with folded corner + wax seal check */}
+          <path
+            d="M21 16h15l8 8v23a2 2 0 0 1-2 2H21a2 2 0 0 1-2-2V18a2 2 0 0 1 2-2z"
+            fill={p.fg}
+          />
+          <path d="M36 16v8h8l-8-8z" fill={p.rim} />
+          <path
+            d="M24 27h14M24 32.5h10M24 38h7.5"
+            stroke={p.bgTop}
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+          <circle cx="40.5" cy="40.5" r="7" fill={p.accent} stroke={p.bgTop} strokeWidth="1.6" />
+          <path
+            d="M37.4 40.6l2.1 2.1 4.1-4.1"
+            stroke={p.bgTop}
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
+      )}
+
       {badgeId === 'linkedin_pro' && (
         <g>
           <circle cx="32" cy="32" r="16.5" stroke={p.accent} strokeWidth="2" strokeDasharray="4 3" />
@@ -278,6 +327,31 @@ export const BadgeMedallion: React.FC<{
           />
           <circle cx="32" cy="32" r="9.5" fill={p.fg} />
           <circle cx="32" cy="32" r="4.8" fill={p.rim} />
+        </g>
+      )}
+
+      {badgeId === 'ref_champion' && (
+        <g>
+          {/* Referral network link: referrer connecting two joined nodes */}
+          <path
+            d="M21.5 39L32 21.5L42.5 39M21.5 39H42.5"
+            stroke={p.accent}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="32" cy="21" r="6" fill={p.fg} />
+          <circle cx="32" cy="21" r="2.6" fill={p.rim} />
+          <circle cx="21" cy="39.5" r="5.5" fill={p.fg} />
+          <circle cx="21" cy="39.5" r="2.3" fill={p.bgTop} />
+          <circle cx="43" cy="39.5" r="5.5" fill={p.accent} />
+          <path
+            d="M40.7 39.6l1.5 1.5 3-3"
+            stroke={p.bgTop}
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </g>
       )}
 
