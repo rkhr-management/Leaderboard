@@ -478,22 +478,33 @@ export const BadgeMedallion: React.FC<{
 export const InlineBadgeIcons: React.FC<{
   badges?: EarnedBadge[];
   size?: 'sm' | 'md';
-}> = ({ badges, size = 'sm' }) => {
+  highlightBadgeIds?: Set<BadgeId>;
+  highlightVariant?: 'amber' | 'emerald';
+  highlightKey?: string;
+}> = ({ badges, size = 'sm', highlightBadgeIds, highlightVariant = 'amber', highlightKey }) => {
   if (!badges || badges.length === 0) return null;
   const px = size === 'md' ? 24 : 20;
 
   return (
     <span className="inline-flex items-center gap-1 shrink-0 flex-wrap" aria-label="Earned badges">
-      {badges.map((badge) => (
-        <span
-          key={badge.id}
-          title={`${badge.label} · ${badge.reason}`}
-          aria-label={`${badge.label}: ${badge.reason}`}
-          className="inline-flex items-center justify-center shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-115 hover:-translate-y-0.5 hover:-rotate-3"
-        >
-          <BadgeMedallion badgeId={badge.id} size={px} />
-        </span>
-      ))}
+      {badges.map((badge) => {
+        const isHighlighted = Boolean(highlightBadgeIds?.has(badge.id));
+        const animClass = isHighlighted
+          ? highlightVariant === 'emerald'
+            ? 'rk-badge-handover-emerald'
+            : 'rk-badge-handover-amber'
+          : '';
+        return (
+          <span
+            key={isHighlighted && highlightKey ? `${badge.id}-${highlightKey}` : badge.id}
+            title={`${badge.label} · ${badge.reason}`}
+            aria-label={`${badge.label}: ${badge.reason}`}
+            className={`inline-flex items-center justify-center shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-115 hover:-translate-y-0.5 hover:-rotate-3 ${animClass}`}
+          >
+            <BadgeMedallion badgeId={badge.id} size={px} />
+          </span>
+        );
+      })}
     </span>
   );
 };

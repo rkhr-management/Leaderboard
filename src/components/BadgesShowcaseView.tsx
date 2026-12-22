@@ -249,7 +249,7 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
 
             return (
               <button
-                key={`${filter}-${catalog.id}`}
+                key={catalog.id}
                 type="button"
                 onClick={() => setSelectedBadgeId(catalog.id)}
                 style={{ ['--rk-delay' as string]: `${Math.min(idx * 35, 210)}ms` }}
@@ -298,15 +298,16 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
                         {personalHint}
                       </p>
                       {item.currentUserProgressRatio !== null && (
-                        <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
+                        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                           <div
-                            className={`h-full rk-bar-grow ${
+                            className={`h-full w-full rk-bar-race ${
                               isHeldByCurrentUser ? 'bg-emerald-600' : 'bg-[#0F2942]'
                             }`}
                             style={{
-                              width: `${Math.round(
-                                Math.max(0, Math.min(1, item.currentUserProgressRatio)) * 100
-                              )}%`,
+                              transform: `scaleX(${Math.max(
+                                0,
+                                Math.min(1, item.currentUserProgressRatio)
+                              )})`,
                             }}
                           />
                         </div>
@@ -475,47 +476,70 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                  {inspectedItem.topContenders.map((contender, idx) => {
-                    const isSelf = Boolean(
-                      currentMemberId && contender.memberId === currentMemberId
+                  {(() => {
+                    const maxVal = Math.max(
+                      ...inspectedItem.topContenders.map((c) => c.value),
+                      inspectedItem.catalog.minValue || 1,
+                      1
                     );
-                    return (
-                      <div
-                        key={contender.memberId}
-                        className={`px-3 py-2.5 flex items-center justify-between gap-3 ${
-                          isSelf ? 'bg-slate-50' : 'bg-white'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="font-mono tabular-nums text-xs font-bold text-slate-400 w-5 shrink-0">
-                            #{idx + 1}
-                          </span>
-                          <span
-                            className="w-7 h-7 rounded-md flex items-center justify-center text-[11px] font-bold text-white shrink-0"
-                            style={{ backgroundColor: contender.avatarColor }}
-                          >
-                            {getInitials(contender.memberName)}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 truncate">
-                              {contender.memberName}
-                              {isSelf && (
-                                <span className="text-[#C81E1E] font-medium"> · You</span>
-                              )}
-                            </p>
-                            {contender.detail && (
-                              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                                {contender.detail}
-                              </p>
-                            )}
+                    return inspectedItem.topContenders.map((contender, idx) => {
+                      const isSelf = Boolean(
+                        currentMemberId && contender.memberId === currentMemberId
+                      );
+                      const isLeader = idx === 0 && inspectedItem.status === 'claimed';
+                      const barRatio = Math.max(0.04, Math.min(1, contender.value / maxVal));
+                      return (
+                        <div
+                          key={contender.memberId}
+                          className={`px-3 py-2.5 space-y-1.5 ${
+                            isSelf ? 'bg-slate-50' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="font-mono tabular-nums text-xs font-bold text-slate-400 w-5 shrink-0">
+                                #{idx + 1}
+                              </span>
+                              <span
+                                className="w-7 h-7 rounded-md flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+                                style={{ backgroundColor: contender.avatarColor }}
+                              >
+                                {getInitials(contender.memberName)}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-900 truncate">
+                                  {contender.memberName}
+                                  {isSelf && (
+                                    <span className="text-[#C81E1E] font-medium"> · You</span>
+                                  )}
+                                </p>
+                                {contender.detail && (
+                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                    {contender.detail}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <span className="text-xs font-bold font-mono tabular-nums text-slate-900 shrink-0">
+                              {contender.formattedValue}
+                            </span>
+                          </div>
+                          <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden ml-7 max-w-[calc(100%-1.75rem)]">
+                            <div
+                              className={`h-full w-full rk-bar-race ${
+                                isLeader
+                                  ? 'bg-emerald-600'
+                                  : idx === 0
+                                    ? 'bg-amber-500'
+                                    : 'bg-[#0F2942]/75'
+                              }`}
+                              style={{ transform: `scaleX(${barRatio})` }}
+                            />
                           </div>
                         </div>
-                        <span className="text-xs font-bold font-mono tabular-nums text-slate-900 shrink-0">
-                          {contender.formattedValue}
-                        </span>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
                 </div>
               )}
 

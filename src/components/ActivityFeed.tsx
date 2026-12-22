@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Lock, Pencil, Search, Trash2 } from 'lucide-react';
 import { BoardMember, ScoreEntry } from '../types';
 import {
@@ -68,6 +68,21 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [exitingIds, setExitingIds] = useState<Set<string>>(() => new Set());
+  const [enteringIds, setEnteringIds] = useState<Set<string>>(() => new Set());
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const hydratedScopeRef = useRef<string | null>(null);
+  const enterTimerRef = useRef<number | null>(null);
+  const exitTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (enterTimerRef.current !== null) window.clearTimeout(enterTimerRef.current);
+      exitTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
 
   const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
   const isViewingCurrentMonth = selectedMonth === currentMonthKey;
@@ -139,10 +154,80 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
     return groups;
   }, [filtered]);
 
+  const scopeKey = `${selectedMonth}|${isAdmin ? 'admin' : currentAccountId ?? 'anon'}`;
+
+  // Track seen entry IDs silently on initial load / month switch;
+  // animate only genuine new entries arriving afterward.
+  useEffect(() => {
+    const currentIds = filtered.map((e) => e.id);
+    if (hydratedScopeRef.current !== scopeKey) {
+      hydratedScopeRef.current = scopeKey;
+      seenIdsRef.current = new Set(currentIds);
+      setEnteringIds(new Set());
+      setExitingIds(new Set());
+      setDeleteError(null);
+      return;
+    }
+
+    const added: string[] = [];
+    for (const id of currentIds) {
+      if (!seenIdsRef.current.has(id)) {
+        seenIdsRef.current.add(id);
+        added.push(id);
+      }
+    }
+
+    if (added.length > 0) {
+      setEnteringIds((prev) => {
+        const next = new Set(prev);
+        added.forEach((id) => next.add(id));
+        return next;
+      });
+      if (enterTimerRef.current !== null) {
+        window.clearTimeout(enterTimerRef.current);
+      }
+      enterTimerRef.current = window.setTimeout(() => {
+        enterTimerRef.current = null;
+        setEnteringIds(new Set());
+      }, 360);
+    }
+  }, [filtered, scopeKey]);
+
   const handleDelete = async (entryId: string) => {
+    setDeleteError(null);
     setDeletingId(entryId);
+    setExitingIds((prev) => {
+      const next = new Set(prev);
+      next.add(entryId);
+      return next;
+    });
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (!prefersReduced) {
+      await new Promise<void>((resolve) => {
+        const t = window.setTimeout(resolve, 220);
+        exitTimersRef.current.push(t);
+      });
+    }
+
     try {
       await onDeleteEntry(entryId);
+      setExitingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(entryId);
+        return next;
+      });
+    } catch (err) {
+      // Roll back the collapse smoothly so failed deletes never vanish silently
+      setExitingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(entryId);
+        return next;
+      });
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete entry.');
     } finally {
       setDeletingId(null);
     }
@@ -244,6 +329,15 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
         </p>
       )}
 
+      {deleteError && (
+        <div
+          role="alert"
+          className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800"
+        >
+          {deleteError}
+        </div>
+      )}
+
       {!isAdmin && !currentAccountId ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 sm:p-12 text-center space-y-3">
           <Lock className="w-8 h-8 text-slate-300 mx-auto" />
@@ -290,147 +384,172 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
 
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 {/* Mobile Activity Cards */}
-                <div className="sm:hidden divide-y divide-slate-100">
-                  {group.items.map((entry) => {
+                <div className="sm:hidden">
+                  {group.items.map((entry, idx) => {
                     const { exactTime } = formatDateTime(entry);
                     const canEdit = canModifyEntry(entry);
+                    const isExiting = exitingIds.has(entry.id);
+                    const isEntering = enteringIds.has(entry.id);
                     return (
-                      <div key={entry.id} className="p-3.5 space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">
-                              {entry.memberName}
-                            </p>
-                            <p className="text-xs font-medium text-slate-700 truncate">
-                              {entry.metricName}
-                            </p>
-                          </div>
-                          <span
-                            className={`font-mono tabular-nums text-sm font-bold shrink-0 ${
-                              entry.totalPoints >= 0 ? 'text-emerald-700' : 'text-red-700'
-                            }`}
-                          >
-                            {formatPoints(entry.totalPoints)} pts
-                          </span>
-                        </div>
-
-                        {entry.note && (
-                          <p className="text-xs text-slate-600 break-words">{entry.note}</p>
-                        )}
-
-                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">
-                          <span className="truncate font-mono tabular-nums">
-                            {entry.basePoints} × {entry.multiplier}x · {exactTime} · by{' '}
-                            {entry.submittedByName}
-                          </span>
-                          {canEdit && (
-                            <div className="inline-flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                aria-label="Edit score entry"
-                                onClick={() => onEditEntry(entry)}
-                                className="p-2 text-slate-500 hover:text-[#0F2942] bg-slate-50 rounded-md"
+                      <div
+                        key={entry.id}
+                        data-exiting={isExiting ? 'true' : 'false'}
+                        className={`rk-feed-collapse ${isEntering ? 'rk-feed-enter' : ''}`}
+                      >
+                        <div className="rk-feed-collapse-inner">
+                          <div className={`p-3.5 space-y-1.5 ${idx > 0 ? 'border-t border-slate-100' : ''}`}>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-slate-900 truncate">
+                                  {entry.memberName}
+                                </p>
+                                <p className="text-xs font-medium text-slate-700 truncate">
+                                  {entry.metricName}
+                                </p>
+                              </div>
+                              <span
+                                className={`font-mono tabular-nums text-sm font-bold shrink-0 ${
+                                  entry.totalPoints >= 0 ? 'text-emerald-700' : 'text-red-700'
+                                }`}
                               >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="Delete score entry"
-                                disabled={deletingId === entry.id}
-                                onClick={() => handleDelete(entry.id)}
-                                className="p-2 text-slate-500 hover:text-red-700 bg-slate-50 rounded-md disabled:opacity-50"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                                {formatPoints(entry.totalPoints)} pts
+                              </span>
                             </div>
-                          )}
+
+                            {entry.note && (
+                              <p className="text-xs text-slate-600 break-words">{entry.note}</p>
+                            )}
+
+                            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">
+                              <span className="truncate font-mono tabular-nums">
+                                {entry.basePoints} × {entry.multiplier}x · {exactTime} · by{' '}
+                                {entry.submittedByName}
+                              </span>
+                              {canEdit && (
+                                <div className="inline-flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    aria-label="Edit score entry"
+                                    disabled={isExiting}
+                                    onClick={() => onEditEntry(entry)}
+                                    className="p-2 text-slate-500 hover:text-[#0F2942] bg-slate-50 rounded-md disabled:opacity-50"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Delete score entry"
+                                    disabled={deletingId === entry.id || isExiting}
+                                    onClick={() => handleDelete(entry.id)}
+                                    className="p-2 text-slate-500 hover:text-red-700 bg-slate-50 rounded-md disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Desktop Activity Table */}
+                {/* Desktop Activity Table (grid-backed so delete collapses smoothly at 60fps) */}
                 <div className="hidden sm:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                        <th className="py-2.5 pl-5 pr-3">Teammate</th>
-                        <th className="py-2.5 px-3">Category &amp; Note</th>
-                        <th className="py-2.5 px-3 hidden md:table-cell">Calculation</th>
-                        <th className="py-2.5 px-3 text-right">Points</th>
-                        <th className="py-2.5 px-3 hidden sm:table-cell">Logged By</th>
-                        <th className="py-2.5 pl-3 pr-5 text-right w-36">Updated At</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm">
-                      {group.items.map((entry) => {
+                  <div className="min-w-[600px]">
+                    <div className="grid grid-cols-[minmax(112px,1.1fr)_minmax(160px,2fr)_72px_minmax(96px,1fr)_136px] md:grid-cols-[minmax(120px,1.1fr)_minmax(180px,2fr)_88px_72px_minmax(100px,1fr)_144px] items-center border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                      <div className="py-2.5 pl-5 pr-3">Teammate</div>
+                      <div className="py-2.5 px-3">Category &amp; Note</div>
+                      <div className="py-2.5 px-3 hidden md:block">Calculation</div>
+                      <div className="py-2.5 px-3 text-right">Points</div>
+                      <div className="py-2.5 px-3">Logged By</div>
+                      <div className="py-2.5 pl-3 pr-5 text-right">Updated At</div>
+                    </div>
+
+                    <div className="text-sm">
+                      {group.items.map((entry, idx) => {
                         const { exactTime } = formatDateTime(entry);
                         const canEdit = canModifyEntry(entry);
+                        const isExiting = exitingIds.has(entry.id);
+                        const isEntering = enteringIds.has(entry.id);
                         return (
-                          <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
-                            <td className="py-2.5 pl-5 pr-3 font-medium text-slate-900 whitespace-nowrap">
-                              {entry.memberName}
-                            </td>
-                            <td className="py-2.5 px-3 max-w-xs">
-                              <p className="font-medium text-slate-800 truncate">
-                                {entry.metricName}
-                              </p>
-                              <p className="text-[11px] font-mono tabular-nums text-slate-400 md:hidden mt-0.5">
-                                {entry.basePoints} × {entry.multiplier}x
-                              </p>
-                              {entry.note && (
-                                <p className="text-xs text-slate-500 truncate mt-0.5">
-                                  {entry.note}
-                                </p>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono tabular-nums text-xs text-slate-500 hidden md:table-cell whitespace-nowrap">
-                              {entry.basePoints} × {entry.multiplier}x
-                            </td>
-                            <td
-                              className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                                entry.totalPoints >= 0 ? 'text-emerald-700' : 'text-red-700'
-                              }`}
-                            >
-                              {formatPoints(entry.totalPoints)}
-                            </td>
-                            <td className="py-2.5 px-3 text-xs text-slate-600 hidden sm:table-cell whitespace-nowrap">
-                              {entry.submittedByName}
-                            </td>
-                            <td className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center justify-end gap-1.5">
-                                <span className="text-xs font-mono tabular-nums text-slate-500 mr-1">
-                                  {exactTime}
-                                </span>
-                                {canEdit && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      aria-label="Edit score entry"
-                                      onClick={() => onEditEntry(entry)}
-                                      className="p-1.5 text-slate-400 hover:text-[#0F2942] rounded transition-colors"
-                                    >
-                                      <Pencil className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label="Delete score entry"
-                                      disabled={deletingId === entry.id}
-                                      onClick={() => handleDelete(entry.id)}
-                                      className="p-1.5 text-slate-400 hover:text-red-700 rounded transition-colors disabled:opacity-50"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </>
-                                )}
+                          <div
+                            key={entry.id}
+                            data-exiting={isExiting ? 'true' : 'false'}
+                            className={`rk-feed-collapse ${isEntering ? 'rk-feed-enter' : ''}`}
+                          >
+                            <div className="rk-feed-collapse-inner">
+                              <div
+                                className={`grid grid-cols-[minmax(112px,1.1fr)_minmax(160px,2fr)_72px_minmax(96px,1fr)_136px] md:grid-cols-[minmax(120px,1.1fr)_minmax(180px,2fr)_88px_72px_minmax(100px,1fr)_144px] items-center hover:bg-slate-50/70 transition-colors ${
+                                  idx > 0 ? 'border-t border-slate-100' : ''
+                                }`}
+                              >
+                                <div className="py-2.5 pl-5 pr-3 font-medium text-slate-900 truncate">
+                                  {entry.memberName}
+                                </div>
+                                <div className="py-2.5 px-3 min-w-0">
+                                  <p className="font-medium text-slate-800 truncate">
+                                    {entry.metricName}
+                                  </p>
+                                  <p className="text-[11px] font-mono tabular-nums text-slate-400 md:hidden mt-0.5">
+                                    {entry.basePoints} × {entry.multiplier}x
+                                  </p>
+                                  {entry.note && (
+                                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                                      {entry.note}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="py-2.5 px-3 font-mono tabular-nums text-xs text-slate-500 hidden md:block whitespace-nowrap">
+                                  {entry.basePoints} × {entry.multiplier}x
+                                </div>
+                                <div
+                                  className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                                    entry.totalPoints >= 0 ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {formatPoints(entry.totalPoints)}
+                                </div>
+                                <div className="py-2.5 px-3 text-xs text-slate-600 truncate">
+                                  {entry.submittedByName}
+                                </div>
+                                <div className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    <span className="text-xs font-mono tabular-nums text-slate-500 mr-1">
+                                      {exactTime}
+                                    </span>
+                                    {canEdit && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          aria-label="Edit score entry"
+                                          disabled={isExiting}
+                                          onClick={() => onEditEntry(entry)}
+                                          className="p-1.5 text-slate-400 hover:text-[#0F2942] rounded transition-colors disabled:opacity-50"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label="Delete score entry"
+                                          disabled={deletingId === entry.id || isExiting}
+                                          onClick={() => handleDelete(entry.id)}
+                                          className="p-1.5 text-slate-400 hover:text-red-700 rounded transition-colors disabled:opacity-50"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                            </td>
-                          </tr>
+                            </div>
+                          </div>
                         );
                       })}
-                    </tbody>
-                  </table>
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>

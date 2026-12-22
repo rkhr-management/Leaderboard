@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Award,
@@ -135,6 +135,52 @@ function MainApp() {
   const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
   const [activeReplay, setActiveReplay] = useState<ScoreReplayPayload | null>(null);
   const confettiTimerRef = useRef<number | null>(null);
+  const desktopNavRef = useRef<HTMLElement | null>(null);
+  const navButtonRefs = useRef<Map<ActiveTab, HTMLButtonElement>>(new Map());
+  const [navIndicator, setNavIndicator] = useState<{ x: number; width: number; ready: boolean }>({
+    x: 0,
+    width: 0,
+    ready: false,
+  });
+
+  const measureNavIndicator = useCallback(() => {
+    const navEl = desktopNavRef.current;
+    const btnEl = navButtonRefs.current.get(activeTab);
+    if (!navEl || !btnEl || navEl.offsetParent === null) return;
+    const navRect = navEl.getBoundingClientRect();
+    const btnRect = btnEl.getBoundingClientRect();
+    const x = Math.round(btnRect.left - navRect.left);
+    const width = Math.round(btnRect.width);
+    setNavIndicator((prev) =>
+      prev.x === x && prev.width === width && prev.ready
+        ? prev
+        : { x, width, ready: prev.width > 0 || prev.ready }
+    );
+  }, [activeTab]);
+
+  useLayoutEffect(() => {
+    measureNavIndicator();
+    // Enable transitions right after first paint measurement settles
+    const raf = window.requestAnimationFrame(() => {
+      setNavIndicator((prev) => (prev.ready || prev.width === 0 ? prev : { ...prev, ready: true }));
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [measureNavIndicator, isAdmin]);
+
+  useEffect(() => {
+    const navEl = desktopNavRef.current;
+    const onResize = () => measureNavIndicator();
+    window.addEventListener('resize', onResize);
+    let ro: ResizeObserver | null = null;
+    if (navEl && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(onResize);
+      ro.observe(navEl);
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      ro?.disconnect();
+    };
+  }, [measureNavIndicator]);
 
   const handleCelebrationComplete = useCallback((id: string) => {
     setCelebrationEvent((prev) => (prev && prev.id === id ? null : prev));
@@ -627,8 +673,9 @@ function MainApp() {
 
           {/* Zone 2: Clean Single-Line Navigation */}
           <nav
+            ref={desktopNavRef}
             aria-label="Main navigation"
-            className="hidden md:flex items-center gap-4 lg:gap-5 shrink-0"
+            className="hidden md:flex relative items-center gap-4 lg:gap-5 shrink-0 h-full"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -636,12 +683,14 @@ function MainApp() {
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    if (el) navButtonRefs.current.set(item.id, el);
+                    else navButtonRefs.current.delete(item.id);
+                  }}
                   type="button"
                   onClick={() => handleNavigateTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 py-5 text-xs lg:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'border-[#C81E1E] text-[#0F2942]'
-                      : 'border-transparent text-slate-500 hover:text-[#0F2942]'
+                  className={`inline-flex items-center gap-1.5 h-full text-xs lg:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-[#0F2942]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0" />
@@ -649,6 +698,17 @@ function MainApp() {
                 </button>
               );
             })}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-px bg-[#C81E1E] rk-nav-indicator"
+              style={{
+                opacity: navIndicator.width > 0 ? 1 : 0,
+                transform: `translate3d(${navIndicator.x}px, 0, 0) scaleX(${navIndicator.width})`,
+                transition: navIndicator.ready
+                  ? 'transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease-out'
+                  : 'none',
+              }}
+            />
           </nav>
 
           {/* Zone 3: Share, Account, and Score CTA */}

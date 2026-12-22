@@ -2459,6 +2459,7 @@ export interface EarnedBadgeReveal {
   isMilestone: boolean;
   earnedReason: string;
   triggeredByLabel: string;
+  previousHolderName?: string;
 }
 
 export interface ScoreReplaySnapshot {
@@ -2482,6 +2483,7 @@ export interface ScoreReplayPayload {
   isDeduction: boolean;
   hasPlacement: boolean;
   crossedMilestone: number | null;
+  claimedFirstPlace: boolean;
   loggedSummary: string;
   newlyEarnedBadges: EarnedBadgeReveal[];
   createdAtMs: number;
@@ -2659,19 +2661,38 @@ export function buildScoreReplayPayload(params: {
   const crossedMilestone =
     deltaPoints > 0 ? detectCrossedMilestone(beforeTarget.totalPoints, afterTarget.totalPoints) : null;
 
+  const beforeLeaderByBadge: Partial<Record<BadgeId, { memberId: string; memberName: string }>> = {};
+  for (const m of params.members) {
+    for (const b of beforeBadgesMap[m.id] ?? []) {
+      const cat = BADGE_CATALOG_MAP[b.id];
+      if (cat && !cat.isMilestone) {
+        beforeLeaderByBadge[b.id] = { memberId: m.id, memberName: m.name };
+      }
+    }
+  }
+
+  const claimedFirstPlace = !isDeduction && afterTarget.rank === 1 && rankDelta > 0;
+
   const newlyEarnedBadges: EarnedBadgeReveal[] = isDeduction
     ? []
     : (afterBadgesMap[params.memberId] ?? [])
         .filter((badge) => !beforeBadgeIds.has(badge.id))
         .map((badge) => {
           const catalog = BADGE_CATALOG_MAP[badge.id];
+          const isMilestone = Boolean(catalog?.isMilestone);
+          const prevHolder = !isMilestone ? beforeLeaderByBadge[badge.id] : undefined;
+          const previousHolderName =
+            prevHolder && prevHolder.memberId !== params.memberId
+              ? prevHolder.memberName
+              : undefined;
           return {
             id: badge.id,
             label: badge.label,
             categoryLabel: catalog?.categoryLabel || 'Achievement',
-            isMilestone: Boolean(catalog?.isMilestone),
+            isMilestone,
             earnedReason: badge.reason,
             triggeredByLabel: buildBadgeTriggerText(badge.id, params.items, afterTargetStats),
+            previousHolderName,
           };
         });
 
@@ -2707,6 +2728,7 @@ export function buildScoreReplayPayload(params: {
     isDeduction,
     hasPlacement,
     crossedMilestone,
+    claimedFirstPlace,
     loggedSummary,
     newlyEarnedBadges,
     createdAtMs: nowMs,

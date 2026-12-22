@@ -9,7 +9,6 @@ import {
   Clock,
   Crown,
   Flame,
-  Medal,
   Pencil,
   Plus,
   Search,
@@ -39,6 +38,7 @@ import {
   toMonthKey,
 } from '../utils/dateUtils';
 import {
+  BadgeId,
   buildStandupSummaryText,
   computeBadgesByMember,
   computeRisingStar,
@@ -123,9 +123,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const [standupCopied, setStandupCopied] = useState<'idle' | 'copied' | 'error'>('idle');
 
   const [replayPhase, setReplayPhase] = useState<'holding' | 'counting' | 'sliding' | 'settled' | null>(null);
+  const podiumSectionRef = useRef<HTMLElement | null>(null);
   const rankingsSectionRef = useRef<HTMLDivElement | null>(null);
+  const podiumWinnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const desktopRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
   const mobileCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const podiumFirstRectsRef = useRef<Map<string, { left: number; top: number }>>(new Map());
   const desktopFirstRectsRef = useRef<Map<string, number>>(new Map());
   const mobileFirstRectsRef = useRef<Map<string, number>>(new Map());
   const flipCleanupTimersRef = useRef<number[]>([]);
@@ -134,6 +137,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const clearInlineFlipStyles = useCallback(() => {
     flipCleanupTimersRef.current.forEach((id) => window.clearTimeout(id));
     flipCleanupTimersRef.current = [];
+    podiumWinnerRefs.current.forEach((el) => {
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.position = '';
+      el.style.zIndex = '';
+    });
     desktopRowRefs.current.forEach((el) => {
       el.style.transition = '';
       el.style.transform = '';
@@ -149,6 +158,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   }, []);
 
   const captureFirstRects = useCallback(() => {
+    const pMap = new Map<string, { left: number; top: number }>();
+    podiumWinnerRefs.current.forEach((el, id) => {
+      if (el.offsetParent !== null) {
+        const rect = el.getBoundingClientRect();
+        pMap.set(id, { left: rect.left, top: rect.top });
+      }
+    });
+    podiumFirstRectsRef.current = pMap;
+
     const dMap = new Map<string, number>();
     desktopRowRefs.current.forEach((el, id) => {
       if (el.offsetParent !== null) {
@@ -194,6 +212,35 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     () => computeRisingStar(members, entries),
     [members, entries]
   );
+
+  const risingStarKey =
+    risingStar.member?.memberId ??
+    (risingStar.tiedNames.length > 0 ? `tied-${risingStar.tiedNames.join(',')}` : 'open');
+  const [risingStarSwap, setRisingStarSwap] = useState<{
+    key: string;
+    calm: boolean;
+    seq: number;
+  }>({
+    key: risingStarKey,
+    calm: false,
+    seq: 0,
+  });
+  const prevRisingStarKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (prevRisingStarKeyRef.current === null) {
+      prevRisingStarKeyRef.current = risingStarKey;
+      return;
+    }
+    if (prevRisingStarKeyRef.current !== risingStarKey) {
+      prevRisingStarKeyRef.current = risingStarKey;
+      setRisingStarSwap((prev) => ({
+        key: risingStarKey,
+        calm: Boolean(activeReplay?.isDeduction),
+        seq: prev.seq + 1,
+      }));
+    }
+  }, [activeReplay?.isDeduction, risingStarKey]);
 
   const currentMemberIdForDuel = useMemo(() => {
     if (!currentAccountId) return null;
@@ -485,10 +532,16 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
     setReplayPhase('holding');
 
-    // Scroll starting slot into view after React commits viewMode/search updates
+    // Scroll starting slot into view after React commits viewMode/search updates.
+    // When a Top 3 podium spot is involved, frame the podium so both winner swap and table stay visible.
+    const involvesPodium = activeReplay.before.rank <= 3 || activeReplay.after.rank <= 3;
     let scrollRaf2 = 0;
     const scrollRaf1 = window.requestAnimationFrame(() => {
       scrollRaf2 = window.requestAnimationFrame(() => {
+        if (involvesPodium && podiumSectionRef.current) {
+          podiumSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
         const desktopEl = desktopRowRefs.current.get(activeReplay.memberId);
         const mobileEl = mobileCardRefs.current.get(activeReplay.memberId);
         const targetEl =
@@ -591,6 +644,51 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       flipCleanupTimersRef.current.push(cleanupTimer);
     };
 
+    const animatePodiumWinners = () => {
+      const moving: Array<{ el: HTMLElement; deltaX: number; deltaY: number; isTarget: boolean }> = [];
+      podiumWinnerRefs.current.forEach((el, id) => {
+        if (el.offsetParent === null) return;
+        const first = podiumFirstRectsRef.current.get(id);
+        if (!first) return;
+        const last = el.getBoundingClientRect();
+        const deltaX = first.left - last.left;
+        const deltaY = first.top - last.top;
+        if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
+        moving.push({ el, deltaX, deltaY, isTarget: id === activeReplay.memberId });
+      });
+
+      if (moving.length === 0) return;
+
+      for (const item of moving) {
+        item.el.style.transition = 'none';
+        item.el.style.transform = `translate3d(${item.deltaX}px, ${item.deltaY}px, 0)`;
+        item.el.style.position = 'relative';
+        item.el.style.zIndex = item.isTarget ? '30' : '15';
+      }
+
+      void moving[0].el.getBoundingClientRect();
+
+      const rafId = window.requestAnimationFrame(() => {
+        for (const item of moving) {
+          item.el.style.transition = `transform ${durationMs}ms ${easing}`;
+          item.el.style.transform = 'translate3d(0, 0, 0)';
+        }
+      });
+
+      const cleanupTimer = window.setTimeout(() => {
+        window.cancelAnimationFrame(rafId);
+        for (const item of moving) {
+          item.el.style.transition = '';
+          item.el.style.transform = '';
+          item.el.style.position = '';
+          item.el.style.zIndex = '';
+        }
+      }, durationMs + 50);
+
+      flipCleanupTimersRef.current.push(cleanupTimer);
+    };
+
+    animatePodiumWinners();
     animateGroup(desktopRowRefs.current, desktopFirstRectsRef.current);
     animateGroup(mobileCardRefs.current, mobileFirstRectsRef.current);
   }, [activeReplay, replayPhase]);
@@ -776,195 +874,320 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     <div className="space-y-5">
       {quickScoreSlot}
 
-      {/* Stepped 1 · 2 · 3 Podium */}
+      {/* Authentic Stepped 2 · 1 · 3 Victory Podium */}
       {!loading && displayTopThree.length > 0 && (
-        <section aria-label="Monthly Top 3 podium" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Crown className="w-4 h-4 text-amber-500 shrink-0" />
+        <section
+          ref={podiumSectionRef}
+          aria-label="Monthly Top 3 podium"
+          className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs scroll-mt-20"
+        >
+          {/* Stage Header */}
+          <div className="px-4 sm:px-6 pt-4 pb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 font-display">
+              <Crown className="w-4 h-4 text-amber-500 fill-amber-400 shrink-0" />
               <span>Top 3 Podium · {formatShortMonthLabel(selectedMonth)}</span>
             </h2>
-            <span className="text-xs text-slate-500">Tap any card for breakdown</span>
+            <span className="text-xs text-slate-500">Tap any winner for breakdown</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 items-end">
-            {displayTopThree.map((item, idx) => {
-              const isFirst = idx === 0;
-              const isSecond = idx === 1;
+          {/* Spotlight Arena */}
+          <div className="relative bg-gradient-to-b from-white via-slate-50/40 to-slate-100/70 pt-5 sm:pt-7">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_50%_28%,rgba(251,191,36,0.14),transparent_60%)]"
+            />
 
-              const orderClass = isFirst
-                ? 'md:order-2'
-                : isSecond
-                  ? 'md:order-1'
-                  : 'md:order-3';
+            <div className="relative grid grid-cols-3 items-end gap-1.5 sm:gap-3 px-2.5 sm:px-6 lg:px-10 max-w-4xl mx-auto">
+              {[
+                { slotIdx: 1, place: 2 },
+                { slotIdx: 0, place: 1 },
+                { slotIdx: 2, place: 3 },
+              ].map(({ slotIdx, place }) => {
+                const item = displayTopThree[slotIdx];
+                const isFirst = place === 1;
+                const isSecond = place === 2;
 
-              const heightClass = isFirst
-                ? 'md:min-h-[254px]'
-                : isSecond
-                  ? 'md:min-h-[220px]'
-                  : 'md:min-h-[196px]';
+                const pillarMinHeight = isFirst
+                  ? 'min-h-[196px] sm:min-h-[244px]'
+                  : isSecond
+                    ? 'min-h-[168px] sm:min-h-[208px]'
+                    : 'min-h-[148px] sm:min-h-[180px]';
 
-              const cardStyle = isFirst
-                ? 'border-amber-300 bg-gradient-to-b from-amber-50/70 via-white to-white shadow-sm'
-                : isSecond
-                  ? 'border-slate-300 bg-white'
-                  : 'border-red-200 bg-gradient-to-b from-red-50/25 via-white to-white';
-
-              const topBarColor = isFirst
-                ? 'bg-amber-400'
-                : isSecond
-                  ? 'bg-[#0F2942]'
-                  : 'bg-[#C81E1E]';
-
-              const badgeStyle = isFirst
-                ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                : isSecond
-                  ? 'bg-[#0F2942] text-white'
-                  : 'bg-[#C81E1E] text-white';
-
-              const RankIcon = isFirst ? Crown : isSecond ? Medal : Award;
-              const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
-              const isTiedWithPrev =
-                idx > 0 && item.totalPoints > 0 && item.totalPoints === displayTopThree[idx - 1].totalPoints;
-              const badgeLabel = isTiedWithPrev ? `Tied #${item.rank}` : rankText;
-
-              const gapFromFirst =
-                idx === 0 || displayTopThree[0].totalPoints <= 0
-                  ? 0
-                  : Math.max(0, Math.round((displayTopThree[0].totalPoints - item.totalPoints) * 100) / 100);
-
-              const topSources = Object.entries(item.categoryTotals)
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 2);
-
-              const staggerDelay = isSecond ? '0ms' : isFirst ? '70ms' : '140ms';
-
-              return (
-                <div
-                  key={item.member.id}
-                  onClick={() => openMemberDrawer(item.member.id)}
-                  style={{ ['--rk-delay' as string]: staggerDelay }}
-                  className={`group border rounded-xl overflow-hidden cursor-pointer hover:border-[#0F2942] rk-card-lift rk-stagger-in rk-press flex flex-col justify-between ${orderClass} ${heightClass} ${cardStyle}`}
-                >
-                  <div>
-                    <div className={`h-1.5 w-full ${topBarColor}`} />
-
-                    <div className="p-4 sm:p-5 space-y-3.5 sm:space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeStyle}`}
-                        >
-                          <RankIcon className={`w-3.5 h-3.5 ${isFirst ? 'rk-crown-settle' : ''}`} />
-                          <span>{badgeLabel}</span>
-                        </span>
-
-                        {gapFromFirst > 0 ? (
-                          <span className="text-xs font-mono tabular-nums text-slate-500">
-                            -{formatPoints(gapFromFirst)} behind #1
-                          </span>
-                        ) : item.totalPoints > 0 ? (
-                          <span className="text-xs font-semibold text-amber-700">Leader</span>
-                        ) : null}
+                if (!item) {
+                  return (
+                    <div
+                      key={`empty-podium-${place}`}
+                      className="flex flex-col items-center justify-end select-none"
+                      aria-hidden="true"
+                    >
+                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 border-dashed border-slate-200 bg-slate-50/80 mb-3 flex items-center justify-center text-[10px] sm:text-xs font-semibold text-slate-300">
+                        #{place}
                       </div>
+                      <div className="w-full">
+                        <div className="h-2 rounded-t-md bg-slate-200 border-x border-t border-slate-200" />
+                        <div
+                          className={`${pillarMinHeight} bg-slate-100 border-x border-slate-200/80 flex flex-col items-center justify-center px-1 gap-1`}
+                        >
+                          <span className="font-mono tabular-nums text-sm sm:text-base font-bold text-slate-300">
+                            #{place}
+                          </span>
+                          <span className="text-[10px] sm:text-xs font-medium text-slate-400">
+                            Open spot
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
 
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                const rankText = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
+                const isTiedWithPrev =
+                  slotIdx > 0 &&
+                  item.totalPoints > 0 &&
+                  item.totalPoints === displayTopThree[slotIdx - 1]?.totalPoints;
+                const placeLabel = isTiedWithPrev ? `Tied #${item.rank}` : rankText;
+
+                const gapFromFirst =
+                  isFirst || displayTopThree[0].totalPoints <= 0
+                    ? 0
+                    : Math.max(
+                        0,
+                        Math.round((displayTopThree[0].totalPoints - item.totalPoints) * 100) / 100
+                      );
+
+                const avatarSize = isFirst
+                  ? 'w-14 h-14 sm:w-20 sm:h-20 text-base sm:text-2xl ring-[3px] sm:ring-4 ring-amber-400 ring-offset-2 ring-offset-white shadow-md'
+                  : isSecond
+                    ? 'w-12 h-12 sm:w-16 sm:h-16 text-xs sm:text-lg ring-[3px] ring-slate-400 ring-offset-2 ring-offset-white shadow-sm'
+                    : 'w-11 h-11 sm:w-15 sm:h-15 text-xs sm:text-base ring-[3px] ring-[#C81E1E]/75 ring-offset-2 ring-offset-white shadow-sm';
+
+                const rankCoinClass = isFirst
+                  ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 border-white shadow-xs'
+                  : isSecond
+                    ? 'bg-gradient-to-b from-slate-200 to-slate-400 text-[#0F2942] border-white shadow-xs'
+                    : 'bg-gradient-to-b from-red-500 to-[#991B1B] text-white border-white shadow-xs';
+
+                const capClass = isFirst
+                  ? 'bg-gradient-to-b from-amber-200 to-amber-400 border-t border-amber-100'
+                  : isSecond
+                    ? 'bg-gradient-to-b from-slate-200 to-slate-400 border-t border-slate-100'
+                    : 'bg-gradient-to-b from-red-200 to-red-500 border-t border-red-100';
+
+                const bodyClass = isFirst
+                  ? 'bg-gradient-to-b from-amber-500 via-amber-600 to-[#B45309]'
+                  : isSecond
+                    ? 'bg-gradient-to-b from-[#1E3A5F] via-[#0F2942] to-[#0A1D2F]'
+                    : 'bg-gradient-to-b from-[#C81E1E] via-[#A61717] to-[#7F1D1D]';
+
+                const staggerDelay = isSecond ? '0ms' : isFirst ? '70ms' : '140ms';
+                const memberBadges = badgesByMember[item.member.id] ?? [];
+                const isPodiumReplayTarget =
+                  isReplayActive && activeReplay?.memberId === item.member.id;
+                const isPositiveSettleWindow =
+                  Boolean(activeReplay) &&
+                  !activeReplay!.isDeduction &&
+                  (replayPhase === 'sliding' || replayPhase === 'settled');
+                const highlightedBadgeIds: Set<BadgeId> | undefined =
+                  isPodiumReplayTarget &&
+                  isPositiveSettleWindow &&
+                  activeReplay!.newlyEarnedBadges.length > 0
+                    ? new Set(activeReplay!.newlyEarnedBadges.map((b) => b.id))
+                    : undefined;
+                const shouldSheenPodium =
+                  isFirst &&
+                  isReplayActive &&
+                  isPositiveSettleWindow &&
+                  Boolean(
+                    activeReplay!.claimedFirstPlace ||
+                      (activeReplay!.crossedMilestone !== null &&
+                        activeReplay!.crossedMilestone >= 500 &&
+                        activeReplay!.after.rank === 1)
+                  );
+
+                return (
+                  <button
+                    key={item.member.id}
+                    type="button"
+                    onClick={() => openMemberDrawer(item.member.id)}
+                    style={{ ['--rk-delay' as string]: staggerDelay }}
+                    className="group flex flex-col items-center justify-end text-center w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F2942] rounded-t-xl rk-stagger-in cursor-pointer"
+                  >
+                    {/* Clean Elevated Winner Above the Pedestal (Avatar + Rank Coin + Name + Role) */}
+                    <div
+                      ref={(el) => {
+                        if (el) podiumWinnerRefs.current.set(item.member.id, el);
+                        else podiumWinnerRefs.current.delete(item.member.id);
+                      }}
+                      className="w-full"
+                    >
+                      <div className="flex flex-col items-center w-full px-0.5 sm:px-2 pb-3 sm:pb-4 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1">
+                        <div className="relative flex flex-col items-center">
+                          {isFirst && (
+                            <svg
+                              key={`crown-${item.member.id}`}
+                              viewBox="0 0 36 22"
+                              fill="none"
+                              xmlns="http://www.w3.org/2000/svg"
+                              aria-hidden="true"
+                              className="w-6 h-4 sm:w-8 sm:h-5 -mb-0.5 sm:-mb-1 z-10 drop-shadow-xs rk-crown-settle"
+                            >
+                              <path
+                                d="M3 18L1.5 6.5L10.5 12L18 3L25.5 12L34.5 6.5L33 18C32.8 19.3 31.7 20 30.5 20H5.5C4.3 20 3.2 19.3 3 18Z"
+                                fill="#F59E0B"
+                                stroke="#B45309"
+                                strokeWidth="1.5"
+                                strokeLinejoin="round"
+                              />
+                              <circle cx="18" cy="2.8" r="2" fill="#FDE68A" stroke="#B45309" strokeWidth="1" />
+                              <circle cx="1.8" cy="6.2" r="1.6" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" />
+                              <circle cx="34.2" cy="6.2" r="1.6" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" />
+                              <rect x="6" y="16" width="24" height="2" rx="1" fill="#FDE68A" fillOpacity="0.65" />
+                            </svg>
+                          )}
+
                           <div
-                            className={`${
-                              isFirst ? 'w-12 h-12 text-base' : 'w-10 h-10 text-xs'
-                            } rounded-xl flex items-center justify-center font-bold text-white shrink-0`}
+                            className={`${avatarSize} rounded-full flex items-center justify-center font-bold text-white shrink-0`}
                             style={{ backgroundColor: item.member.avatarColor || '#0F2942' }}
                           >
                             {getInitials(item.member.name)}
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-base font-bold text-slate-900 truncate">
-                              {item.member.name}
-                            </p>
-                            <p className="text-xs text-slate-500 truncate">
-                              {item.member.role || 'Teammate'}
-                            </p>
-                          </div>
+
+                          {/* Solid overlapping rank coin anchored on bottom center of avatar */}
+                          <span
+                            aria-hidden="true"
+                            className={`-mt-2.5 sm:-mt-3 w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center text-[10px] sm:text-xs font-mono font-black tabular-nums z-10 ${rankCoinClass}`}
+                          >
+                            {place}
+                          </span>
                         </div>
 
-                        <div className="text-right shrink-0">
-                          <AnimatedNumber
-                            value={item.totalPoints}
-                            formatter={formatPoints}
-                            className={`font-mono tabular-nums font-bold text-slate-900 ${
-                              isFirst ? 'text-3xl' : isSecond ? 'text-2xl' : 'text-xl'
-                            }`}
-                          />
-                          <p className="text-[11px] text-slate-400 font-medium">pts</p>
-                        </div>
-                      </div>
-
-                      <div className="h-2 w-full bg-slate-100 rounded-sm overflow-hidden">
-                        <div
-                          className={`h-full ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
-                            isFirst
-                              ? 'bg-amber-400'
-                              : isSecond
-                                ? 'bg-[#0F2942]'
-                                : 'bg-[#C81E1E]'
+                        <p
+                          className={`mt-1.5 sm:mt-2 font-bold text-slate-900 leading-tight max-w-full truncate px-0.5 ${
+                            isFirst ? 'text-xs sm:text-base' : 'text-[11px] sm:text-sm'
                           }`}
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              Math.max(
-                                item.totalPoints > 0 ? 8 : 0,
-                                (item.totalPoints / displayTopPositiveScore) * 100
-                              )
-                            )}%`,
-                          }}
-                        />
+                        >
+                          {item.member.name}
+                        </p>
+
+                        {item.member.role && (
+                          <p className="hidden sm:block text-[11px] text-slate-500 truncate max-w-full mt-0.5">
+                            {item.member.role}
+                          </p>
+                        )}
                       </div>
-
-                      {badgesByMember[item.member.id]?.length > 0 && (
-                        <div className="pt-0.5">
-                          <InlineBadgeIcons badges={badgesByMember[item.member.id]} size="md" />
-                        </div>
-                      )}
                     </div>
-                  </div>
 
-                  <div className="px-4 sm:px-5 py-2.5 sm:py-3 border-t border-slate-100 bg-white/60 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0 truncate text-slate-600">
-                      <span
-                        className={`font-mono tabular-nums font-semibold ${
-                          item.todayPoints > 0
-                            ? 'text-emerald-700'
-                            : item.todayPoints < 0
-                              ? 'text-red-700'
-                              : 'text-slate-500'
-                        }`}
+                    {/* Sculpted Stepped Pedestal Block */}
+                    <div className="w-full">
+                      {/* Clean beveled top ledge cap */}
+                      <div
+                        className={`h-2 sm:h-2.5 w-full rounded-t-lg transition-all duration-200 group-hover:brightness-105 ${capClass}`}
+                      />
+
+                      {/* Solid podium front face — zero colliding background numbers */}
+                      <div
+                        className={`relative overflow-hidden ${pillarMinHeight} ${bodyClass} text-white flex flex-col items-center justify-between px-1.5 sm:px-3.5 py-3 sm:py-4 transition-all duration-200 group-hover:brightness-105`}
                       >
-                        Today{' '}
-                        {item.todayPoints > 0
-                          ? `+${formatPoints(item.todayPoints)}`
-                          : item.todayPoints < 0
-                            ? formatPoints(item.todayPoints)
-                            : '0'}
-                      </span>
-                      {topSources.length > 0 && (
-                        <span className="text-slate-500">
-                          {' · '}
-                          {topSources
-                            .map(
-                              ([name, pts]) =>
-                                `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
-                            )
-                            .join(' · ')}
+                        {shouldSheenPodium && activeReplay && (
+                          <span
+                            key={`podium-sheen-${activeReplay.id}`}
+                            aria-hidden="true"
+                            className="rk-sheen-overlay"
+                          >
+                            <span className="rk-sheen-beam" />
+                          </span>
+                        )}
+
+                        {/* Top: Rank label & gap */}
+                        <div className="w-full flex flex-col items-center gap-0.5 relative z-10">
+                          <span className="text-[10px] sm:text-xs font-bold tracking-wide text-white leading-none">
+                            {placeLabel}
+                          </span>
+                          {gapFromFirst > 0 ? (
+                            <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-white/75 leading-tight">
+                              -{formatPoints(gapFromFirst)} behind #1
+                            </span>
+                          ) : item.totalPoints > 0 && isFirst ? (
+                            <span className="hidden sm:inline text-[10px] font-semibold text-amber-100 leading-tight">
+                              Monthly Leader
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {/* Middle: Score + Earned Badges tray inside the podium */}
+                        <div className="w-full flex flex-col items-center gap-2 sm:gap-2.5 my-1.5 relative z-10">
+                          <div className="flex flex-col items-center">
+                            <div className="flex items-baseline justify-center gap-0.5 sm:gap-1 leading-none">
+                              <AnimatedNumber
+                                value={item.totalPoints}
+                                formatter={formatPoints}
+                                durationMs={isPodiumReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                                className={`font-mono tabular-nums font-black text-white ${
+                                  isFirst ? 'text-lg sm:text-3xl' : isSecond ? 'text-base sm:text-2xl' : 'text-sm sm:text-xl'
+                                }`}
+                              />
+                              <span className="text-[9px] sm:text-xs font-semibold text-white/80">
+                                pts
+                              </span>
+                            </div>
+
+                            <span className="hidden sm:inline mt-1 text-[10px] font-mono tabular-nums text-white/80 leading-none">
+                              Today{' '}
+                              {item.todayPoints > 0
+                                ? `+${formatPoints(item.todayPoints)}`
+                                : item.todayPoints < 0
+                                  ? formatPoints(item.todayPoints)
+                                  : '0'}
+                            </span>
+                          </div>
+
+                          {/* Badges pinned directly on the pedestal below the score */}
+                          {memberBadges.length > 0 && (
+                            <div className="w-full pt-2 mt-0.5 border-t border-white/15 flex items-center justify-center flex-wrap gap-1.5">
+                              <span className="hidden sm:flex items-center justify-center flex-wrap gap-1.5 [&_svg]:drop-shadow-[0_2px_4px_rgba(0,0,0,0.32)] [&_svg]:rounded-full [&_svg]:ring-1 [&_svg]:ring-white/40">
+                                <InlineBadgeIcons
+                                  badges={memberBadges}
+                                  size="md"
+                                  highlightBadgeIds={highlightedBadgeIds}
+                                  highlightVariant={isFirst ? 'amber' : 'emerald'}
+                                  highlightKey={activeReplay?.id}
+                                />
+                              </span>
+                              <span className="flex sm:hidden items-center justify-center gap-1 [&_svg]:drop-shadow-[0_1px_3px_rgba(0,0,0,0.32)] [&_svg]:rounded-full [&_svg]:ring-1 [&_svg]:ring-white/40">
+                                <InlineBadgeIcons
+                                  badges={memberBadges.slice(0, 2)}
+                                  size="sm"
+                                  highlightBadgeIds={highlightedBadgeIds}
+                                  highlightVariant={isFirst ? 'amber' : 'emerald'}
+                                  highlightKey={activeReplay?.id}
+                                />
+                                {memberBadges.length > 2 && (
+                                  <span className="text-[10px] font-mono tabular-nums font-bold text-white/90 pl-0.5">
+                                    +{memberBadges.length - 2}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Bottom: Clean footer prompt with breathing room */}
+                        <span className="text-[9px] sm:text-[11px] font-semibold text-white/80 group-hover:text-white transition-colors leading-none pt-0.5">
+                          <span className="hidden sm:inline">Breakdown →</span>
+                          <span className="sm:hidden">Details →</span>
                         </span>
-                      )}
+                      </div>
                     </div>
-                    <span className="font-semibold text-[#0F2942] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5">
-                      Breakdown →
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Grounded Stage Floor Deck */}
+            <div
+              aria-hidden="true"
+              className="h-2.5 sm:h-3 w-full bg-gradient-to-b from-slate-300 to-slate-200 border-t border-slate-400/40"
+            />
           </div>
         </section>
       )}
@@ -1329,7 +1552,16 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 bg-slate-50/40">
             {/* Rising Star */}
             <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
+              <div
+                key={`rs-swap-${risingStarSwap.seq}`}
+                className={`flex items-center gap-3 min-w-0 ${
+                  risingStarSwap.seq > 0
+                    ? risingStarSwap.calm
+                      ? 'rk-leader-swap-calm'
+                      : 'rk-leader-swap'
+                    : ''
+                }`}
+              >
                 {risingStar.member ? (
                   <div
                     className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
@@ -1436,23 +1668,53 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                 : 'text-slate-500'
                         }`}
                       >
-                        {weeklyMatchup.subText}
+                        {!weeklyMatchup.isBye && weeklyMatchup.right && weeklyMatchup.diffPts !== 0 ? (
+                          weeklyMatchup.diffPts > 0 ? (
+                            weeklyMatchup.isPersonal ? (
+                              <>
+                                +<AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} /> ahead
+                              </>
+                            ) : (
+                              <>
+                                {weeklyMatchup.left.memberName.split(' ')[0]} leads by{' '}
+                                <AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} />
+                              </>
+                            )
+                          ) : weeklyMatchup.isPersonal ? (
+                            <>
+                              -<AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} /> behind
+                            </>
+                          ) : (
+                            <>
+                              {weeklyMatchup.right.memberName.split(' ')[0]} leads by{' '}
+                              <AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} />
+                            </>
+                          )
+                        ) : (
+                          weeklyMatchup.subText
+                        )}
                       </span>
                     </div>
                     {!weeklyMatchup.isBye && weeklyMatchup.right && (
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0">
-                          {formatPoints(weeklyMatchup.left.thisWeekPts)}
-                        </span>
-                        <div className="h-1.5 flex-1 bg-red-100 rounded-full overflow-hidden">
+                        <AnimatedNumber
+                          value={weeklyMatchup.left.thisWeekPts}
+                          formatter={formatPoints}
+                          durationMs={420}
+                          className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
+                        />
+                        <div className="h-1.5 flex-1 bg-red-200/80 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-[#0F2942] rk-bar-grow"
-                            style={{ width: `${weeklyMatchup.leftSharePct}%` }}
+                            className="h-full w-full bg-[#0F2942] rk-bar-race"
+                            style={{ transform: `scaleX(${Math.max(0.08, Math.min(0.92, weeklyMatchup.leftSharePct / 100))})` }}
                           />
                         </div>
-                        <span className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0">
-                          {formatPoints(weeklyMatchup.right.thisWeekPts)}
-                        </span>
+                        <AnimatedNumber
+                          value={weeklyMatchup.right.thisWeekPts}
+                          formatter={formatPoints}
+                          durationMs={420}
+                          className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
+                        />
                       </div>
                     )}
                   </div>
@@ -1770,7 +2032,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <div className="space-y-1">
                       <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
                         <div
-                          className={`h-full ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
+                          className={`relative h-full overflow-hidden ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
                             row.rank === 1
                               ? 'bg-amber-400'
                               : row.rank === 2
@@ -1780,7 +2042,23 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   : 'bg-slate-400'
                           }`}
                           style={{ width: `${pct}%` }}
-                        />
+                        >
+                          {isReplayTarget &&
+                            activeReplay &&
+                            !activeReplay.isDeduction &&
+                            (replayPhase === 'sliding' || replayPhase === 'settled') &&
+                            (activeReplay.claimedFirstPlace ||
+                              (activeReplay.crossedMilestone !== null &&
+                                activeReplay.crossedMilestone >= 500)) && (
+                              <span
+                                key={`m-bar-sheen-${activeReplay.id}`}
+                                aria-hidden="true"
+                                className="rk-sheen-overlay"
+                              >
+                                <span className="rk-sheen-beam" />
+                              </span>
+                            )}
+                        </div>
                       </div>
                       {topCats.length > 0 && (
                         <p className="text-[11px] text-slate-500 truncate">
@@ -1965,7 +2243,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               <div className="mt-1 flex items-center gap-2">
                                 <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
                                   <div
-                                    className={`h-full ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
+                                    className={`relative h-full overflow-hidden ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
                                       row.rank === 1
                                         ? 'bg-amber-400'
                                         : row.rank === 2
@@ -1975,7 +2253,23 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                             : 'bg-slate-400'
                                     }`}
                                     style={{ width: `${pct}%` }}
-                                  />
+                                  >
+                                    {isReplayTarget &&
+                                      activeReplay &&
+                                      !activeReplay.isDeduction &&
+                                      (replayPhase === 'sliding' || replayPhase === 'settled') &&
+                                      (activeReplay.claimedFirstPlace ||
+                                        (activeReplay.crossedMilestone !== null &&
+                                          activeReplay.crossedMilestone >= 500)) && (
+                                        <span
+                                          key={`d-bar-sheen-${activeReplay.id}`}
+                                          aria-hidden="true"
+                                          className="rk-sheen-overlay"
+                                        >
+                                          <span className="rk-sheen-beam" />
+                                        </span>
+                                      )}
+                                  </div>
                                 </div>
                                 {Object.keys(row.categoryTotals).length > 0 && (
                                   <span className="text-[11px] text-slate-500 truncate hidden sm:inline">

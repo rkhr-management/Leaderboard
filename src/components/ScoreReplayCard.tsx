@@ -219,6 +219,11 @@ export const ScoreReplayCard: React.FC<ScoreReplayCardProps> = ({
                   <p className="text-xs text-slate-700 leading-snug">
                     {badge.earnedReason}
                   </p>
+                  {badge.previousHolderName && (
+                    <p className="text-[11px] font-medium text-amber-800 leading-snug">
+                      Taken from {badge.previousHolderName}
+                    </p>
+                  )}
                   <p className="text-[11px] text-emerald-700 font-medium leading-snug">
                     {badge.triggeredByLabel}
                   </p>
