@@ -246,7 +246,10 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
               <strong className="text-slate-900">Sign in once</strong> with your name and email (top-right button). You&apos;ll automatically link to your row on the board.
             </li>
             <li>
-              On the <strong className="text-slate-900">Leaderboard</strong> tab, tap any card inside <strong className="text-slate-900">Quick Score</strong> (or use the <strong className="text-slate-900">+ / −</strong> stepper) to add quantities for Interview, Offer, Joins, or Google Review.
+              On the <strong className="text-slate-900">Leaderboard</strong> tab, click the red{' '}
+              <strong className="text-slate-900">+ Add Score</strong> button on the{' '}
+              <strong className="text-slate-900">Quick Score</strong> bar, then tap any stage or source card (or use the{' '}
+              <strong className="text-slate-900">+ / −</strong> stepper) to enter quantities.
             </li>
             <li>
               Use shortcut buttons like <strong className="text-slate-900">+1 Interview &amp; Offer</strong> or <strong className="text-slate-900">+1 All Stages</strong> to save taps, and add an optional candidate/client note.
@@ -256,8 +259,7 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
             </li>
             <li>
               Need a custom rule, negative deduction, or specific teammate entry? Click{' '}
-              <strong className="text-slate-900">Custom / −</strong> or the red{' '}
-              <strong className="text-slate-900">+ Add Score</strong> button at the top.
+              <strong className="text-slate-900">Custom / −</strong> next to Add Score.
             </li>
           </ol>
         </section>

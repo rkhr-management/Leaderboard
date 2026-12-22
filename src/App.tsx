@@ -120,6 +120,7 @@ function MainApp() {
   const [scoreModalMemberId, setScoreModalMemberId] = useState<string | undefined>(undefined);
   const [editingEntry, setEditingEntry] = useState<ScoreEntry | null>(null);
   const [showScoreModal, setShowScoreModal] = useState(false);
+  const [quickScoreExpandSeq, setQuickScoreExpandSeq] = useState(0);
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberRole, setNewMemberRole] = useState('');
@@ -261,6 +262,7 @@ function MainApp() {
     (tab: ActiveTab) => {
       if (tab !== 'leaderboard') {
         handleClearReplay();
+        setQuickScoreExpandSeq(0);
       }
       setActiveTab(tab);
     },
@@ -750,15 +752,6 @@ function MainApp() {
                 <span>Sign In</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => openLogScoreFlow()}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] rk-press whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Score</span>
-            </button>
           </div>
         </div>
       </header>
@@ -948,6 +941,7 @@ function MainApp() {
                   onRequireLogin={(reason) => requireLogin(reason)}
                   onQuickLogBatch={handleQuickLogBatch}
                   onOpenCustomScore={(memberId) => openLogScoreFlow(memberId)}
+                  expandRequestSeq={quickScoreExpandSeq}
                 />
               }
             />
@@ -1171,7 +1165,14 @@ function MainApp() {
           {!isAdmin && (
             <button
               type="button"
-              onClick={() => openLogScoreFlow()}
+              onClick={() => {
+                if (!session) {
+                  requireLogin('Enter your name and email to add your points.');
+                  return;
+                }
+                handleNavigateTab('leaderboard');
+                setQuickScoreExpandSeq((n) => n + 1);
+              }}
               className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#C81E1E]"
             >
               <Plus className="w-5 h-5" />
