@@ -873,7 +873,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   };
 
   const monthLabel = formatMonthLabel(selectedMonth);
+  const isViewingFutureMonth = selectedMonth > currentMonthKey;
+  const isViewingPastMonth = selectedMonth < currentMonthKey;
+  const isEmptyFutureMonth = !loading && isViewingFutureMonth && monthEntries.length === 0;
+  const isEmptyPastMonth = !loading && isViewingPastMonth && monthEntries.length === 0;
+  const isEmptyMonth = isEmptyFutureMonth || isEmptyPastMonth;
   const isEmptyToday = !loading && timeframe === 'today' && filteredEntries.length === 0;
+  const hideChrome = isEmptyToday || isEmptyMonth;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -997,7 +1003,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
             <button
               type="button"
-              disabled={loading || members.length === 0}
+              disabled={loading || members.length === 0 || isEmptyMonth}
               onClick={async () => {
                 const text = buildStandupSummaryText({
                   boardName: boardName || 'RK HR Team Scoreboard',
@@ -1049,8 +1055,224 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
       {quickScoreSlot}
 
+      {/* Future Month Open Podium — "It could be you" */}
+      {isEmptyFutureMonth && (
+        <section
+          aria-label={`Upcoming ${formatShortMonthLabel(selectedMonth)} podium`}
+          className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs scroll-mt-20"
+        >
+          {/* Stage Header */}
+          <div className="px-4 sm:px-6 pt-4 pb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 font-display">
+              <Crown className="w-4 h-4 text-amber-500 fill-amber-400 shrink-0" />
+              <span>Top 3 Podium · {formatShortMonthLabel(selectedMonth)}</span>
+            </h2>
+            <span className="text-xs text-slate-500">Upcoming month · Spots open</span>
+          </div>
+
+          {/* Spotlight Arena */}
+          <div className="relative bg-gradient-to-b from-white via-slate-50/40 to-slate-100/70 pt-5 sm:pt-7">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_50%_28%,rgba(251,191,36,0.14),transparent_60%)]"
+            />
+
+            <div className="relative grid grid-cols-3 items-end gap-1.5 sm:gap-3 px-2.5 sm:px-6 lg:px-10 max-w-4xl mx-auto">
+              {[
+                { place: 2 },
+                { place: 1 },
+                { place: 3 },
+              ].map(({ place }) => {
+                const isFirst = place === 1;
+                const isSecond = place === 2;
+
+                const pillarMinHeight = isFirst
+                  ? 'min-h-[196px] sm:min-h-[244px]'
+                  : isSecond
+                    ? 'min-h-[168px] sm:min-h-[208px]'
+                    : 'min-h-[148px] sm:min-h-[180px]';
+
+                const avatarSize = isFirst
+                  ? 'w-14 h-14 sm:w-20 sm:h-20 text-xs sm:text-base border-2 border-dashed border-amber-400 bg-amber-50/80 text-amber-700'
+                  : isSecond
+                    ? 'w-12 h-12 sm:w-16 sm:h-16 text-sm sm:text-lg border-2 border-dashed border-slate-400 bg-slate-50 text-slate-500'
+                    : 'w-11 h-11 sm:w-15 sm:h-15 text-sm sm:text-lg border-2 border-dashed border-[#C81E1E]/60 bg-red-50/60 text-[#C81E1E]/80';
+
+                const rankCoinClass = isFirst
+                  ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 border-white shadow-xs'
+                  : isSecond
+                    ? 'bg-gradient-to-b from-slate-200 to-slate-400 text-[#0F2942] border-white shadow-xs'
+                    : 'bg-gradient-to-b from-red-500 to-[#991B1B] text-white border-white shadow-xs';
+
+                const capClass = isFirst
+                  ? 'bg-gradient-to-b from-amber-200 to-amber-400 border-t border-amber-100'
+                  : isSecond
+                    ? 'bg-gradient-to-b from-slate-200 to-slate-400 border-t border-slate-100'
+                    : 'bg-gradient-to-b from-red-200 to-red-500 border-t border-red-100';
+
+                const bodyClass = isFirst
+                  ? 'bg-gradient-to-b from-amber-500 via-amber-600 to-[#B45309]'
+                  : isSecond
+                    ? 'bg-gradient-to-b from-[#1E3A5F] via-[#0F2942] to-[#0A1D2F]'
+                    : 'bg-gradient-to-b from-[#C81E1E] via-[#A61717] to-[#7F1D1D]';
+
+                const titleAbove = isFirst ? 'This could be you' : isSecond ? 'Up for grabs' : 'Your name here';
+                const subtitleAbove = isFirst ? 'Next #1 leader' : isSecond ? 'Runner-up spot' : 'Top 3 spot';
+                const headlineInPillar = isFirst ? 'It could be you' : isSecond ? 'Almost the top' : 'Ready for you';
+                const subInPillar = isFirst
+                  ? `Starts ${formatShortMonthLabel(selectedMonth)} 1`
+                  : isSecond
+                    ? 'Earn your place'
+                    : 'Make the Top 3';
+                const placeLabel = isFirst ? '1st Place' : isSecond ? '2nd Place' : '3rd Place';
+                const staggerDelay = isSecond ? '0ms' : isFirst ? '70ms' : '140ms';
+
+                return (
+                  <div
+                    key={`future-podium-${place}`}
+                    style={{ ['--rk-delay' as string]: staggerDelay }}
+                    className="flex flex-col items-center justify-end text-center w-full rk-stagger-in select-none"
+                  >
+                    <div className="flex flex-col items-center w-full px-0.5 sm:px-2 pb-3 sm:pb-4">
+                      <div className="relative flex flex-col items-center">
+                        {isFirst ? (
+                          <svg
+                            viewBox="0 0 36 22"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                            aria-hidden="true"
+                            className="w-6 h-4 sm:w-8 sm:h-5 -mb-0.5 sm:-mb-1 z-10 drop-shadow-xs rk-crown-settle"
+                          >
+                            <path
+                              d="M3 18L1.5 6.5L10.5 12L18 3L25.5 12L34.5 6.5L33 18C32.8 19.3 31.7 20 30.5 20H5.5C4.3 20 3.2 19.3 3 18Z"
+                              fill="#F59E0B"
+                              stroke="#B45309"
+                              strokeWidth="1.5"
+                              strokeLinejoin="round"
+                            />
+                            <circle cx="18" cy="2.8" r="2" fill="#FDE68A" stroke="#B45309" strokeWidth="1" />
+                            <circle cx="1.8" cy="6.2" r="1.6" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" />
+                            <circle cx="34.2" cy="6.2" r="1.6" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" />
+                            <rect x="6" y="16" width="24" height="2" rx="1" fill="#FDE68A" fillOpacity="0.65" />
+                          </svg>
+                        ) : isSecond ? (
+                          <svg
+                            viewBox="0 0 36 22"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                            aria-hidden="true"
+                            className="w-5 h-3.5 sm:w-7 sm:h-4.5 -mb-0.5 sm:-mb-1 z-10 drop-shadow-xs rk-crown-settle"
+                          >
+                            <path
+                              d="M4 18L2.5 7.5L11 12.5L18 4L25 12.5L33.5 7.5L32 18C31.8 19.2 30.8 20 29.6 20H6.4C5.2 20 4.2 19.2 4 18Z"
+                              fill="#CBD5E1"
+                              stroke="#475569"
+                              strokeWidth="1.5"
+                              strokeLinejoin="round"
+                            />
+                            <circle cx="18" cy="3.6" r="1.8" fill="#F8FAFC" stroke="#475569" strokeWidth="1" />
+                            <circle cx="2.8" cy="7.2" r="1.4" fill="#F8FAFC" stroke="#475569" strokeWidth="0.9" />
+                            <circle cx="33.2" cy="7.2" r="1.4" fill="#F8FAFC" stroke="#475569" strokeWidth="0.9" />
+                            <rect x="7" y="16" width="22" height="1.8" rx="0.9" fill="#F8FAFC" fillOpacity="0.75" />
+                          </svg>
+                        ) : (
+                          <svg
+                            viewBox="0 0 36 22"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                            aria-hidden="true"
+                            className="w-5 h-3.5 sm:w-6.5 sm:h-4 -mb-0.5 sm:-mb-1 z-10 drop-shadow-xs rk-crown-settle"
+                          >
+                            <path
+                              d="M5.5 18.5C3.5 15 2.5 11.2 4 8.2C6.8 11 9.8 12.6 13.2 13.2L18 4.5L22.8 13.2C26.2 12.6 29.2 11 32 8.2C33.5 11.2 32.5 15 30.5 18.5C29.8 19.5 28.8 20 27.6 20H8.4C7.2 20 6.2 19.5 5.5 18.5Z"
+                              fill="#DC2626"
+                              stroke="#7F1D1D"
+                              strokeWidth="1.4"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M18 8.2L19.4 11.1L22.5 11.5L20.2 13.6L20.8 16.5H15.2L15.8 13.6L13.5 11.5L16.6 11.1L18 8.2Z"
+                              fill="#FED7AA"
+                              stroke="#7F1D1D"
+                              strokeWidth="0.9"
+                              strokeLinejoin="round"
+                            />
+                            <rect x="8" y="16.4" width="20" height="1.8" rx="0.9" fill="#FCA5A5" fillOpacity="0.65" />
+                          </svg>
+                        )}
+
+                        <div
+                          className={`${avatarSize} rounded-full flex items-center justify-center font-bold font-display tracking-wide shrink-0 shadow-xs`}
+                        >
+                          {isFirst ? 'YOU?' : '?'}
+                        </div>
+
+                        <span
+                          aria-hidden="true"
+                          className={`-mt-2.5 sm:-mt-3 w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center text-[10px] sm:text-xs font-mono font-black tabular-nums z-10 ${rankCoinClass}`}
+                        >
+                          {place}
+                        </span>
+                      </div>
+
+                      <p
+                        className={`mt-1.5 sm:mt-2 font-bold text-slate-900 leading-tight max-w-full truncate px-0.5 ${
+                          isFirst ? 'text-xs sm:text-base' : 'text-[11px] sm:text-sm'
+                        }`}
+                      >
+                        {titleAbove}
+                      </p>
+                      <p className="hidden sm:block text-[11px] text-slate-500 truncate max-w-full mt-0.5">
+                        {subtitleAbove}
+                      </p>
+                    </div>
+
+                    <div className="w-full">
+                      <div className={`h-2 sm:h-2.5 w-full rounded-t-lg ${capClass}`} />
+                      <div
+                        className={`relative overflow-hidden ${pillarMinHeight} ${bodyClass} text-white flex flex-col items-center justify-between px-1.5 sm:px-3.5 py-3 sm:py-4`}
+                      >
+                        <div className="w-full flex flex-col items-center gap-0.5 relative z-10">
+                          <span className="text-[10px] sm:text-xs font-bold tracking-wide text-white leading-none">
+                            {placeLabel}
+                          </span>
+                        </div>
+
+                        <div className="w-full flex flex-col items-center gap-1 my-1.5 relative z-10">
+                          <p
+                            className={`font-display font-bold text-white leading-tight ${
+                              isFirst ? 'text-xs sm:text-lg' : 'text-[11px] sm:text-base'
+                            }`}
+                          >
+                            {headlineInPillar}
+                          </p>
+                          <p className="hidden sm:block text-[11px] text-white/80 leading-snug">
+                            {subInPillar}
+                          </p>
+                        </div>
+
+                        <span className="text-[9px] sm:text-[11px] font-medium text-white/75 leading-none pt-0.5">
+                          <span className="hidden sm:inline">Starts at 0 pts</span>
+                          <span className="sm:hidden">Open</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Grounded Stage Floor Deck */}
+            <div
+              aria-hidden="true"
+              className="h-2.5 sm:h-3 w-full bg-gradient-to-b from-slate-300 to-slate-200 border-t border-slate-400/40"
+            />
+          </div>
+        </section>
+      )}
+
       {/* Authentic Stepped 2 · 1 · 3 Victory Podium */}
-      {!loading && displayTopThree.length > 0 && (
+      {!loading && !isEmptyMonth && displayTopThree.length > 0 && (
         <section
           ref={podiumSectionRef}
           aria-label={timeframe === 'today' ? "Today's Top 3 podium" : 'Monthly Top 3 podium'}
@@ -1416,7 +1638,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       )}
 
       {/* Board Overview Strip (4 Unique Metrics, Zero Duplicates) */}
-      {!isEmptyToday && (
+      {!hideChrome && (
         <section
           aria-label="Monthly overview"
           className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4"
@@ -1481,6 +1703,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 />{' '}
                 pts
               </>
+            ) : isViewingFutureMonth ? (
+              'Upcoming'
             ) : (
               'Past month'
             )}
@@ -1532,7 +1756,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       )}
 
       {/* Join Prompt if signed in and not yet on the board */}
-      {!loading && isSignedIn && !isCurrentUserOnBoard && (
+      {!loading && !isEmptyPastMonth && isSignedIn && !isCurrentUserOnBoard && (
         <div className="bg-white border border-slate-200 rounded-xl px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-slate-900">
@@ -1555,7 +1779,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       )}
 
       {/* Search & View Toolbar */}
-      {!isEmptyToday && (
+      {!hideChrome && (
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
           <div className="relative w-full sm:w-56">
@@ -1677,6 +1901,46 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 <div className="w-20 h-4 bg-slate-100 rounded animate-pulse" />
               </div>
             ))}
+          </div>
+        ) : isEmptyFutureMonth ? (
+          <div className="py-10 px-6 text-center">
+            <CalendarDays className="w-7 h-7 text-amber-500 mx-auto mb-2.5" />
+            <h3 className="text-base font-semibold text-slate-900">
+              {monthLabel} hasn&apos;t started yet
+            </h3>
+            <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+              Every teammate starts with a clean slate—the Top 3 podium is wide open.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                cancelReplayIfActive();
+                onChangeMonth(currentMonthKey);
+              }}
+              className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F2942] hover:bg-[#163A5F] rounded-lg transition-colors whitespace-nowrap"
+            >
+              <span>Back to {formatShortMonthLabel(currentMonthKey)}</span>
+            </button>
+          </div>
+        ) : isEmptyPastMonth ? (
+          <div className="py-14 px-6 text-center">
+            <CalendarDays className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+            <h3 className="text-base font-semibold text-slate-900">
+              No data added in this month
+            </h3>
+            <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+              No score entries were recorded for {monthLabel}.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                cancelReplayIfActive();
+                onChangeMonth(currentMonthKey);
+              }}
+              className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <span>Back to {formatShortMonthLabel(currentMonthKey)}</span>
+            </button>
           </div>
         ) : rows.length === 0 ? (
           isEmptyToday ? (
@@ -2377,7 +2641,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       </div>
 
       {/* Weekly Highlights (Relocated Below Rankings Table) */}
-      {!loading && !isEmptyToday && members.length > 0 && (
+      {!loading && !hideChrome && members.length > 0 && (
         <div className="space-y-2.5 pt-1">
           <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
             <h2 className="text-sm font-bold text-slate-900 font-display">
