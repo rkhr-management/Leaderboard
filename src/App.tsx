@@ -886,29 +886,17 @@ function MainApp() {
         )}
 
         {activeTab === 'leaderboard' && (
-          <div key="tab-leaderboard" className="space-y-5 sm:space-y-6 rk-view-enter">
-            {/* Compact Executive Board Header */}
-            <div className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] text-slate-300 font-medium truncate">
-                  Right Candidate at Right Place · Monthly Board
-                </p>
-                <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white truncate">
-                  {board?.name || (boardInitializing ? 'Loading board...' : boardId)}
-                </h1>
-                {board?.description && (
-                  <p className="text-xs text-slate-300/90 mt-0.5 line-clamp-1">
-                    {board.description}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+          <div key="tab-leaderboard" className="rk-view-enter">
+            <LeaderboardView
+              boardName={board?.name || (boardInitializing ? 'Loading board...' : boardId)}
+              boardDescription={board?.description}
+              boardLoading={boardInitializing}
+              boardSwitcherSlot={
                 <select
                   aria-label="Switch scoreboard"
                   value={boardId}
                   onChange={(e) => switchBoard(e.target.value)}
-                  className="w-full sm:w-auto sm:max-w-56 text-xs font-semibold text-white bg-[#163A5F] border border-white/15 rounded-lg px-3 py-2.5 sm:py-2 truncate focus:outline-none focus:ring-2 focus:ring-white/40"
+                  className="w-full sm:w-auto sm:max-w-48 text-xs font-semibold text-white bg-[#163A5F] border border-white/15 rounded-lg px-2.5 py-2 sm:py-1.5 truncate focus:outline-none focus:ring-2 focus:ring-white/40"
                 >
                   {availableBoards.map((b) => (
                     <option key={b.id} value={b.id} className="text-slate-900 bg-white">
@@ -924,11 +912,7 @@ function MainApp() {
                     + New Board...
                   </option>
                 </select>
-              </div>
-            </div>
-
-            <LeaderboardView
-              boardName={board?.name || 'RK HR Team Scoreboard'}
+              }
               shareUrl={shareUrl}
               members={members}
               entries={entries}

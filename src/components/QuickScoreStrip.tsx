@@ -106,7 +106,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   const [candidateNote, setCandidateNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const effectiveMember = isAdmin
     ? members.find((m) => m.id === (adminTargetId || members[0]?.id)) || members[0]
@@ -284,6 +284,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       );
       setQuantities({});
       setCandidateNote('');
+      setExpanded(false);
       setTimeout(() => setFlashMsg(null), 3000);
     } finally {
       setSubmitting(false);
@@ -445,7 +446,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 space-y-3.5">
+    <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 sm:px-4 sm:py-3">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -572,12 +573,12 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
 
           <button
             type="button"
-            aria-expanded={mobileExpanded}
-            onClick={() => setMobileExpanded((prev) => !prev)}
-            className="md:hidden inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] rk-press whitespace-nowrap shrink-0"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] rk-press whitespace-nowrap shrink-0"
           >
-            <span>{mobileExpanded ? 'Hide' : 'Quick Log'}</span>
-            {mobileExpanded ? (
+            <span>{expanded ? 'Hide' : 'Quick Log'}</span>
+            {expanded ? (
               <ChevronUp className="w-3.5 h-3.5" />
             ) : (
               <ChevronDown className="w-3.5 h-3.5" />
@@ -586,70 +587,74 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         </div>
       </div>
 
-      {(rankRival || nextBadge) && (
-        <div
-          aria-label="Personal rank rival and next badge"
-          className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100"
-        >
-          {rankRival && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-              <Target
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  rankRival.kind === 'leading'
-                    ? 'text-emerald-600'
-                    : rankRival.kind === 'tied_first'
-                      ? 'text-amber-600'
-                      : 'text-[#C81E1E]'
-                }`}
-              />
-              <span className="font-semibold text-slate-800 font-mono tabular-nums">
-                {rankRival.headline}
-              </span>
-              {rankRival.actionHint && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300">
-                    ·
-                  </span>
-                  <span className="text-slate-600">{rankRival.actionHint}</span>
-                </>
-              )}
-            </div>
-          )}
-
-          {nextBadge && (
-            <div className="flex items-center gap-1.5 min-w-0">
-              <BadgeMedallion badgeId={nextBadge.badgeId} size={18} />
-              <span className="text-slate-500 whitespace-nowrap">Next badge:</span>
-              <span className="font-semibold text-slate-900 whitespace-nowrap">
-                {nextBadge.label}
-              </span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="font-mono tabular-nums text-slate-600 truncate">
-                {nextBadge.actionText}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
       {flashMsg && (
         <div
           role="status"
-          className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2 rk-collapse-in"
+          className="mt-2.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2 rk-collapse-in"
         >
           <Check className="w-4 h-4 shrink-0 rk-pop-tick" />
           <span>{flashMsg}</span>
         </div>
       )}
 
-      <form
-        onSubmit={handleSubmit}
-        className={`${mobileExpanded ? 'block rk-collapse-in' : 'hidden md:block'} space-y-3`}
+      <div
+        className="rk-panel-collapse"
+        data-open={expanded ? 'true' : 'false'}
+        aria-hidden={!expanded}
       >
-        {isAdmin && members.length > 0 && (
-          <div className="sm:hidden">
+        <div className="rk-panel-collapse-inner">
+          <div className="mt-3 pt-3 border-t border-slate-100 space-y-3">
+            {(rankRival || nextBadge) && (
+              <div
+                aria-label="Personal rank rival and next badge"
+                className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-x-4 gap-y-1.5 text-xs text-slate-600"
+              >
+                {rankRival && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                    <Target
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        rankRival.kind === 'leading'
+                          ? 'text-emerald-600'
+                          : rankRival.kind === 'tied_first'
+                            ? 'text-amber-600'
+                            : 'text-[#C81E1E]'
+                      }`}
+                    />
+                    <span className="font-semibold text-slate-800 font-mono tabular-nums">
+                      {rankRival.headline}
+                    </span>
+                    {rankRival.actionHint && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300">
+                          ·
+                        </span>
+                        <span className="text-slate-600">{rankRival.actionHint}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {nextBadge && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <BadgeMedallion badgeId={nextBadge.badgeId} size={18} />
+                    <span className="text-slate-500 whitespace-nowrap">Next badge:</span>
+                    <span className="font-semibold text-slate-900 whitespace-nowrap">
+                      {nextBadge.label}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-600 truncate">
+                      {nextBadge.actionText}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-3">
+              {isAdmin && members.length > 0 && (
+                <div className="sm:hidden">
             <select
               aria-label="Select teammate for quick score mobile"
               value={effectiveMember?.id || ''}
@@ -745,7 +750,10 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
             </button>
           </div>
         </div>
-      </form>
+            </form>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

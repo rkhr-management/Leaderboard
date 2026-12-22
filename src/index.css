@@ -414,6 +414,32 @@
   transform-origin: left center;
 }
 
+.rk-panel-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 220ms var(--rk-ease),
+    opacity 180ms ease-out,
+    visibility 0ms linear 220ms;
+}
+
+.rk-panel-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 220ms var(--rk-ease),
+    opacity 180ms ease-out,
+    visibility 0ms linear 0ms;
+}
+
+.rk-panel-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rk-float-pop,
   .rk-stagger-in,
@@ -442,6 +468,7 @@
   }
 
   .rk-feed-collapse,
+  .rk-panel-collapse,
   .rk-bar-race,
   .rk-nav-indicator {
     transition: none !important;

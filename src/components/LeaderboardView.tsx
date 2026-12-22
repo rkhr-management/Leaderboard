@@ -53,6 +53,9 @@ import { ScoreReplayCard } from './ScoreReplayCard';
 
 interface LeaderboardViewProps {
   boardName?: string;
+  boardDescription?: string;
+  boardLoading?: boolean;
+  boardSwitcherSlot?: React.ReactNode;
   shareUrl?: string;
   members: BoardMember[];
   entries: ScoreEntry[];
@@ -89,6 +92,9 @@ function formatPoints(value: number): string {
 
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   boardName,
+  boardDescription,
+  boardLoading,
+  boardSwitcherSlot,
   shareUrl,
   members,
   entries,
@@ -766,23 +772,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     return rows.filter((r) => r.entryCount > 0).length;
   }, [rows]);
 
-  const leaderSummary = useMemo(() => {
-    if (topThree.length === 0 || topThree[0].totalPoints <= 0) {
-      return { title: 'No scores yet', sub: 'Log first milestone' };
-    }
-    const topPts = topThree[0].totalPoints;
-    const tiedCount = rankedAllRows.filter((r) => r.totalPoints === topPts).length;
-    if (tiedCount > 1) {
-      return {
-        title: `${tiedCount}-way tie`,
-        sub: `${formatPoints(topPts)} pts each`,
-      };
-    }
-    return {
-      title: topThree[0].member.name,
-      sub: `${formatPoints(topPts)} pts`,
-    };
-  }, [rankedAllRows, topThree]);
+  const avgPointsPerUpdate = useMemo(() => {
+    if (scopedEntriesForOverview.length === 0) return 0;
+    return Math.round((scopedMonthPoints / scopedEntriesForOverview.length) * 10) / 10;
+  }, [scopedEntriesForOverview.length, scopedMonthPoints]);
 
   const latestMonthUpdateMs = useMemo(() => {
     const source = isAdmin ? filteredEntries : myFilteredEntries;
@@ -871,7 +864,177 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const monthLabel = formatMonthLabel(selectedMonth);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Unified Executive Navy Header (Board + Month + Timeframe + Recap) */}
+      <header className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div className="min-w-0">
+          <p className="text-[11px] text-slate-300 font-medium truncate">
+            Right Candidate at Right Place · Monthly Board
+          </p>
+          <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white truncate">
+            {boardName || (boardLoading ? 'Loading board...' : 'RK HR Team Scoreboard')}
+          </h1>
+          <p className="text-xs text-slate-300/85 mt-0.5 truncate">
+            {boardDescription ? (
+              <>
+                <span>{boardDescription}</span>
+                <span aria-hidden="true" className="mx-1.5 text-slate-400/70">
+                  ·
+                </span>
+              </>
+            ) : null}
+            <span>
+              Updated{' '}
+              {loading
+                ? '—'
+                : canViewScopedOverview
+                  ? formatUpdatedTimestamp(latestMonthUpdateMs)
+                  : '—'}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-2 shrink-0">
+          {boardSwitcherSlot && <div className="w-full sm:w-auto min-w-0">{boardSwitcherSlot}</div>}
+
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-2">
+            {/* Dark Month Stepper */}
+            <div className="inline-flex items-center bg-[#163A5F] border border-white/15 rounded-lg p-0.5 shrink-0">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => {
+                  cancelReplayIfActive();
+                  onChangeMonth(shiftMonthKey(selectedMonth, -1));
+                }}
+                className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-2 text-xs font-semibold text-white font-display min-w-[104px] text-center whitespace-nowrap">
+                {monthLabel}
+              </span>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => {
+                  cancelReplayIfActive();
+                  onChangeMonth(shiftMonthKey(selectedMonth, 1));
+                }}
+                className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {!isViewingCurrentMonth && (
+              <button
+                type="button"
+                onClick={() => {
+                  cancelReplayIfActive();
+                  onChangeMonth(currentMonthKey);
+                }}
+                className="px-2.5 py-1.5 text-xs font-semibold text-amber-200 bg-white/10 hover:bg-white/15 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                Current
+              </button>
+            )}
+
+            {/* Month / Today Segmented Toggle */}
+            <div
+              role="group"
+              aria-label="Monthly timeframe filter"
+              className="inline-flex items-center gap-0.5 p-0.5 bg-[#163A5F] border border-white/15 rounded-lg shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  cancelReplayIfActive();
+                  setTimeframe('month');
+                }}
+                className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  timeframe === 'month'
+                    ? 'bg-white text-[#0F2942] shadow-xs'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                {formatShortMonthLabel(selectedMonth)}
+              </button>
+              {isViewingCurrentMonth && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelReplayIfActive();
+                    setTimeframe('today');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    timeframe === 'today'
+                      ? 'bg-white text-[#0F2942] shadow-xs'
+                      : 'text-slate-200 hover:text-white'
+                  }`}
+                >
+                  <Flame
+                    className={`w-3.5 h-3.5 ${
+                      timeframe === 'today' ? 'text-amber-600' : 'text-amber-300'
+                    }`}
+                  />
+                  <span>Today</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={loading || members.length === 0}
+              onClick={async () => {
+                const text = buildStandupSummaryText({
+                  boardName: boardName || 'RK HR Team Scoreboard',
+                  monthLabel,
+                  topThree: topThree.map((r) => ({
+                    rank: r.rank,
+                    name: r.member.name,
+                    points: r.totalPoints,
+                    todayPoints: r.todayPoints,
+                  })),
+                  weeklySprint,
+                  risingStar,
+                  badgesByMember,
+                  members,
+                  activeContributorsCount,
+                  shareUrl,
+                });
+                try {
+                  await navigator.clipboard.writeText(text);
+                  setStandupCopied('copied');
+                  setTimeout(() => setStandupCopied('idle'), 2400);
+                } catch {
+                  setStandupCopied('error');
+                  setTimeout(() => setStandupCopied('idle'), 2800);
+                }
+              }}
+              title="Copy a WhatsApp / Slack ready standup recap of the current leaderboard"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-lg disabled:opacity-45 rk-press whitespace-nowrap shrink-0"
+            >
+              {standupCopied === 'copied' ? (
+                <Check
+                  key="recap-ok"
+                  className="w-3.5 h-3.5 text-emerald-300 shrink-0 rk-pop-tick"
+                />
+              ) : (
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {standupCopied === 'copied'
+                  ? 'Copied'
+                  : standupCopied === 'error'
+                    ? 'Failed'
+                    : 'Copy Recap'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
       {quickScoreSlot}
 
       {/* Authentic Stepped 2 · 1 · 3 Victory Podium */}
@@ -1192,169 +1355,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </section>
       )}
 
-      {/* Compact Month Switcher & Inline Summary */}
-      <div className="bg-white border border-slate-200 rounded-xl px-3.5 sm:px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Previous month"
-              onClick={() => {
-                cancelReplayIfActive();
-                onChangeMonth(shiftMonthKey(selectedMonth, -1));
-              }}
-              className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-1 text-sm font-bold text-slate-900 font-display min-w-28 sm:min-w-32 text-center">
-              {monthLabel}
-            </span>
-            <button
-              type="button"
-              aria-label="Next month"
-              onClick={() => {
-                cancelReplayIfActive();
-                onChangeMonth(shiftMonthKey(selectedMonth, 1));
-              }}
-              className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-          {!isViewingCurrentMonth && (
-            <button
-              type="button"
-              onClick={() => {
-                cancelReplayIfActive();
-                onChangeMonth(currentMonthKey);
-              }}
-              className="px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
-            >
-              Current Month
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 sm:gap-5">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-            {canViewScopedOverview ? (
-              <div>
-                <span className="text-slate-500">
-                  {isAdmin
-                    ? timeframe === 'today'
-                      ? 'Team Today: '
-                      : `Team ${formatShortMonthLabel(selectedMonth)}: `
-                    : timeframe === 'today'
-                      ? 'My Today: '
-                      : `My ${formatShortMonthLabel(selectedMonth)}: `}
-                </span>
-                <span className="font-mono tabular-nums font-bold text-slate-900">
-                  {loading ? '—' : `${formatPoints(scopedMonthPoints)} pts`}
-                </span>
-              </div>
-            ) : (
-              <div className="text-slate-500">Sign in to view your totals</div>
-            )}
-            <div className="text-slate-500">
-              <span>Updated </span>
-              <span className="font-medium text-slate-700">
-                {loading
-                  ? '—'
-                  : canViewScopedOverview
-                    ? formatUpdatedTimestamp(latestMonthUpdateMs)
-                    : '—'}
-              </span>
-            </div>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Monthly timeframe filter"
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                cancelReplayIfActive();
-                setTimeframe('month');
-              }}
-              className={`px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                timeframe === 'month'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {formatShortMonthLabel(selectedMonth)}
-            </button>
-            {isViewingCurrentMonth && (
-              <button
-                type="button"
-                onClick={() => {
-                  cancelReplayIfActive();
-                  setTimeframe('today');
-                }}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                  timeframe === 'today'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Flame className="w-3.5 h-3.5 text-amber-600" />
-                <span>Today</span>
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            disabled={loading || members.length === 0}
-            onClick={async () => {
-              const text = buildStandupSummaryText({
-                boardName: boardName || 'RK HR Team Scoreboard',
-                monthLabel,
-                topThree: topThree.map((r) => ({
-                  rank: r.rank,
-                  name: r.member.name,
-                  points: r.totalPoints,
-                  todayPoints: r.todayPoints,
-                })),
-                weeklySprint,
-                risingStar,
-                badgesByMember,
-                members,
-                activeContributorsCount,
-                shareUrl,
-              });
-              try {
-                await navigator.clipboard.writeText(text);
-                setStandupCopied('copied');
-                setTimeout(() => setStandupCopied('idle'), 2400);
-              } catch {
-                setStandupCopied('error');
-                setTimeout(() => setStandupCopied('idle'), 2800);
-              }
-            }}
-            title="Copy a WhatsApp / Slack ready standup recap of the current leaderboard"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 rk-press whitespace-nowrap shrink-0"
-          >
-            {standupCopied === 'copied' ? (
-              <Check key="recap-ok" className="w-3.5 h-3.5 text-emerald-700 shrink-0 rk-pop-tick" />
-            ) : (
-              <Share2 className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>
-              {standupCopied === 'copied'
-                ? 'Recap Copied'
-                : standupCopied === 'error'
-                  ? 'Copy Failed'
-                  : 'Copy Recap'}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Board Overview Strip */}
+      {/* Board Overview Strip (4 Unique Metrics, Zero Duplicates) */}
       <section
         aria-label="Monthly overview"
         className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4"
@@ -1381,7 +1382,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {!canViewScopedOverview
               ? 'Sign in to view yours'
-              : `${scopedEntriesForOverview.length} ${scopedEntriesForOverview.length === 1 ? 'update' : 'updates'} logged`}
+              : timeframe === 'today'
+                ? isAdmin
+                  ? 'Live team today'
+                  : 'Your live today'
+                : isAdmin
+                  ? `${formatShortMonthLabel(selectedMonth)} cumulative`
+                  : `Your ${formatShortMonthLabel(selectedMonth)} score`}
           </p>
         </div>
 
@@ -1429,16 +1436,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
 
         <div className="p-3.5 sm:px-5 sm:py-4 border-r border-slate-200 min-w-0">
-          <p className="text-[11px] font-medium text-slate-500 truncate">Top Leader</p>
-          <p className="mt-1 text-base sm:text-lg font-bold text-[#0F2942] truncate">
-            {loading ? '—' : leaderSummary.title}
-          </p>
-          <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
-            {loading ? '—' : leaderSummary.sub}
-          </p>
-        </div>
-
-        <div className="p-3.5 sm:px-5 sm:py-4 min-w-0">
           <p className="text-[11px] font-medium text-slate-500 truncate">Active Roster</p>
           <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
             {loading ? '—' : members.length}
@@ -1447,283 +1444,30 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             {loading ? '—' : `${activeContributorsCount} with scores`}
           </p>
         </div>
-      </section>
 
-      {/* Weekly Mini-Sprint, Rising Star & 1v1 Matchup Strip */}
-      {!loading && members.length > 0 && (
-        <section
-          aria-label="Weekly momentum highlights"
-          className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200"
-        >
-          {/* Row 1: This Week & Last Week Sprint Leaders */}
-          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
-            {[
-              {
-                side: weeklySprint.currentWeek,
-                note: weeklySprint.isSundayView ? 'Completed' : 'Resets Monday',
-                isCurrent: true,
-              },
-              {
-                side: weeklySprint.lastWeek,
-                note: 'Final',
-                isCurrent: false,
-              },
-            ].map(({ side, note, isCurrent }) => (
-              <div
-                key={side.label}
-                className="px-4 py-3 flex items-center justify-between gap-3 min-w-0"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  {side.leader ? (
-                    <div
-                      className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
-                      style={{ backgroundColor: side.leader.avatarColor }}
-                    >
-                      {getInitials(side.leader.memberName)}
-                    </div>
-                  ) : (
-                    <div
-                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
-                        side.tiedNames.length > 0
-                          ? 'bg-amber-50 border-amber-200 text-amber-600'
-                          : 'bg-slate-50 border-slate-200 text-slate-400'
-                      }`}
-                    >
-                      <Crown className="w-4 h-4" />
-                    </div>
-                  )}
-
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
-                      <span className="font-semibold text-slate-700">{side.label}</span>
-                      <span aria-hidden="true" className="text-slate-300">
-                        ·
-                      </span>
-                      <span className="font-mono tabular-nums">{side.rangeLabel}</span>
-                    </p>
-
-                    {side.leader ? (
-                      <p className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
-                        {isCurrent && (
-                          <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                        )}
-                        <span className="truncate">{side.leader.memberName}</span>
-                      </p>
-                    ) : side.tiedNames.length > 0 ? (
-                      <p className="text-sm font-semibold text-amber-800 truncate">
-                        {side.tiedNames.slice(0, 2).join(', ')}
-                        {side.tiedNames.length > 2 ? ` +${side.tiedNames.length - 2}` : ''}
-                      </p>
-                    ) : (
-                      <p className="text-sm font-medium text-slate-500 truncate">
-                        {side.isCompleted ? 'No winner last week' : 'No leader yet'}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <p
-                    className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
-                      side.leader
-                        ? 'text-emerald-700'
-                        : side.tiedNames.length > 0
-                          ? 'text-amber-700'
-                          : 'text-slate-500'
-                    }`}
-                  >
-                    {side.leader
-                      ? `+${formatPoints(side.leader.points)} pts`
-                      : side.tiedNames.length > 0
-                        ? `${side.tiedNames.length}-way tie`
-                        : 'Open'}
-                  </p>
-                  <p className="text-[11px] text-slate-400 whitespace-nowrap">
-                    {side.tiedNames.length > 0
-                      ? `+${formatPoints(side.topPoints)} each`
-                      : note}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Row 2: Rising Star (Biggest Jumper) & Friendly 1v1 Weekly Matchup */}
-          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 bg-slate-50/40">
-            {/* Rising Star */}
-            <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
-              <div
-                key={`rs-swap-${risingStarSwap.seq}`}
-                className={`flex items-center gap-3 min-w-0 ${
-                  risingStarSwap.seq > 0
-                    ? risingStarSwap.calm
-                      ? 'rk-leader-swap-calm'
-                      : 'rk-leader-swap'
-                    : ''
-                }`}
-              >
-                {risingStar.member ? (
-                  <div
-                    className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
-                    style={{ backgroundColor: risingStar.member.avatarColor }}
-                  >
-                    {getInitials(risingStar.member.memberName)}
-                  </div>
-                ) : (
-                  <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 bg-emerald-50 border border-emerald-200 text-emerald-700">
-                    <TrendingUp className="w-4 h-4" />
-                  </div>
-                )}
-
-                <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
-                    <TrendingUp className="w-3 h-3 text-emerald-600 shrink-0" />
-                    <span className="font-semibold text-slate-700">Rising Star</span>
-                    <span aria-hidden="true" className="text-slate-300">
-                      ·
-                    </span>
-                    <span>vs last week</span>
-                  </p>
-                  {risingStar.member ? (
-                    <p className="text-sm font-bold text-slate-900 truncate">
-                      {risingStar.member.memberName}
-                    </p>
-                  ) : risingStar.tiedNames.length > 0 ? (
-                    <p className="text-sm font-semibold text-amber-800 truncate">
-                      {risingStar.tiedNames.slice(0, 2).join(', ')}
-                      {risingStar.tiedNames.length > 2 ? ` +${risingStar.tiedNames.length - 2}` : ''}
-                    </p>
-                  ) : (
-                    <p className="text-sm font-medium text-slate-500 truncate">
-                      Open jumper slot
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="text-right shrink-0">
-                <p
-                  className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
-                    risingStar.member
-                      ? 'text-emerald-700'
-                      : risingStar.tiedNames.length > 0
-                        ? 'text-amber-700'
-                        : 'text-slate-500'
-                  }`}
-                >
-                  {risingStar.badgeText}
-                </p>
-                <p className="text-[11px] text-slate-400 font-mono tabular-nums whitespace-nowrap">
-                  {risingStar.subText}
-                </p>
-              </div>
-            </div>
-
-            {/* Friendly 1v1 Weekly Matchup */}
-            {weeklyMatchup && (
-              <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="flex items-center -space-x-2 shrink-0">
-                    <span
-                      className="w-8 h-8 rounded-lg border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
-                      style={{ backgroundColor: weeklyMatchup.left.avatarColor }}
-                      title={weeklyMatchup.left.memberName}
-                    >
-                      {getInitials(weeklyMatchup.left.memberName)}
-                    </span>
-                    {weeklyMatchup.right && (
-                      <span
-                        className="w-8 h-8 rounded-lg border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
-                        style={{ backgroundColor: weeklyMatchup.right.avatarColor }}
-                        title={weeklyMatchup.right.memberName}
-                      >
-                        {getInitials(weeklyMatchup.right.memberName)}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
-                      <Swords className="w-3 h-3 text-[#C81E1E] shrink-0" />
-                      <span className="font-semibold text-slate-700">
-                        {weeklyMatchup.isPersonal ? 'Your Weekly Duel' : 'Closest Weekly Duel'}
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300">
-                        ·
-                      </span>
-                      <span>Mon–Sat</span>
-                    </p>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold text-slate-900 truncate">
-                        {weeklyMatchup.headline}
-                      </p>
-                      <span
-                        className={`text-xs font-bold font-mono tabular-nums shrink-0 ${
-                          weeklyMatchup.isBye
-                            ? 'text-[#0F2942]'
-                            : weeklyMatchup.diffPts > 0
-                              ? 'text-emerald-700'
-                              : weeklyMatchup.diffPts < 0
-                                ? 'text-[#C81E1E]'
-                                : 'text-slate-500'
-                        }`}
-                      >
-                        {!weeklyMatchup.isBye && weeklyMatchup.right && weeklyMatchup.diffPts !== 0 ? (
-                          weeklyMatchup.diffPts > 0 ? (
-                            weeklyMatchup.isPersonal ? (
-                              <>
-                                +<AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} /> ahead
-                              </>
-                            ) : (
-                              <>
-                                {weeklyMatchup.left.memberName.split(' ')[0]} leads by{' '}
-                                <AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} />
-                              </>
-                            )
-                          ) : weeklyMatchup.isPersonal ? (
-                            <>
-                              -<AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} /> behind
-                            </>
-                          ) : (
-                            <>
-                              {weeklyMatchup.right.memberName.split(' ')[0]} leads by{' '}
-                              <AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} />
-                            </>
-                          )
-                        ) : (
-                          weeklyMatchup.subText
-                        )}
-                      </span>
-                    </div>
-                    {!weeklyMatchup.isBye && weeklyMatchup.right && (
-                      <div className="flex items-center gap-2">
-                        <AnimatedNumber
-                          value={weeklyMatchup.left.thisWeekPts}
-                          formatter={formatPoints}
-                          durationMs={420}
-                          className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
-                        />
-                        <div className="h-1.5 flex-1 bg-red-200/80 rounded-full overflow-hidden">
-                          <div
-                            className="h-full w-full bg-[#0F2942] rk-bar-race"
-                            style={{ transform: `scaleX(${Math.max(0.08, Math.min(0.92, weeklyMatchup.leftSharePct / 100))})` }}
-                          />
-                        </div>
-                        <AnimatedNumber
-                          value={weeklyMatchup.right.thisWeekPts}
-                          formatter={formatPoints}
-                          durationMs={420}
-                          className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
-                        />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+        <div className="p-3.5 sm:px-5 sm:py-4 min-w-0">
+          <p className="text-[11px] font-medium text-slate-500 truncate">
+            {isAdmin ? 'Updates Logged' : 'My Updates'}
+          </p>
+          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0F2942] truncate">
+            {loading || !canViewScopedOverview ? (
+              '—'
+            ) : (
+              <AnimatedNumber
+                value={scopedEntriesForOverview.length}
+                formatter={(val) => Math.round(val).toLocaleString()}
+              />
             )}
-          </div>
-        </section>
-      )}
+          </p>
+          <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
+            {!canViewScopedOverview
+              ? 'Sign in to view yours'
+              : scopedEntriesForOverview.length === 0
+                ? 'No entries yet'
+                : `Avg ${avgPointsPerUpdate > 0 ? `+${formatPoints(avgPointsPerUpdate)}` : formatPoints(avgPointsPerUpdate)} pts/entry`}
+          </p>
+        </div>
+      </section>
 
       {/* Join Prompt if signed in and not yet on the board */}
       {!loading && isSignedIn && !isCurrentUserOnBoard && (
@@ -2527,6 +2271,293 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </>
         )}
       </div>
+
+      {/* Weekly Highlights (Relocated Below Rankings Table) */}
+      {!loading && members.length > 0 && (
+        <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+            <h2 className="text-sm font-bold text-slate-900 font-display">
+              Weekly Highlights
+            </h2>
+            <span className="text-xs text-slate-500">
+              Mon–Sat sprints · Sundays skipped
+            </span>
+          </div>
+
+          <section
+            aria-label="Weekly momentum highlights"
+            className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200"
+          >
+            {/* Row 1: This Week & Last Week Sprint Leaders */}
+            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+              {[
+                {
+                  side: weeklySprint.currentWeek,
+                  note: weeklySprint.isSundayView ? 'Completed' : 'Resets Monday',
+                  isCurrent: true,
+                },
+                {
+                  side: weeklySprint.lastWeek,
+                  note: 'Final',
+                  isCurrent: false,
+                },
+              ].map(({ side, note, isCurrent }) => (
+                <div
+                  key={side.label}
+                  className="px-4 py-3 flex items-center justify-between gap-3 min-w-0"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {side.leader ? (
+                      <div
+                        className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
+                        style={{ backgroundColor: side.leader.avatarColor }}
+                      >
+                        {getInitials(side.leader.memberName)}
+                      </div>
+                    ) : (
+                      <div
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+                          side.tiedNames.length > 0
+                            ? 'bg-amber-50 border-amber-200 text-amber-600'
+                            : 'bg-slate-50 border-slate-200 text-slate-400'
+                        }`}
+                      >
+                        <Crown className="w-4 h-4" />
+                      </div>
+                    )}
+
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
+                        <span className="font-semibold text-slate-700">{side.label}</span>
+                        <span aria-hidden="true" className="text-slate-300">
+                          ·
+                        </span>
+                        <span className="font-mono tabular-nums">{side.rangeLabel}</span>
+                      </p>
+
+                      {side.leader ? (
+                        <p className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+                          {isCurrent && (
+                            <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          )}
+                          <span className="truncate">{side.leader.memberName}</span>
+                        </p>
+                      ) : side.tiedNames.length > 0 ? (
+                        <p className="text-sm font-semibold text-amber-800 truncate">
+                          {side.tiedNames.slice(0, 2).join(', ')}
+                          {side.tiedNames.length > 2 ? ` +${side.tiedNames.length - 2}` : ''}
+                        </p>
+                      ) : (
+                        <p className="text-sm font-medium text-slate-500 truncate">
+                          {side.isCompleted ? 'No winner last week' : 'No leader yet'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <p
+                      className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
+                        side.leader
+                          ? 'text-emerald-700'
+                          : side.tiedNames.length > 0
+                            ? 'text-amber-700'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {side.leader
+                        ? `+${formatPoints(side.leader.points)} pts`
+                        : side.tiedNames.length > 0
+                          ? `${side.tiedNames.length}-way tie`
+                          : 'Open'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 whitespace-nowrap">
+                      {side.tiedNames.length > 0
+                        ? `+${formatPoints(side.topPoints)} each`
+                        : note}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Row 2: Rising Star (Biggest Jumper) & Friendly 1v1 Weekly Matchup */}
+            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 bg-slate-50/40">
+              {/* Rising Star */}
+              <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+                <div
+                  key={`rs-swap-${risingStarSwap.seq}`}
+                  className={`flex items-center gap-3 min-w-0 ${
+                    risingStarSwap.seq > 0
+                      ? risingStarSwap.calm
+                        ? 'rk-leader-swap-calm'
+                        : 'rk-leader-swap'
+                      : ''
+                  }`}
+                >
+                  {risingStar.member ? (
+                    <div
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0"
+                      style={{ backgroundColor: risingStar.member.avatarColor }}
+                    >
+                      {getInitials(risingStar.member.memberName)}
+                    </div>
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 bg-emerald-50 border border-emerald-200 text-emerald-700">
+                      <TrendingUp className="w-4 h-4" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
+                      <TrendingUp className="w-3 h-3 text-emerald-600 shrink-0" />
+                      <span className="font-semibold text-slate-700">Rising Star</span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span>vs last week</span>
+                    </p>
+                    {risingStar.member ? (
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {risingStar.member.memberName}
+                      </p>
+                    ) : risingStar.tiedNames.length > 0 ? (
+                      <p className="text-sm font-semibold text-amber-800 truncate">
+                        {risingStar.tiedNames.slice(0, 2).join(', ')}
+                        {risingStar.tiedNames.length > 2 ? ` +${risingStar.tiedNames.length - 2}` : ''}
+                      </p>
+                    ) : (
+                      <p className="text-sm font-medium text-slate-500 truncate">
+                        Open jumper slot
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <p
+                    className={`text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
+                      risingStar.member
+                        ? 'text-emerald-700'
+                        : risingStar.tiedNames.length > 0
+                          ? 'text-amber-700'
+                          : 'text-slate-500'
+                    }`}
+                  >
+                    {risingStar.badgeText}
+                  </p>
+                  <p className="text-[11px] text-slate-400 font-mono tabular-nums whitespace-nowrap">
+                    {risingStar.subText}
+                  </p>
+                </div>
+              </div>
+
+              {/* Friendly 1v1 Weekly Matchup */}
+              {weeklyMatchup && (
+                <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-center -space-x-2 shrink-0">
+                      <span
+                        className="w-8 h-8 rounded-lg border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
+                        style={{ backgroundColor: weeklyMatchup.left.avatarColor }}
+                        title={weeklyMatchup.left.memberName}
+                      >
+                        {getInitials(weeklyMatchup.left.memberName)}
+                      </span>
+                      {weeklyMatchup.right && (
+                        <span
+                          className="w-8 h-8 rounded-lg border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
+                          style={{ backgroundColor: weeklyMatchup.right.avatarColor }}
+                          title={weeklyMatchup.right.memberName}
+                        >
+                          {getInitials(weeklyMatchup.right.memberName)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
+                        <Swords className="w-3 h-3 text-[#C81E1E] shrink-0" />
+                        <span className="font-semibold text-slate-700">
+                          {weeklyMatchup.isPersonal ? 'Your Weekly Duel' : 'Closest Weekly Duel'}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">
+                          ·
+                        </span>
+                        <span>Mon–Sat</span>
+                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold text-slate-900 truncate">
+                          {weeklyMatchup.headline}
+                        </p>
+                        <span
+                          className={`text-xs font-bold font-mono tabular-nums shrink-0 ${
+                            weeklyMatchup.isBye
+                              ? 'text-[#0F2942]'
+                              : weeklyMatchup.diffPts > 0
+                                ? 'text-emerald-700'
+                                : weeklyMatchup.diffPts < 0
+                                  ? 'text-[#C81E1E]'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {!weeklyMatchup.isBye && weeklyMatchup.right && weeklyMatchup.diffPts !== 0 ? (
+                            weeklyMatchup.diffPts > 0 ? (
+                              weeklyMatchup.isPersonal ? (
+                                <>
+                                  +<AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} /> ahead
+                                </>
+                              ) : (
+                                <>
+                                  {weeklyMatchup.left.memberName.split(' ')[0]} leads by{' '}
+                                  <AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} />
+                                </>
+                              )
+                            ) : weeklyMatchup.isPersonal ? (
+                              <>
+                                -<AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} /> behind
+                              </>
+                            ) : (
+                              <>
+                                {weeklyMatchup.right.memberName.split(' ')[0]} leads by{' '}
+                                <AnimatedNumber value={Math.abs(weeklyMatchup.diffPts)} formatter={formatPoints} durationMs={420} />
+                              </>
+                            )
+                          ) : (
+                            weeklyMatchup.subText
+                          )}
+                        </span>
+                      </div>
+                      {!weeklyMatchup.isBye && weeklyMatchup.right && (
+                        <div className="flex items-center gap-2">
+                          <AnimatedNumber
+                            value={weeklyMatchup.left.thisWeekPts}
+                            formatter={formatPoints}
+                            durationMs={420}
+                            className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
+                          />
+                          <div className="h-1.5 flex-1 bg-red-200/80 rounded-full overflow-hidden">
+                            <div
+                              className="h-full w-full bg-[#0F2942] rk-bar-race"
+                              style={{ transform: `scaleX(${Math.max(0.08, Math.min(0.92, weeklyMatchup.leftSharePct / 100))})` }}
+                            />
+                          </div>
+                          <AnimatedNumber
+                            value={weeklyMatchup.right.thisWeekPts}
+                            formatter={formatPoints}
+                            durationMs={420}
+                            className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Instant Slide-Over Score Breakdown Drawer */}
       {inspectedMember && (
