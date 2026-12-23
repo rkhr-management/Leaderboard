@@ -309,7 +309,7 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
             <p className="text-slate-600 leading-relaxed">
               Shows today&apos;s progress toward the board&apos;s daily target (currently{' '}
               <span className="font-mono font-semibold text-slate-800">{dailyTarget} pts/day</span>
-              ) and your consecutive positive days. <strong className="text-slate-800">Sundays are skipped</strong> so your streak stays safe over the weekend.
+              ) and your consecutive positive days. <strong className="text-slate-800">Sundays and 2nd &amp; 4th Saturdays are skipped</strong> so your streak stays safe on holidays.
             </p>
           </div>
 

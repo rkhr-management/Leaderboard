@@ -151,7 +151,7 @@ export const BADGE_CATALOG: BadgeCatalogEntry[] = [
     category: 'momentum',
     categoryLabel: 'Momentum',
     howToEarn:
-      'Hold the longest active streak of consecutive positive days. Sundays are skipped automatically.',
+      'Hold the longest active streak of consecutive positive days. Sundays and 2nd & 4th Saturdays are skipped automatically.',
     shortRule: 'Longest active streak',
     minLabel: '2+ day streak',
     unitSuffix: 'days',
@@ -578,9 +578,24 @@ export function computeMemberTodayPoints(
 }
 
 /**
- * Counts consecutive non-Sunday calendar days where the member has net positive points (> 0).
- * Sundays are skipped automatically. If today (when not Sunday) has no positive log yet,
- * starts checking from the previous non-Sunday so active streaks stay alive until end of day.
+ * Returns true for weekly/monthly holidays excluded from consistency streaks:
+ * every Sunday and the 2nd & 4th Saturday of each month.
+ */
+export function isStreakHoliday(date: Date): boolean {
+  const day = date.getDay();
+  if (day === 0) return true; // Sunday
+  if (day === 6) {
+    const nthSaturday = Math.ceil(date.getDate() / 7);
+    return nthSaturday === 2 || nthSaturday === 4;
+  }
+  return false;
+}
+
+/**
+ * Counts consecutive working days where the member has net positive points (> 0).
+ * Sundays and the 2nd & 4th Saturdays of each month are skipped automatically.
+ * If today (when a working day) has no positive log yet, starts checking from
+ * the previous working day so active streaks stay alive until end of day.
  */
 export function computeMemberStreak(
   memberId: string,
@@ -601,21 +616,21 @@ export function computeMemberStreak(
   const cursor = new Date(referenceMs);
   cursor.setHours(12, 0, 0, 0);
 
-  while (cursor.getDay() === 0) {
+  while (isStreakHoliday(cursor)) {
     cursor.setDate(cursor.getDate() - 1);
   }
 
   const todayNet = dailyNet.get(toDateKey(cursor.getTime())) ?? 0;
   if (todayNet <= 0) {
     cursor.setDate(cursor.getDate() - 1);
-    while (cursor.getDay() === 0) {
+    while (isStreakHoliday(cursor)) {
       cursor.setDate(cursor.getDate() - 1);
     }
   }
 
   let streak = 0;
   for (let i = 0; i < 366; i++) {
-    while (cursor.getDay() === 0) {
+    while (isStreakHoliday(cursor)) {
       cursor.setDate(cursor.getDate() - 1);
     }
     const key = toDateKey(cursor.getTime());

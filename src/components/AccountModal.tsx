@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, KeyRound, LogOut, Trash2, X } from 'lucide-react';
-import { AccountSession, isPrimaryAdmin, VALIDATION_LIMITS } from '../types';
-import { getAdminPasswordStatus } from '../services/boardService';
+import { AlertTriangle, Check, CheckCircle2, KeyRound, LogOut, Trash2, X } from 'lucide-react';
+import { AccountSession, ADMIN_ACCOUNT_ID, ADMIN_EMAIL, isPrimaryAdmin, VALIDATION_LIMITS } from '../types';
+import { getAdminPasswordStatus, submitPasswordResetRequest } from '../services/boardService';
+import {
+  getAccountForgotPasswordMode,
+  shouldPromptAddPassword,
+  validateAccountPasswordChange,
+} from '../utils/authLogic';
 import { PasswordInput } from './PasswordInput';
 
 interface AccountModalProps {
@@ -38,40 +43,79 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
+  const [showForgotPanel, setShowForgotPanel] = useState(false);
+  const [resetNote, setResetNote] = useState('');
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [resetErrorMsg, setResetErrorMsg] = useState<string | null>(null);
+  const [adminResetPw, setAdminResetPw] = useState('');
+  const [adminResetConfirm, setAdminResetConfirm] = useState('');
+
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [adminUsesServerSecret, setAdminUsesServerSecret] = useState(false);
+  const [adminStatusChecked, setAdminStatusChecked] = useState(!isPrimaryAdmin(session));
   const passwordSectionRef = useRef<HTMLDivElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const primaryAdmin = isPrimaryAdmin(session);
   const hasPassword = Boolean(session.hasPassword);
 
+  const promptAddPassword =
+    adminStatusChecked &&
+    shouldPromptAddPassword({
+      isPrimaryAdmin: primaryAdmin,
+      hasPassword,
+      adminUsesServerSecret,
+    });
+
+  const forgotPasswordMode = adminStatusChecked
+    ? getAccountForgotPasswordMode({
+        isPrimaryAdmin: primaryAdmin,
+        hasPassword,
+        adminUsesServerSecret,
+      })
+    : 'none';
+
   useEffect(() => {
-    if (!primaryAdmin) return;
+    if (!primaryAdmin) {
+      setAdminStatusChecked(true);
+      return;
+    }
     let active = true;
     getAdminPasswordStatus()
       .then((status) => {
-        if (active) setAdminUsesServerSecret(status.backend === 'server');
+        if (active) {
+          setAdminUsesServerSecret(status.backend === 'server');
+          setAdminStatusChecked(true);
+        }
       })
       .catch(() => {
-        if (active) setAdminUsesServerSecret(false);
+        if (active) {
+          setAdminUsesServerSecret(false);
+          setAdminStatusChecked(true);
+        }
       });
     return () => {
       active = false;
     };
   }, [primaryAdmin]);
 
+  const focusPasswordSection = () => {
+    requestAnimationFrame(() => {
+      passwordSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      passwordInputRef.current?.focus();
+    });
+  };
+
   useEffect(() => {
-    if (initialFocusSection === 'password' && !primaryAdmin) {
-      requestAnimationFrame(() => {
-        passwordSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        passwordInputRef.current?.focus();
-      });
+    if (!adminStatusChecked) return;
+    if (promptAddPassword || (initialFocusSection === 'password' && !(primaryAdmin && adminUsesServerSecret))) {
+      focusPasswordSection();
     }
-  }, [initialFocusSection, primaryAdmin]);
+  }, [adminStatusChecked, promptAddPassword, initialFocusSection, primaryAdmin, adminUsesServerSecret]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,16 +140,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setPasswordError(null);
     setPasswordSuccess(null);
 
-    if (hasPassword && !currentPassword) {
-      setPasswordError('Please enter your current password.');
-      return;
-    }
-    if (newPassword.length < VALIDATION_LIMITS.MIN_PASSWORD_LEN) {
-      setPasswordError(`Password must be at least ${VALIDATION_LIMITS.MIN_PASSWORD_LEN} characters.`);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('New passwords do not match.');
+    const validationErr = validateAccountPasswordChange({
+      hasPassword,
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    });
+    if (validationErr) {
+      setPasswordError(validationErr);
       return;
     }
 
@@ -121,10 +163,65 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setShowForgotPanel(false);
     } catch (err) {
       setPasswordError(err instanceof Error ? err.message : 'Unable to update password.');
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const handleTeammateResetRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetSubmitting(true);
+    setResetErrorMsg(null);
+    setResetSentMsg(null);
+    try {
+      const res = await submitPasswordResetRequest({
+        email: session.email,
+        name: session.name,
+        note: resetNote,
+      });
+      setResetNote('');
+      setResetSentMsg(
+        res.alreadyPending
+          ? `A reset request is already waiting for ${ADMIN_EMAIL}.`
+          : `Request sent! Once ${ADMIN_EMAIL} approves it, you can pick a new password on your next sign-in.`
+      );
+    } catch (err) {
+      setResetErrorMsg(err instanceof Error ? err.message : 'Unable to send reset request.');
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
+
+  const handleAdminFirestoreReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetErrorMsg(null);
+    setResetSentMsg(null);
+
+    const validationErr = validateAccountPasswordChange({
+      hasPassword: false,
+      currentPassword: '',
+      newPassword: adminResetPw,
+      confirmPassword: adminResetConfirm,
+    });
+    if (validationErr) {
+      setResetErrorMsg(validationErr);
+      return;
+    }
+
+    setResetSubmitting(true);
+    try {
+      await onSetPassword(adminResetPw);
+      setAdminResetPw('');
+      setAdminResetConfirm('');
+      setPasswordSuccess('Admin password reset. Your new password is active now.');
+      setShowForgotPanel(false);
+    } catch (err) {
+      setResetErrorMsg(err instanceof Error ? err.message : 'Unable to reset admin password.');
+    } finally {
+      setResetSubmitting(false);
     }
   };
 
@@ -161,6 +258,29 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Immediate prompt whenever an account has no password set yet */}
+        {promptAddPassword && (
+          <div
+            role="status"
+            className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-2 text-xs text-amber-950 leading-relaxed">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                <strong>No password set yet.</strong> Please add a password below so only you can
+                sign in with <span className="font-mono">{session.email}</span>.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={focusPasswordSection}
+              className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] whitespace-nowrap shrink-0"
+            >
+              Add Password
+            </button>
+          </div>
+        )}
 
         {errorMsg && (
           <div
@@ -214,10 +334,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         </form>
 
         {/* Password Section */}
-        <div
-          ref={passwordSectionRef}
-          className="pt-5 border-t border-slate-200 space-y-3"
-        >
+        <div ref={passwordSectionRef} className="pt-5 border-t border-slate-200 space-y-3">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-[#0F2942]" />
             <h3 className="text-sm font-semibold text-slate-900">
@@ -335,6 +452,163 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 </button>
               </div>
             </form>
+          )}
+
+          {/* Forgot Password option placed directly below the password form */}
+          {forgotPasswordMode !== 'none' && (
+            <div className="pt-2 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  aria-expanded={showForgotPanel}
+                  onClick={() => {
+                    setShowForgotPanel((prev) => !prev);
+                    setResetErrorMsg(null);
+                    setResetSentMsg(null);
+                  }}
+                  className="text-xs font-semibold text-[#C81E1E] hover:underline"
+                >
+                  {showForgotPanel ? 'Hide Forgot Password' : 'Forgot password?'}
+                </button>
+              </div>
+
+              {showForgotPanel && forgotPasswordMode === 'admin_server_hint' && (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                  To reset the primary admin password on this server, update{' '}
+                  <span className="font-mono text-slate-900">ADMIN_PASSWORD</span> in{' '}
+                  <strong>Settings → Secrets</strong> (or remove{' '}
+                  <span className="font-mono text-slate-900">.runtime/admin-auth.json</span> to run
+                  first-time setup again).
+                </div>
+              )}
+
+              {showForgotPanel && forgotPasswordMode === 'teammate_request' && (
+                <form
+                  onSubmit={handleTeammateResetRequest}
+                  className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
+                >
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    Send a reset request to <strong>{ADMIN_EMAIL}</strong>. Once approved, you can
+                    choose a new password on your next sign-in.
+                  </p>
+
+                  {resetErrorMsg && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                    >
+                      {resetErrorMsg}
+                    </div>
+                  )}
+
+                  {resetSentMsg ? (
+                    <div
+                      role="status"
+                      className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2"
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{resetSentMsg}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <textarea
+                        rows={2}
+                        maxLength={VALIDATION_LIMITS.MAX_RESET_NOTE_LEN}
+                        value={resetNote}
+                        onChange={(e) => setResetNote(e.target.value)}
+                        placeholder="Optional note for admin (e.g. forgot my password)"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                      />
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={resetSubmitting}
+                          className="px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-60"
+                        >
+                          {resetSubmitting ? 'Sending...' : 'Send Reset Request'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </form>
+              )}
+
+              {showForgotPanel && forgotPasswordMode === 'admin_firestore_reset' && (
+                <form
+                  onSubmit={handleAdminFirestoreReset}
+                  className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
+                >
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    Since you are already signed in as <strong>{ADMIN_EMAIL}</strong>, you can set
+                    a new admin password below without entering the old one.
+                  </p>
+
+                  {resetErrorMsg && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                    >
+                      {resetErrorMsg}
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="acct-admin-reset-pw"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      New Admin Password
+                    </label>
+                    <PasswordInput
+                      id="acct-admin-reset-pw"
+                      required
+                      autoComplete="new-password"
+                      minLength={VALIDATION_LIMITS.MIN_PASSWORD_LEN}
+                      maxLength={VALIDATION_LIMITS.MAX_PASSWORD_LEN}
+                      value={adminResetPw}
+                      onChange={setAdminResetPw}
+                      placeholder={`At least ${VALIDATION_LIMITS.MIN_PASSWORD_LEN} characters`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="acct-admin-reset-confirm"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Confirm New Password
+                    </label>
+                    <PasswordInput
+                      id="acct-admin-reset-confirm"
+                      required
+                      autoComplete="new-password"
+                      minLength={VALIDATION_LIMITS.MIN_PASSWORD_LEN}
+                      maxLength={VALIDATION_LIMITS.MAX_PASSWORD_LEN}
+                      value={adminResetConfirm}
+                      onChange={setAdminResetConfirm}
+                      placeholder="Re-enter new password"
+                    />
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    If you are ever locked out while signed out, set{' '}
+                    <span className="font-mono text-slate-700">passwordResetUnlocked: true</span> on{' '}
+                    <span className="font-mono text-slate-700">accounts/{ADMIN_ACCOUNT_ID}</span> in
+                    Firebase Console.
+                  </p>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={resetSubmitting}
+                      className="px-3.5 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-lg hover:bg-[#A61717] disabled:opacity-60"
+                    >
+                      {resetSubmitting ? 'Resetting...' : 'Reset Admin Password'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           )}
         </div>
 

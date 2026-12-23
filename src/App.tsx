@@ -783,7 +783,10 @@ function MainApp() {
               <button
                 type="button"
                 aria-label="Account settings"
-                onClick={() => setShowAccountModal(true)}
+                onClick={() => {
+                  setAccountFocusSection(session.hasPassword === false ? 'password' : 'profile');
+                  setShowAccountModal(true);
+                }}
                 className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 rk-press whitespace-nowrap shrink-0 max-w-44 truncate"
               >
                 <UserCog className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -893,6 +896,7 @@ function MainApp() {
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
+                      setAccountFocusSection(session.hasPassword === false ? 'password' : 'profile');
                       setShowAccountModal(true);
                     }}
                     className="w-full mt-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg"

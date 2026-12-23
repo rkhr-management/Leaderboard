@@ -18,52 +18,7 @@ import {
   submitPasswordResetRequest,
 } from '../services/boardService';
 import { PasswordInput } from './PasswordInput';
-
-function levenshtein(a: string, b: string): number {
-  const dp: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    let prev = dp[0];
-    dp[0] = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      const temp = dp[j];
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
-      prev = temp;
-    }
-  }
-  return dp[b.length];
-}
-
-function getEmailTypoSuggestion(rawEmail: string): string | null {
-  const clean = rawEmail.trim().toLowerCase();
-  const atIdx = clean.indexOf('@');
-  if (atIdx <= 0 || atIdx === clean.length - 1) return null;
-  const local = clean.slice(0, atIdx);
-  const domain = clean.slice(atIdx + 1);
-  if (domain === 'rkhrm.com') return null;
-
-  const commonTypos = new Set([
-    'rkrhm.com',
-    'rkhmr.com',
-    'rkhrn.com',
-    'rhkrm.com',
-    'rkhrm.co',
-    'rkhrm.con',
-    'rkhrm.om',
-    'rkhrm.cm',
-  ]);
-
-  if (
-    commonTypos.has(domain) ||
-    (domain.includes('.') && levenshtein(domain, 'rkhrm.com') <= 2 && domain !== 'rkhrm.in')
-  ) {
-    return `${local}@rkhrm.com`;
-  }
-  if (local === 'hello' && domain === 'rkhrm.in') {
-    return ADMIN_EMAIL;
-  }
-  return null;
-}
+import { determineLoginStep, getEmailTypoSuggestion } from '../utils/authLogic';
 
 type ModalStep =
   | 'email'
@@ -137,22 +92,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setName(info.name);
       setDepartment(info.department);
 
-      if (info.isAdminEmail) {
-        const status = await getAdminPasswordStatus();
-        if (status.backend === 'server') {
-          setStep(status.configured ? 'admin_signin' : 'admin_setup');
-        } else {
-          setStep(info.hasPassword ? 'admin_signin' : 'admin_setup');
-        }
-      } else if (!info.exists) {
-        setStep('signup');
-      } else if (info.passwordResetUnlocked) {
-        setStep('reset_unlocked');
-      } else if (info.hasPassword) {
-        setStep('signin');
-      } else {
-        setStep('legacy_signin');
-      }
+      const adminStatus = info.isAdminEmail ? await getAdminPasswordStatus() : null;
+      setStep(
+        determineLoginStep({
+          isAdminEmail: info.isAdminEmail,
+          exists: info.exists,
+          hasPassword: info.hasPassword,
+          passwordResetUnlocked: info.passwordResetUnlocked,
+          adminBackend: adminStatus?.backend ?? 'firestore',
+          adminServerConfigured: Boolean(adminStatus?.configured),
+        })
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to check your email right now.');
     } finally {

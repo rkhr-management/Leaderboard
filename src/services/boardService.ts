@@ -29,6 +29,13 @@ import {
   ScoringPolicy,
   VALIDATION_LIMITS,
 } from '../types';
+import {
+  hashPasswordWithSalt,
+  validatePasswordInput,
+  verifyPasswordHash,
+} from '../utils/authLogic';
+
+export { hashPasswordWithSalt };
 
 const SESSION_STORAGE_KEY = 'pointledger_account_session_v1';
 
@@ -138,94 +145,6 @@ export type LoginAuthMode =
   | 'reset_unlocked'
   | 'admin_signin'
   | 'admin_setup';
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function hexToBytes(hex: string): Uint8Array {
-  const clean = hex.trim().toLowerCase();
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
-}
-
-function generateSaltHex(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  return bytesToHex(bytes);
-}
-
-function constantTimeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-function validatePasswordInput(password: string): string {
-  if (password.length < VALIDATION_LIMITS.MIN_PASSWORD_LEN) {
-    throw new Error(`Password must be at least ${VALIDATION_LIMITS.MIN_PASSWORD_LEN} characters.`);
-  }
-  if (password.length > VALIDATION_LIMITS.MAX_PASSWORD_LEN) {
-    throw new Error(`Password must be ${VALIDATION_LIMITS.MAX_PASSWORD_LEN} characters or fewer.`);
-  }
-  return password;
-}
-
-export async function hashPasswordWithSalt(
-  password: string,
-  existingSalt?: string
-): Promise<{ salt: string; hash: string }> {
-  const salt = existingSalt && /^[a-f0-9]{32}$/i.test(existingSalt)
-    ? existingSalt.toLowerCase()
-    : generateSaltHex();
-
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoder = new TextEncoder();
-    const keyMaterial = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(password),
-      { name: 'PBKDF2' },
-      false,
-      ['deriveBits']
-    );
-    const derived = await crypto.subtle.deriveBits(
-      {
-        name: 'PBKDF2',
-        salt: hexToBytes(salt) as unknown as BufferSource,
-        iterations: 100_000,
-        hash: 'SHA-256',
-      },
-      keyMaterial,
-      256
-    );
-    return { salt, hash: bytesToHex(new Uint8Array(derived)) };
-  }
-
-  throw new Error('Secure password hashing is unavailable in this browser.');
-}
-
-async function verifyPasswordHash(
-  password: string,
-  salt: string,
-  expectedHash: string
-): Promise<boolean> {
-  const { hash } = await hashPasswordWithSalt(password, salt);
-  return constantTimeEqualHex(hash.toLowerCase(), expectedHash.toLowerCase());
-}
 
 export async function getAdminPasswordStatus(): Promise<AdminPasswordStatus> {
   try {
@@ -366,6 +285,7 @@ export async function authenticateOrCreateAccount(params: {
       sessionHasPassword = true;
     } else if (
       params.mode === 'admin_setup' ||
+      (params.mode === 'reset_unlocked' && existingAccount?.passwordResetUnlocked === true) ||
       !(existingAccount?.hasPassword && existingAccount.passwordSalt && existingAccount.passwordHash)
     ) {
       const validPassword = validatePasswordInput(params.password);

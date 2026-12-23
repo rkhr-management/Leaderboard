@@ -644,7 +644,7 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
               {targetStreak > 0 && (
                 <span
                   className="inline-flex items-center gap-1 text-slate-700 font-medium whitespace-nowrap"
-                  title="Consecutive positive days (Sundays skipped)"
+                  title="Consecutive positive days (Sundays and 2nd & 4th Saturdays skipped)"
                 >
                   <span aria-hidden="true" className="text-slate-300">
                     ·
