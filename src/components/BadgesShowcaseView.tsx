@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, Check, ChevronLeft, ChevronRight, Circle, Crown, ShieldCheck, Users, X } from 'lucide-react';
+import { Award, Check, ChevronLeft, ChevronRight, Circle, Crown, ShieldCheck, Trophy, Users, X } from 'lucide-react';
 import { BoardMember, ScoreEntry } from '../types';
 import {
   formatMonthLabel,
@@ -12,7 +12,9 @@ import {
   BadgeShowcaseItem,
   computeBadgeShowcaseData,
 } from '../utils/engagement';
+import { computeMonthlyHallOfFame } from '../utils/trophies';
 import { BadgeMedallion } from './BadgeIcons';
+import { HallOfFamePanel } from './TrophyShowcasePanels';
 
 interface BadgesShowcaseViewProps {
   members: BoardMember[];
@@ -40,6 +42,8 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+type ShowcaseView = 'badges' | 'hall_of_fame';
+
 export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
   members,
   entries,
@@ -49,6 +53,7 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
   currentAccountId,
   onRequireLogin,
 }) => {
+  const [view, setView] = useState<ShowcaseView>('badges');
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(null);
 
@@ -66,6 +71,11 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
   const showcase = useMemo(
     () => computeBadgeShowcaseData(members, entries, selectedMonth, currentMemberId),
     [members, entries, selectedMonth, currentMemberId]
+  );
+
+  const hallOfFame = useMemo(
+    () => computeMonthlyHallOfFame(members, entries, currentMonthKey),
+    [members, entries, currentMonthKey]
   );
 
   const visibleItems = useMemo(() => {
@@ -95,54 +105,108 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Compact Header & Month Switcher */}
-      <div className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[11px] text-slate-300 font-medium truncate">
-            RK HR Management · Monthly Recognition
-          </p>
-          <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white flex items-center gap-2">
-            <Award className="w-5 h-5 text-amber-400 shrink-0" />
-            <span>Badge Showcase</span>
-          </h1>
-          <p className="text-xs text-slate-300/90 mt-0.5">
-            Every badge, who currently holds it, and how to earn it. Competitive badges go to the sole leader only.
-          </p>
+      <div className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] text-slate-300 font-medium truncate">
+              RK HR Management · Trophy Room
+            </p>
+            <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white flex items-center gap-2">
+              {view === 'hall_of_fame' ? (
+                <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
+              ) : (
+                <Award className="w-5 h-5 text-amber-400 shrink-0" />
+              )}
+              <span>
+                {view === 'badges' ? 'Badge Showcase' : 'Monthly Hall of Fame'}
+              </span>
+            </h1>
+            <p className="text-xs text-slate-300/90 mt-0.5">
+              {view === 'badges'
+                ? 'Every badge, who currently holds it, and how to earn it. Competitive badges go to the sole leader only.'
+                : 'Permanent trophy shelf preserving the Top 3 champions of every completed month.'}
+            </p>
+          </div>
+
+          {view === 'badges' && (
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 bg-[#163A5F] border border-white/15 rounded-lg p-1">
+                <button
+                  type="button"
+                  aria-label="Previous month"
+                  onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
+                  className="p-1.5 text-slate-200 hover:text-white rounded-md hover:bg-white/10 transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="px-2 text-xs font-bold text-white min-w-28 text-center whitespace-nowrap">
+                  {formatMonthLabel(selectedMonth)}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next month"
+                  onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
+                  className="p-1.5 text-slate-200 hover:text-white rounded-md hover:bg-white/10 transition-colors"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              {!isViewingCurrentMonth && (
+                <button
+                  type="button"
+                  onClick={() => onChangeMonth(currentMonthKey)}
+                  className="px-2.5 py-2 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Current
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 bg-[#163A5F] border border-white/15 rounded-lg p-1">
-            <button
-              type="button"
-              aria-label="Previous month"
-              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, -1))}
-              className="p-1.5 text-slate-200 hover:text-white rounded-md hover:bg-white/10 transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-2 text-xs font-bold text-white min-w-28 text-center whitespace-nowrap">
-              {formatMonthLabel(selectedMonth)}
-            </span>
-            <button
-              type="button"
-              aria-label="Next month"
-              onClick={() => onChangeMonth(shiftMonthKey(selectedMonth, 1))}
-              className="p-1.5 text-slate-200 hover:text-white rounded-md hover:bg-white/10 transition-colors"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-          {!isViewingCurrentMonth && (
-            <button
-              type="button"
-              onClick={() => onChangeMonth(currentMonthKey)}
-              className="px-2.5 py-2 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-colors whitespace-nowrap"
-            >
-              Current
-            </button>
-          )}
+        {/* Clean 2-tab Trophy Room switcher */}
+        <div
+          role="group"
+          aria-label="Trophy room section"
+          className="inline-flex items-center gap-1 p-1 bg-[#163A5F] border border-white/15 rounded-lg max-w-full overflow-x-auto"
+        >
+          {[
+            { id: 'badges' as ShowcaseView, label: 'Badges' },
+            {
+              id: 'hall_of_fame' as ShowcaseView,
+              label: hallOfFame.length > 0 ? `Hall of Fame (${hallOfFame.length})` : 'Hall of Fame',
+            },
+          ].map((tab) => {
+            const active = view === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setView(tab.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-white text-[#0F2942] shadow-xs'
+                    : 'text-slate-200 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
+      {view === 'hall_of_fame' ? (
+        <HallOfFamePanel
+          hallOfFame={hallOfFame}
+          loading={loading}
+          onSelectMonth={(mk) => {
+            onChangeMonth(mk);
+            setView('badges');
+          }}
+        />
+      ) : (
+        <>
       {/* Summary Strip + Category Filter */}
       <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
@@ -319,6 +383,8 @@ export const BadgesShowcaseView: React.FC<BadgesShowcaseViewProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Badge Detail Inspector Drawer / Modal */}
