@@ -56,26 +56,31 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [adminUsesServerSecret, setAdminUsesServerSecret] = useState(false);
+  const [adminUsesEnvSecret, setAdminUsesEnvSecret] = useState(false);
+  const [adminServerManaged, setAdminServerManaged] = useState(false);
+  const [adminServerConfigured, setAdminServerConfigured] = useState(false);
   const [adminStatusChecked, setAdminStatusChecked] = useState(!isPrimaryAdmin(session));
   const passwordSectionRef = useRef<HTMLDivElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const primaryAdmin = isPrimaryAdmin(session);
-  const hasPassword = Boolean(session.hasPassword);
+  const effectiveHasPassword =
+    primaryAdmin && adminServerManaged
+      ? adminServerConfigured || Boolean(session.hasPassword)
+      : Boolean(session.hasPassword);
 
   const promptAddPassword =
     adminStatusChecked &&
     shouldPromptAddPassword({
       isPrimaryAdmin: primaryAdmin,
-      hasPassword,
-      adminUsesServerSecret,
+      hasPassword: effectiveHasPassword,
+      adminUsesServerSecret: adminUsesEnvSecret,
     });
 
   const forgotPasswordMode = adminStatusChecked
     ? getAccountForgotPasswordMode({
         isPrimaryAdmin: primaryAdmin,
-        hasPassword,
-        adminUsesServerSecret,
+        hasPassword: effectiveHasPassword,
+        adminUsesServerSecret: adminServerManaged,
       })
     : 'none';
 
@@ -88,13 +93,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     getAdminPasswordStatus()
       .then((status) => {
         if (active) {
-          setAdminUsesServerSecret(status.backend === 'server');
+          setAdminServerManaged(status.backend === 'server');
+          setAdminUsesEnvSecret(status.backend === 'server' && status.mode === 'env');
+          setAdminServerConfigured(status.backend === 'server' && status.configured);
           setAdminStatusChecked(true);
         }
       })
       .catch(() => {
         if (active) {
-          setAdminUsesServerSecret(false);
+          setAdminServerManaged(false);
+          setAdminUsesEnvSecret(false);
+          setAdminServerConfigured(false);
           setAdminStatusChecked(true);
         }
       });
@@ -112,10 +121,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   useEffect(() => {
     if (!adminStatusChecked) return;
-    if (promptAddPassword || (initialFocusSection === 'password' && !(primaryAdmin && adminUsesServerSecret))) {
+    if (
+      promptAddPassword ||
+      (initialFocusSection === 'password' && !(primaryAdmin && adminUsesEnvSecret))
+    ) {
       focusPasswordSection();
     }
-  }, [adminStatusChecked, promptAddPassword, initialFocusSection, primaryAdmin, adminUsesServerSecret]);
+  }, [adminStatusChecked, promptAddPassword, initialFocusSection, primaryAdmin, adminUsesEnvSecret]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +153,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setPasswordSuccess(null);
 
     const validationErr = validateAccountPasswordChange({
-      hasPassword,
+      hasPassword: effectiveHasPassword,
       currentPassword,
       newPassword,
       confirmPassword,
@@ -153,12 +165,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
     setSavingPassword(true);
     try {
-      if (hasPassword) {
+      if (effectiveHasPassword) {
         await onChangePassword({ currentPassword, newPassword });
         setPasswordSuccess('Password updated.');
       } else {
         await onSetPassword(newPassword);
         setPasswordSuccess('Password set. Your account is now protected.');
+      }
+      if (primaryAdmin && adminServerManaged) {
+        setAdminServerConfigured(true);
       }
       setCurrentPassword('');
       setNewPassword('');
@@ -340,20 +355,22 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               {primaryAdmin
                 ? 'Admin Password'
-                : hasPassword
+                : effectiveHasPassword
                   ? 'Change Password'
                   : 'Set Your Password'}
             </h3>
           </div>
 
-          {primaryAdmin && adminUsesServerSecret ? (
+          {!adminStatusChecked ? (
+            <p className="text-xs text-slate-500">Checking admin password settings...</p>
+          ) : primaryAdmin && adminUsesEnvSecret ? (
             <p className="text-xs text-slate-600 leading-relaxed">
               The primary admin password is managed securely on the server via the{' '}
               <span className="font-mono text-slate-900">ADMIN_PASSWORD</span> environment secret.
             </p>
           ) : (
             <form onSubmit={handlePasswordSubmit} className="space-y-3">
-              {!hasPassword && (
+              {!effectiveHasPassword && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5 leading-relaxed">
                   Protect your account so only you can sign in with your email. Use the eye button
                   to check what you type.
@@ -379,7 +396,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 </div>
               )}
 
-              {hasPassword && (
+              {effectiveHasPassword && (
                 <div>
                   <label
                     htmlFor="acct-current-pw"
@@ -404,11 +421,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   htmlFor="acct-new-pw"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  {hasPassword ? 'New Password' : 'Password'}
+                  {effectiveHasPassword ? 'New Password' : 'Password'}
                 </label>
                 <PasswordInput
                   id="acct-new-pw"
-                  inputRef={hasPassword ? undefined : passwordInputRef}
+                  inputRef={effectiveHasPassword ? undefined : passwordInputRef}
                   required
                   autoComplete="new-password"
                   minLength={VALIDATION_LIMITS.MIN_PASSWORD_LEN}
@@ -446,7 +463,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 >
                   {savingPassword
                     ? 'Saving...'
-                    : hasPassword
+                    : effectiveHasPassword
                       ? 'Update Password'
                       : 'Set Password'}
                 </button>

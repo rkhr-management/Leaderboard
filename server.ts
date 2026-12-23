@@ -169,6 +169,62 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post('/api/auth/admin-change-password', (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (isRateLimited(ip)) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many attempts. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const mode = getAdminAuthMode();
+    if (mode === 'env') {
+      res.status(409).json({
+        ok: false,
+        error: 'The primary admin password is locked by the ADMIN_PASSWORD environment secret.',
+      });
+      return;
+    }
+    if (mode !== 'claimed') {
+      res.status(409).json({
+        ok: false,
+        error: 'Admin password has not been set up yet.',
+      });
+      return;
+    }
+
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!currentPassword || currentPassword.length > 256) {
+      res.status(400).json({ ok: false, error: 'Please enter your current password.' });
+      return;
+    }
+    if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
+      res.status(400).json({
+        ok: false,
+        error: `Password must be between ${MIN_PASSWORD_LEN} and ${MAX_PASSWORD_LEN} characters.`,
+      });
+      return;
+    }
+
+    const stored = readClaimedAdminHash();
+    if (!stored || !verifyAgainstScrypt(currentPassword, stored)) {
+      res.status(401).json({ ok: false, error: 'Current password is incorrect.' });
+      return;
+    }
+
+    try {
+      writeClaimedAdminHash(newPassword);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Unable to update admin password.' });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

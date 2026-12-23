@@ -21,6 +21,7 @@ import {
   ALL_STARTER_METRICS,
   BoardMember,
   BoardMetric,
+  isPrimaryAdmin,
   isRetiredMetric,
   MEMBER_COLOR_PALETTE,
   PasswordResetRequest,
@@ -196,6 +197,28 @@ export async function verifyAdminPassword(password: string): Promise<void> {
   }
 }
 
+export async function changeServerAdminPassword(params: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  if (!params.currentPassword) {
+    throw new Error('Please enter your current password.');
+  }
+  validatePasswordInput(params.newPassword);
+  const res = await fetch('/api/auth/admin-change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      currentPassword: params.currentPassword,
+      newPassword: params.newPassword,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Unable to update admin password.');
+  }
+}
+
 export async function lookupAccountAuthState(rawEmail: string): Promise<AccountAuthLookup> {
   const cleanEmail = clampString(rawEmail.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -280,6 +303,14 @@ export async function authenticateOrCreateAccount(params: {
     if (adminStatus.backend === 'server') {
       if (params.mode === 'admin_setup') {
         await setupAdminPassword(params.password);
+        const { salt, hash } = await hashPasswordWithSalt(validatePasswordInput(params.password));
+        nextPasswordFields = {
+          hasPassword: true,
+          passwordSalt: salt,
+          passwordHash: hash,
+          passwordResetUnlocked: false,
+          passwordUpdatedAt: serverTimestamp(),
+        };
       } else {
         await verifyAdminPassword(params.password);
       }
@@ -456,7 +487,7 @@ export async function authenticateOrCreateAccount(params: {
   return session;
 }
 
-export async function setAccountPassword(params: {
+async function writeAccountPasswordHashToFirestore(params: {
   session: AccountSession;
   newPassword: string;
 }): Promise<AccountSession> {
@@ -488,11 +519,44 @@ export async function setAccountPassword(params: {
   return updated;
 }
 
+export async function setAccountPassword(params: {
+  session: AccountSession;
+  newPassword: string;
+}): Promise<AccountSession> {
+  const validPassword = validatePasswordInput(params.newPassword);
+
+  if (isPrimaryAdmin(params.session)) {
+    const adminStatus = await getAdminPasswordStatus();
+    if (adminStatus.backend === 'server') {
+      if (adminStatus.mode === 'env') {
+        throw new Error(
+          'The primary admin password is managed by the ADMIN_PASSWORD environment secret.'
+        );
+      }
+      if (adminStatus.mode === 'claimed') {
+        throw new Error('Please enter your current password to update the admin password.');
+      }
+      const snap = await getDoc(doc(db, 'accounts', params.session.accountId));
+      const existing = snap.exists() ? (snap.data() as AccountRecord) : null;
+      if (existing?.hasPassword && existing.passwordSalt && existing.passwordHash) {
+        throw new Error('Please enter your current password to update the admin password.');
+      }
+      await setupAdminPassword(validPassword);
+    }
+  }
+
+  return writeAccountPasswordHashToFirestore({
+    session: params.session,
+    newPassword: validPassword,
+  });
+}
+
 export async function changeAccountPassword(params: {
   session: AccountSession;
   currentPassword: string;
   newPassword: string;
 }): Promise<AccountSession> {
+  const validNewPassword = validatePasswordInput(params.newPassword);
   const path = `accounts/${params.session.accountId}`;
   const accountRef = doc(db, 'accounts', params.session.accountId);
   let record: AccountRecord | null = null;
@@ -507,6 +571,43 @@ export async function changeAccountPassword(params: {
     handleFirestoreError(error, OperationType.GET, path);
   }
 
+  if (isPrimaryAdmin(params.session)) {
+    const adminStatus = await getAdminPasswordStatus();
+    if (adminStatus.backend === 'server') {
+      if (adminStatus.mode === 'env') {
+        throw new Error(
+          'The primary admin password is managed by the ADMIN_PASSWORD environment secret.'
+        );
+      }
+      if (adminStatus.mode === 'claimed') {
+        await changeServerAdminPassword({
+          currentPassword: params.currentPassword,
+          newPassword: validNewPassword,
+        });
+        return writeAccountPasswordHashToFirestore({
+          session: params.session,
+          newPassword: validNewPassword,
+        });
+      }
+      // setup_required on server: verify against Firestore if present, then initialize server file
+      if (record?.hasPassword && record.passwordSalt && record.passwordHash) {
+        const ok = await verifyPasswordHash(
+          params.currentPassword,
+          record.passwordSalt,
+          record.passwordHash
+        );
+        if (!ok) {
+          throw new Error('Current password is incorrect.');
+        }
+      }
+      await setupAdminPassword(validNewPassword);
+      return writeAccountPasswordHashToFirestore({
+        session: params.session,
+        newPassword: validNewPassword,
+      });
+    }
+  }
+
   if (record?.hasPassword && record.passwordSalt && record.passwordHash) {
     const ok = await verifyPasswordHash(
       params.currentPassword,
@@ -518,7 +619,10 @@ export async function changeAccountPassword(params: {
     }
   }
 
-  return setAccountPassword({ session: params.session, newPassword: params.newPassword });
+  return writeAccountPasswordHashToFirestore({
+    session: params.session,
+    newPassword: validNewPassword,
+  });
 }
 
 export async function submitPasswordResetRequest(params: {
