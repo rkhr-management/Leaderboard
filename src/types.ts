@@ -61,10 +61,17 @@ export function isPrimaryAdmin(session: AccountSession | null): boolean {
 
 export function isScoreAdmin(
   session: AccountSession | null,
-  members?: BoardMember[]
+  members?: BoardMember[],
+  workspaceProfiles?: WorkspaceProfile[]
 ): boolean {
   if (!session) return false;
   if (isPrimaryAdmin(session)) return true;
+  if (
+    workspaceProfiles &&
+    workspaceProfiles.some((p) => p.accountId === session.accountId && p.isAdmin === true)
+  ) {
+    return true;
+  }
   if (!members || members.length === 0) return false;
   const ownMemberId = `member-${session.accountId}`;
   return members.some(
@@ -85,6 +92,17 @@ export interface AccountRecord {
   passwordHash?: string;
   passwordResetUnlocked?: boolean;
   passwordUpdatedAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface WorkspaceProfile {
+  accountId: string;
+  name: string;
+  department: string;
+  hasPassword?: boolean;
+  isAdmin?: boolean;
+  isShared: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

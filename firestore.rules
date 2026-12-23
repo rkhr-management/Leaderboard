@@ -29,12 +29,16 @@ service cloud.firestore {
       return accountId == 'acct-03e7a334817970f5dbb6893ef12e665e';
     }
 
-    // True for Primary Admin (hello@rkhrm.com) OR a teammate granted isAdmin: true on this board
+    // True for Primary Admin (hello@rkhrm.com) OR a teammate granted isAdmin: true on this board or workspace directory
     function isBoardAdminAccount(boardId, accountId) {
       return isScoreAdminAccountId(accountId)
         || (
           exists(/databases/$(database)/documents/boards/$(boardId)/members/$(('member-' + accountId)))
           && get(/databases/$(database)/documents/boards/$(boardId)/members/$(('member-' + accountId))).data.get('isAdmin', false) == true
+        )
+        || (
+          exists(/databases/$(database)/documents/workspaceProfiles/$(accountId))
+          && get(/databases/$(database)/documents/workspaceProfiles/$(accountId)).data.get('isAdmin', false) == true
         );
     }
 
@@ -58,6 +62,19 @@ service cloud.firestore {
         && (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]+$')))
         && (!('passwordResetUnlocked' in data) || data.passwordResetUnlocked is bool)
         && (!('passwordUpdatedAt' in data) || data.passwordUpdatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceProfile(data) {
+      return data.keys().hasAll(['accountId', 'name', 'department', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['accountId', 'name', 'department', 'hasPassword', 'isAdmin', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.accountId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.department is string && data.department.size() <= 60
+        && (!('hasPassword' in data) || data.hasPassword is bool)
+        && (!('isAdmin' in data) || data.isAdmin is bool)
+        && data.isShared is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -158,6 +175,27 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'joinedBoardIds', 'hasPassword', 'passwordSalt', 'passwordHash', 'passwordResetUnlocked', 'passwordUpdatedAt', 'updatedAt']);
+      allow delete: if isValidId(accountId);
+    }
+
+    // Public zero-PII directory of signed-in accounts (no email, hash, salt, or passwordHash)
+    match /workspaceProfiles/{accountId} {
+      allow get: if isValidId(accountId);
+      allow list: if resource.data.isShared == true;
+      allow create: if isValidId(accountId)
+        && isValidWorkspaceProfile(incoming())
+        && incoming().accountId == accountId
+        && incoming().isShared == true
+        && (!('isAdmin' in incoming()) || incoming().isAdmin == false)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(accountId)
+        && isValidWorkspaceProfile(incoming())
+        && incoming().accountId == existing().accountId
+        && incoming().isShared == existing().isShared
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'hasPassword', 'isAdmin', 'updatedAt']);
       allow delete: if isValidId(accountId);
     }
 

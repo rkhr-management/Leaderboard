@@ -49,16 +49,19 @@ import {
   LoginAuthMode,
   logScoreBatch,
   logScoreEntry,
+  removeWorkspaceAccount,
   sanitizeId,
   saveStoredSession,
   setAccountPassword,
   setMemberAdminStatus,
+  setWorkspaceProfileAdminStatus,
   subscribeToBoard,
   subscribeToEntries,
   subscribeToMembers,
   subscribeToMetrics,
   subscribeToPasswordResetRequests,
   subscribeToSharedBoards,
+  subscribeToWorkspaceProfiles,
   updateAccountProfile,
   updateBoardDetails,
   updateBoardMetric,
@@ -78,6 +81,7 @@ import {
   ScoreBoard,
   ScoreEntry,
   VALIDATION_LIMITS,
+  WorkspaceProfile,
 } from './types';
 import { getCurrentMonthKey, toMonthKey } from './utils/dateUtils';
 import {
@@ -116,11 +120,15 @@ function MainApp() {
   const [sharedBoards, setSharedBoards] = useState<ScoreBoard[]>([]);
   const [metrics, setMetrics] = useState<BoardMetric[]>([]);
   const [members, setMembers] = useState<BoardMember[]>([]);
+  const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>([]);
   const [entries, setEntries] = useState<ScoreEntry[]>([]);
   const [dataError, setDataError] = useState<string | null>(null);
 
   const isPrimary = useMemo(() => isPrimaryAdmin(session), [session]);
-  const isAdmin = useMemo(() => isScoreAdmin(session, members), [session, members]);
+  const isAdmin = useMemo(
+    () => isScoreAdmin(session, members, workspaceProfiles),
+    [session, members, workspaceProfiles]
+  );
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('leaderboard');
   const [manageSection, setManageSection] = useState<ManageSection>('rules');
@@ -325,6 +333,11 @@ function MainApp() {
   }, [session?.accountId]);
 
   useEffect(() => {
+    const unsub = subscribeToWorkspaceProfiles((list) => setWorkspaceProfiles(list));
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
     if (!isPrimary) {
       setPasswordResetRequests([]);
       return;
@@ -508,7 +521,7 @@ function MainApp() {
       return;
     }
     setEditingEntry(null);
-    setScoreModalMemberId(isScoreAdmin(session) ? memberId : `member-${session.accountId}`);
+    setScoreModalMemberId(isAdmin ? memberId : `member-${session.accountId}`);
     setShowScoreModal(true);
   };
 
@@ -604,7 +617,13 @@ function MainApp() {
 
   const handleToggleMemberAdmin = async (memberId: string, nextIsAdmin: boolean) => {
     if (!isPrimary) return;
-    await setMemberAdminStatus({ boardId, memberId, isAdmin: nextIsAdmin });
+    const target = members.find((m) => m.id === memberId);
+    await setMemberAdminStatus({
+      boardId,
+      memberId,
+      isAdmin: nextIsAdmin,
+      linkedAccountId: target?.linkedAccountId,
+    });
   };
 
   const handleDeleteMemberSafe = async (memberId: string) => {
@@ -1175,9 +1194,12 @@ function MainApp() {
             ) : (
               <TeamMembersView
                 members={members}
+                workspaceProfiles={workspaceProfiles}
                 boards={sharedBoards}
                 currentBoardId={boardId}
                 currentAccountId={session?.accountId || null}
+                currentUserName={session?.name || null}
+                isCurrentUserOnBoard={isCurrentUserOnBoard}
                 isAdmin={isAdmin}
                 isPrimaryAdmin={isPrimary}
                 shareUrl={shareUrl}
@@ -1197,11 +1219,38 @@ function MainApp() {
                     adminAccountId: session.accountId,
                   });
                 }}
-                onAddMember={(name, role) =>
+                onJoinBoard={handleJoinBoard}
+                onRestoreProfile={async (profile) => {
+                  if (!session || !isAdmin) return;
+                  await addBoardMember({
+                    boardId,
+                    name: profile.name,
+                    role: profile.department || 'Teammate',
+                    linkedAccountId: profile.accountId,
+                    addedByAccountId: session.accountId,
+                  });
+                }}
+                onToggleProfileAdmin={async (profile, nextIsAdmin) => {
+                  if (!isPrimary) return;
+                  await setWorkspaceProfileAdminStatus({
+                    boardId,
+                    accountId: profile.accountId,
+                    isAdmin: nextIsAdmin,
+                  });
+                }}
+                onRemoveProfile={async (profile) => {
+                  if (!isAdmin || profile.accountId === ADMIN_ACCOUNT_ID) return;
+                  await removeWorkspaceAccount({
+                    accountId: profile.accountId,
+                    currentBoardId: boardId,
+                  });
+                }}
+                onAddMember={(name, role, email) =>
                   addBoardMember({
                     boardId,
                     name,
                     role,
+                    email,
                     addedByAccountId: session?.accountId || 'system',
                   })
                 }

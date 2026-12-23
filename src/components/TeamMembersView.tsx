@@ -20,20 +20,28 @@ import {
   PasswordResetRequest,
   ScoreBoard,
   VALIDATION_LIMITS,
+  WorkspaceProfile,
 } from '../types';
 
 interface TeamMembersViewProps {
   members: BoardMember[];
+  workspaceProfiles?: WorkspaceProfile[];
   boards: ScoreBoard[];
   currentBoardId: string;
   currentAccountId: string | null;
+  currentUserName?: string | null;
+  isCurrentUserOnBoard?: boolean;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
   shareUrl: string;
   passwordResetRequests?: PasswordResetRequest[];
   onApproveResetRequest?: (request: PasswordResetRequest) => Promise<void>;
   onDismissResetRequest?: (request: PasswordResetRequest) => Promise<void>;
-  onAddMember: (name: string, role: string) => Promise<BoardMember>;
+  onJoinBoard?: () => Promise<void>;
+  onRestoreProfile?: (profile: WorkspaceProfile) => Promise<void>;
+  onToggleProfileAdmin?: (profile: WorkspaceProfile, nextIsAdmin: boolean) => Promise<void>;
+  onRemoveProfile?: (profile: WorkspaceProfile) => Promise<void>;
+  onAddMember: (name: string, role: string, email?: string) => Promise<BoardMember>;
   onDeleteMember: (memberId: string) => Promise<void>;
   onToggleMemberAdmin: (memberId: string, nextIsAdmin: boolean) => Promise<void>;
   onSwitchBoard: (boardId: string) => void;
@@ -49,15 +57,22 @@ function getInitials(name: string): string {
 
 export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   members,
+  workspaceProfiles = [],
   boards,
   currentBoardId,
   currentAccountId,
+  currentUserName = null,
+  isCurrentUserOnBoard = false,
   isAdmin,
   isPrimaryAdmin,
   shareUrl,
   passwordResetRequests = [],
   onApproveResetRequest,
   onDismissResetRequest,
+  onJoinBoard,
+  onRestoreProfile,
+  onToggleProfileAdmin,
+  onRemoveProfile,
   onAddMember,
   onDeleteMember,
   onToggleMemberAdmin,
@@ -66,7 +81,14 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
+  const [email, setEmail] = useState('');
   const [adding, setAdding] = useState(false);
+  const [joiningSelf, setJoiningSelf] = useState(false);
+  const [restoringAccountId, setRestoringAccountId] = useState<string | null>(null);
+  const [togglingProfileAdminId, setTogglingProfileAdminId] = useState<string | null>(null);
+  const [confirmRemoveProfileId, setConfirmRemoveProfileId] = useState<string | null>(null);
+  const [removingProfileId, setRemovingProfileId] = useState<string | null>(null);
+  const [addNoticeMsg, setAddNoticeMsg] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [togglingAdminId, setTogglingAdminId] = useState<string | null>(null);
@@ -135,20 +157,101 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     }
   };
 
+  const primaryAdminMember = members.find(
+    (m) => m.linkedAccountId === ADMIN_ACCOUNT_ID || m.id === `member-${ADMIN_ACCOUNT_ID}`
+  );
+  const delegatedAdmins = members.filter(
+    (m) =>
+      m.isAdmin === true &&
+      m.linkedAccountId !== ADMIN_ACCOUNT_ID &&
+      m.id !== `member-${ADMIN_ACCOUNT_ID}`
+  );
+
+  const boardAccountIds = new Set(
+    members
+      .map((m) => m.linkedAccountId || (m.id.startsWith('member-acct-') ? m.id.slice('member-'.length) : ''))
+      .filter(Boolean)
+  );
+  const offBoardProfiles = workspaceProfiles.filter((p) => !boardAccountIds.has(p.accountId));
+  const offBoardAdmins = offBoardProfiles.filter(
+    (p) => p.accountId !== ADMIN_ACCOUNT_ID && p.isAdmin === true
+  );
+
+  const handleRestoreProfile = async (profile: WorkspaceProfile) => {
+    if (!onRestoreProfile) return;
+    setRestoringAccountId(profile.accountId);
+    setErrorMsg(null);
+    try {
+      await onRestoreProfile(profile);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to add teammate to board.');
+    } finally {
+      setRestoringAccountId(null);
+    }
+  };
+
+  const handleToggleProfileAdmin = async (profile: WorkspaceProfile) => {
+    if (!isPrimaryAdmin || !onToggleProfileAdmin) return;
+    setTogglingProfileAdminId(profile.accountId);
+    setErrorMsg(null);
+    try {
+      await onToggleProfileAdmin(profile, !profile.isAdmin);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update admin access.');
+    } finally {
+      setTogglingProfileAdminId(null);
+    }
+  };
+
+  const handleConfirmRemoveProfile = async (profile: WorkspaceProfile) => {
+    if (!isAdmin || !onRemoveProfile || profile.accountId === ADMIN_ACCOUNT_ID) return;
+    setRemovingProfileId(profile.accountId);
+    setErrorMsg(null);
+    try {
+      await onRemoveProfile(profile);
+      setConfirmRemoveProfileId(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to remove account.');
+    } finally {
+      setRemovingProfileId(null);
+    }
+  };
+
+  const handleJoinSelf = async () => {
+    if (!onJoinBoard) return;
+    setJoiningSelf(true);
+    setErrorMsg(null);
+    try {
+      await onJoinBoard();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to add your profile to the board.');
+    } finally {
+      setJoiningSelf(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
     const cleanName = name.trim();
-    if (!cleanName) {
-      setErrorMsg('Please enter a teammate name.');
+    const cleanEmail = email.trim();
+    if (!cleanName && !cleanEmail) {
+      setErrorMsg('Please enter a teammate name (or email of an existing account).');
       return;
     }
     setAdding(true);
     setErrorMsg(null);
+    setAddNoticeMsg(null);
     try {
-      await onAddMember(cleanName, role.trim());
+      const added = await onAddMember(cleanName, role.trim(), cleanEmail || undefined);
       setName('');
       setRole('');
+      setEmail('');
+      setAddNoticeMsg(
+        cleanEmail
+          ? `Linked ${added.name} to their account on this board.`
+          : `Added ${added.name} to this board.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to add teammate.');
     } finally {
@@ -200,13 +303,108 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-7 space-y-6">
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-slate-900">
-            Board Teammates ({members.length})
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Teammates join automatically when they sign in with their email and name.
-          </p>
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-[#0F2942] shrink-0" />
+              <h2 className="text-sm font-semibold text-slate-900 truncate">
+                Board Admins ({1 + delegatedAdmins.length + offBoardAdmins.length})
+              </h2>
+            </div>
+            {currentAccountId && !isCurrentUserOnBoard && onJoinBoard && (
+              <button
+                type="button"
+                disabled={joiningSelf}
+                onClick={handleJoinSelf}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{joiningSelf ? 'Adding...' : 'Add Myself to Board'}</span>
+              </button>
+            )}
+          </div>
+          <div className="divide-y divide-slate-100">
+            <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="text-sm font-medium text-slate-900 truncate">
+                    {primaryAdminMember?.name || (isPrimaryAdmin && currentUserName) || 'Primary Admin'}
+                  </p>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#0F2942] rounded">
+                    <ShieldCheck className="w-2.5 h-2.5" />
+                    <span>Primary Admin</span>
+                  </span>
+                  {isPrimaryAdmin && (
+                    <span className="text-xs font-medium text-[#C81E1E]">· You</span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 truncate">
+                  {ADMIN_EMAIL}
+                  {primaryAdminMember ? ' · On leaderboard' : ' · Not listed on leaderboard'}
+                </p>
+              </div>
+              {!primaryAdminMember && isPrimaryAdmin && onJoinBoard && (
+                <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded shrink-0">
+                  Admin active · Hidden from board
+                </span>
+              )}
+            </div>
+
+            {delegatedAdmins.map((admin) => (
+              <div
+                key={`adm-${admin.id}`}
+                className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-medium text-slate-900 truncate">{admin.name}</p>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                      <ShieldCheck className="w-2.5 h-2.5" />
+                      <span>Admin</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 truncate">{admin.role || 'Teammate'}</p>
+                </div>
+              </div>
+            ))}
+
+            {offBoardAdmins.map((admin) => (
+              <div
+                key={`off-adm-${admin.accountId}`}
+                className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-medium text-slate-900 truncate">{admin.name}</p>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                      <ShieldCheck className="w-2.5 h-2.5" />
+                      <span>Admin</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 truncate">
+                    {admin.department || 'Teammate'} · Off leaderboard
+                  </p>
+                </div>
+              </div>
+            ))}
+
+            {delegatedAdmins.length === 0 && offBoardAdmins.length === 0 && (
+              <div className="px-4 sm:px-5 py-2.5 text-xs text-slate-500">
+                No extra admins on this board yet. Click <strong className="text-slate-700">Make Admin</strong> next to any teammate below.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Board Teammates ({members.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Teammates join automatically when they sign in with their email and name.
+            </p>
+          </div>
         </div>
 
         {errorMsg && !adding && (
@@ -306,23 +504,32 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 
                     {canDelete && (
                       isConfirming ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isRemoving}
-                            onClick={() => setConfirmRemoveId(null)}
-                            className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isRemoving}
-                            onClick={() => handleConfirmDelete(member.id)}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
-                          >
-                            {isRemoving ? 'Removing...' : 'Confirm Remove'}
-                          </button>
+                        <div className="flex flex-col items-end gap-1">
+                          {(isRowPrimaryAdmin || isDelegatedAdmin) && (
+                            <span className="text-[11px] font-medium text-amber-800">
+                              {isRowPrimaryAdmin
+                                ? 'Removes from board & entries (keeps Primary Admin).'
+                                : 'Removes from board, entries & Admin role.'}
+                            </span>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isRemoving}
+                              onClick={() => setConfirmRemoveId(null)}
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isRemoving}
+                              onClick={() => handleConfirmDelete(member.id)}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                            >
+                              {isRemoving ? 'Removing...' : 'Confirm Remove'}
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <button
@@ -343,6 +550,146 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           </div>
         )}
         </div>
+
+        {offBoardProfiles.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Signed-In Accounts · Off Leaderboard ({offBoardProfiles.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                These accounts signed in before but are not currently on this board&apos;s leaderboard.
+              </p>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {offBoardProfiles.map((profile) => {
+                const isProfilePrimary = profile.accountId === ADMIN_ACCOUNT_ID;
+                const isProfileAdmin = !isProfilePrimary && profile.isAdmin === true;
+                const isSelf = currentAccountId === profile.accountId;
+                const busy = restoringAccountId === profile.accountId;
+                const isTogglingAdmin = togglingProfileAdminId === profile.accountId;
+                const isConfirming = confirmRemoveProfileId === profile.accountId;
+                const isRemoving = removingProfileId === profile.accountId;
+                const canToggleAdmin = isPrimaryAdmin && !isProfilePrimary && Boolean(onToggleProfileAdmin);
+                const canRemove = isAdmin && !isProfilePrimary && Boolean(onRemoveProfile);
+                return (
+                  <div
+                    key={profile.accountId}
+                    className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-semibold shrink-0">
+                        {getInitials(profile.name)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-medium text-slate-900 truncate">
+                            {profile.name}
+                          </p>
+                          {isProfilePrimary && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#0F2942] rounded">
+                              <ShieldCheck className="w-2.5 h-2.5" />
+                              <span>Primary Admin</span>
+                            </span>
+                          )}
+                          {isProfileAdmin && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                              <ShieldCheck className="w-2.5 h-2.5" />
+                              <span>Admin</span>
+                            </span>
+                          )}
+                          {isSelf && (
+                            <span className="text-xs font-medium text-[#C81E1E]">· You</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 truncate">
+                          {profile.department || 'Teammate'}
+                          {profile.hasPassword === false ? ' · No password yet' : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 ml-auto">
+                      {!isConfirming && canToggleAdmin && (
+                        <button
+                          type="button"
+                          disabled={isTogglingAdmin}
+                          onClick={() => handleToggleProfileAdmin(profile)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-60 ${
+                            isProfileAdmin
+                              ? 'text-slate-700 bg-white border-slate-300 hover:bg-slate-100'
+                              : 'text-[#0F2942] bg-slate-50 border-slate-300 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942]'
+                          }`}
+                        >
+                          {isProfileAdmin ? (
+                            <>
+                              <ShieldOff className="w-3.5 h-3.5" />
+                              <span>{isTogglingAdmin ? 'Updating...' : 'Remove Admin'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>{isTogglingAdmin ? 'Updating...' : 'Make Admin'}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {!isConfirming && isAdmin && onRestoreProfile && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleRestoreProfile(profile)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-50 border border-slate-300 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942] rounded-md transition-colors disabled:opacity-60 shrink-0"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>{busy ? 'Adding...' : 'Add to Board'}</span>
+                        </button>
+                      )}
+
+                      {canRemove && (
+                        isConfirming ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <span className="text-[11px] font-medium text-amber-800">
+                              Deletes account from directory{isProfileAdmin ? ' & revokes Admin' : ''}.
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isRemoving}
+                                onClick={() => setConfirmRemoveProfileId(null)}
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRemoving}
+                                onClick={() => handleConfirmRemoveProfile(profile)}
+                                className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                              >
+                                {isRemoving ? 'Removing...' : 'Confirm Remove'}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${profile.name}`}
+                            onClick={() => setConfirmRemoveProfileId(profile.accountId)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 sm:px-5 py-4 border-b border-slate-200">
@@ -587,14 +934,41 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               </div>
             )}
 
+            {addNoticeMsg && (
+              <div
+                role="status"
+                className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800"
+              >
+                {addNoticeMsg}
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="team-member-email" className="block text-xs font-medium text-slate-700 mb-1">
+                Account Email <span className="text-slate-400 font-normal">(optional · to link or restore)</span>
+              </label>
+              <input
+                id="team-member-email"
+                type="email"
+                maxLength={VALIDATION_LIMITS.MAX_EMAIL_LEN}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="e.g. teammate@rkhrm.com"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Enter a signed-in teammate&apos;s email to restore them and enable Make Admin.
+              </p>
+            </div>
+
             <div>
               <label htmlFor="team-member-name" className="block text-xs font-medium text-slate-700 mb-1">
-                Teammate Name <span className="text-red-600">*</span>
+                Teammate Name {email.trim() ? <span className="text-slate-400 font-normal">(optional)</span> : <span className="text-red-600">*</span>}
               </label>
               <input
                 id="team-member-name"
                 type="text"
-                required
+                required={!email.trim()}
                 maxLength={VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -624,7 +998,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60 transition-colors"
             >
               <Plus className="w-4 h-4" />
-              <span>{adding ? 'Adding...' : 'Add to Board'}</span>
+              <span>{adding ? 'Adding...' : email.trim() ? 'Link & Add to Board' : 'Add to Board'}</span>
             </button>
           </form>
         ) : (

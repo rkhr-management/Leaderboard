@@ -2344,8 +2344,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   </span>
                                 )}
                               </p>
-                              <div className="mt-1 flex items-center gap-2">
-                                <div className="h-1.5 flex-1 max-w-44 bg-slate-100 rounded-sm overflow-hidden">
+                              <div className="mt-1 flex items-center gap-2 min-w-0">
+                                <div className="h-1.5 w-44 shrink-0 bg-slate-100 rounded-sm overflow-hidden">
                                   <div
                                     className={`relative h-full overflow-hidden ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
                                       row.rank === 1
@@ -2376,7 +2376,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   </div>
                                 </div>
                                 {Object.keys(row.categoryTotals).length > 0 && (
-                                  <span className="text-[11px] text-slate-500 truncate hidden sm:inline">
+                                  <span className="text-[11px] text-slate-500 truncate hidden sm:inline min-w-0 flex-1">
                                     {Object.entries(row.categoryTotals)
                                       .sort((a, b) => b[1] - a[1])
                                       .slice(0, 2)

@@ -28,6 +28,7 @@ import {
   ScoreEntry,
   ScoringPolicy,
   VALIDATION_LIMITS,
+  WorkspaceProfile,
 } from '../types';
 import {
   hashPasswordWithSalt,
@@ -405,6 +406,14 @@ export async function authenticateOrCreateAccount(params: {
     );
   }
 
+  // Keep the zero-PII workspace directory in sync so Admins can see all signed-in accounts
+  await upsertWorkspaceProfile({
+    accountId,
+    name: cleanName,
+    department: cleanDept || existingAccount?.department || '',
+    hasPassword: sessionHasPassword,
+  }).catch(() => {});
+
   // Ensure the signed-in user is also listed or updated on the current board
   const memberId = sanitizeId(`member-${accountId}`);
   const memberRef = doc(db, 'boards', params.currentBoardId, 'members', memberId);
@@ -470,6 +479,12 @@ export async function setAccountPassword(params: {
 
   const updated: AccountSession = { ...params.session, hasPassword: true };
   saveStoredSession(updated);
+  await upsertWorkspaceProfile({
+    accountId: updated.accountId,
+    name: updated.name,
+    department: updated.department,
+    hasPassword: true,
+  }).catch(() => {});
   return updated;
 }
 
@@ -661,11 +676,78 @@ export async function dismissPasswordResetRequest(params: {
   }
 }
 
+export async function upsertWorkspaceProfile(params: {
+  accountId: string;
+  name: string;
+  department: string;
+  hasPassword?: boolean;
+}): Promise<void> {
+  const cleanId = sanitizeId(params.accountId);
+  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  const cleanDept = clampString(params.department, VALIDATION_LIMITS.MAX_DEPARTMENT_LEN);
+  if (!cleanId || !cleanName) return;
+
+  const ref = doc(db, 'workspaceProfiles', cleanId);
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    const patch: Record<string, unknown> = {
+      name: cleanName,
+      department: cleanDept,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof params.hasPassword === 'boolean') {
+      patch.hasPassword = params.hasPassword;
+    }
+    await updateDoc(ref, patch);
+  } else {
+    await setDoc(ref, {
+      accountId: cleanId,
+      name: cleanName,
+      department: cleanDept,
+      ...(typeof params.hasPassword === 'boolean' ? { hasPassword: params.hasPassword } : {}),
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export function subscribeToWorkspaceProfiles(
+  onData: (profiles: WorkspaceProfile[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'workspaceProfiles'),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as WorkspaceProfile);
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      onData(list);
+    },
+    (error) => {
+      console.error('Firestore subscription error on workspaceProfiles:', error);
+      onError?.(error);
+    }
+  );
+}
+
 export async function verifySessionExists(accountId: string): Promise<AccountRecord | null> {
   const path = `accounts/${accountId}`;
   try {
     const snap = await getDoc(doc(db, 'accounts', accountId));
-    return snap.exists() ? (snap.data() as AccountRecord) : null;
+    if (!snap.exists()) return null;
+    const record = snap.data() as AccountRecord;
+    const hasPassword = Boolean(record.hasPassword && record.passwordSalt && record.passwordHash);
+    void upsertWorkspaceProfile({
+      accountId: record.accountId,
+      name: record.name,
+      department: record.department || '',
+      hasPassword,
+    }).catch(() => {});
+    return record;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -713,6 +795,12 @@ export async function updateAccountProfile(params: {
     department: cleanDept,
   };
   saveStoredSession(updated);
+  await upsertWorkspaceProfile({
+    accountId: updated.accountId,
+    name: cleanName,
+    department: cleanDept,
+    hasPassword: updated.hasPassword,
+  }).catch(() => {});
   return updated;
 }
 
@@ -806,6 +894,12 @@ export async function deleteAccountAndAllData(params: {
         handleFirestoreError(error, OperationType.DELETE, entriesPath);
       }
     }
+  }
+
+  try {
+    await deleteDoc(doc(db, 'workspaceProfiles', params.accountId));
+  } catch {
+    // Non-critical if directory record did not exist yet
   }
 
   try {
@@ -1120,34 +1214,102 @@ export async function addBoardMember(params: {
   role: string;
   addedByAccountId: string;
   linkedAccountId?: string;
+  email?: string;
   avatarColor?: string;
 }): Promise<BoardMember> {
-  const memberId = params.linkedAccountId
-    ? sanitizeId(`member-${params.linkedAccountId}`)
-    : generateId('member');
-  const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
-  const cleanRole = clampString(params.role, VALIDATION_LIMITS.MAX_ROLE_LEN);
-  const avatarColor = params.avatarColor || pickMemberColor(cleanName);
+  let resolvedLinkedAccountId = params.linkedAccountId || '';
+  let resolvedName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  let resolvedRole = clampString(params.role, VALIDATION_LIMITS.MAX_ROLE_LEN);
 
-  if (!cleanName) {
+  if (params.email && params.email.trim()) {
+    const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    const emailHash = await hashEmail(cleanEmail);
+    const candidateAccountId = sanitizeId(`acct-${emailHash.slice(0, 32)}`);
+    try {
+      const acctSnap = await getDoc(doc(db, 'accounts', candidateAccountId));
+      if (!acctSnap.exists()) {
+        throw new Error(
+          'No signed-in account found for that email. Ask them to sign in once, or leave email blank to add manually.'
+        );
+      }
+      const acct = acctSnap.data() as AccountRecord;
+      resolvedLinkedAccountId = candidateAccountId;
+      if (!resolvedName) {
+        resolvedName = clampString(acct.name || '', VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+      }
+      if (!resolvedRole) {
+        resolvedRole = clampString(acct.department || 'Teammate', VALIDATION_LIMITS.MAX_ROLE_LEN);
+      }
+      await upsertWorkspaceProfile({
+        accountId: candidateAccountId,
+        name: resolvedName || acct.name,
+        department: acct.department || '',
+        hasPassword: Boolean(acct.hasPassword && acct.passwordSalt && acct.passwordHash),
+      }).catch(() => {});
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message.startsWith('No signed-in account') || error.message.startsWith('Please enter'))
+      ) {
+        throw error;
+      }
+      handleFirestoreError(error, OperationType.GET, `accounts/${candidateAccountId}`);
+    }
+  }
+
+  const memberId = resolvedLinkedAccountId
+    ? sanitizeId(`member-${resolvedLinkedAccountId}`)
+    : generateId('member');
+  const avatarColor = params.avatarColor || pickMemberColor(resolvedName);
+
+  if (!resolvedName) {
     throw new Error('Member name is required.');
   }
 
+  const memberRef = doc(db, 'boards', params.boardId, 'members', memberId);
   const path = `boards/${params.boardId}/members/${memberId}`;
+
+  if (resolvedLinkedAccountId) {
+    try {
+      const existingSnap = await getDoc(memberRef);
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data() as Omit<BoardMember, 'id'>;
+        await updateDoc(memberRef, {
+          name: resolvedName,
+          role: resolvedRole || existingData.role || 'Teammate',
+          linkedAccountId: resolvedLinkedAccountId,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ...existingData,
+          id: memberId,
+          name: resolvedName,
+          role: resolvedRole || existingData.role || 'Teammate',
+          linkedAccountId: resolvedLinkedAccountId,
+        };
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
   const payload = {
     boardId: params.boardId,
-    name: cleanName,
-    role: cleanRole,
+    name: resolvedName,
+    role: resolvedRole,
     avatarColor,
     addedByAccountId: params.addedByAccountId,
-    linkedAccountId: params.linkedAccountId ?? '',
+    linkedAccountId: resolvedLinkedAccountId,
     isShared: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'boards', params.boardId, 'members', memberId), payload);
+    await setDoc(memberRef, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1155,11 +1317,11 @@ export async function addBoardMember(params: {
   return {
     id: memberId,
     boardId: params.boardId,
-    name: cleanName,
-    role: cleanRole,
+    name: resolvedName,
+    role: resolvedRole,
     avatarColor,
     addedByAccountId: params.addedByAccountId,
-    linkedAccountId: params.linkedAccountId ?? '',
+    linkedAccountId: resolvedLinkedAccountId,
     isShared: true,
     createdAt: null as unknown as BoardMember['createdAt'],
     updatedAt: null as unknown as BoardMember['updatedAt'],
@@ -1208,6 +1370,7 @@ export async function setMemberAdminStatus(params: {
   boardId: string;
   memberId: string;
   isAdmin: boolean;
+  linkedAccountId?: string;
 }): Promise<void> {
   const path = `boards/${params.boardId}/members/${params.memberId}`;
   try {
@@ -1217,6 +1380,101 @@ export async function setMemberAdminStatus(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  const accountId =
+    params.linkedAccountId ||
+    (params.memberId.startsWith('member-acct-') ? params.memberId.slice('member-'.length) : '');
+  if (accountId) {
+    try {
+      const pRef = doc(db, 'workspaceProfiles', accountId);
+      const pSnap = await getDoc(pRef);
+      if (pSnap.exists()) {
+        await updateDoc(pRef, {
+          isAdmin: params.isAdmin,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-critical if directory record isn't present yet
+    }
+  }
+}
+
+export async function setWorkspaceProfileAdminStatus(params: {
+  boardId: string;
+  accountId: string;
+  isAdmin: boolean;
+}): Promise<void> {
+  const cleanId = sanitizeId(params.accountId);
+  const path = `workspaceProfiles/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'workspaceProfiles', cleanId), {
+      isAdmin: params.isAdmin,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  const memberId = sanitizeId(`member-${cleanId}`);
+  try {
+    const mRef = doc(db, 'boards', params.boardId, 'members', memberId);
+    const mSnap = await getDoc(mRef);
+    if (mSnap.exists()) {
+      await updateDoc(mRef, {
+        isAdmin: params.isAdmin,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Member may intentionally be off this board
+  }
+}
+
+export async function removeWorkspaceAccount(params: {
+  accountId: string;
+  currentBoardId: string;
+}): Promise<void> {
+  const cleanId = sanitizeId(params.accountId);
+  if (!cleanId) return;
+
+  const accountPath = `accounts/${cleanId}`;
+  let joinedBoardIds: string[] = [];
+
+  try {
+    const snap = await getDoc(doc(db, 'accounts', cleanId));
+    if (snap.exists()) {
+      const data = snap.data() as AccountRecord;
+      joinedBoardIds = Array.isArray(data.joinedBoardIds) ? data.joinedBoardIds : [];
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, accountPath);
+  }
+
+  const boardIdsToClean = Array.from(new Set([params.currentBoardId, ...joinedBoardIds]));
+  for (const bId of boardIdsToClean) {
+    const memberId = sanitizeId(`member-${cleanId}`);
+    try {
+      const mSnap = await getDoc(doc(db, 'boards', bId, 'members', memberId));
+      if (mSnap.exists()) {
+        await deleteBoardMember(bId, memberId);
+      }
+    } catch {
+      // Skip if board no longer exists
+    }
+  }
+
+  try {
+    await deleteDoc(doc(db, 'workspaceProfiles', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `workspaceProfiles/${cleanId}`);
+  }
+
+  try {
+    await deleteDoc(doc(db, 'accounts', cleanId));
+  } catch {
+    // Account doc may already be removed
   }
 }
 

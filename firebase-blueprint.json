@@ -66,6 +66,48 @@
       },
       "required": ["accountId", "name", "emailHash", "department", "joinedBoardIds", "createdAt", "updatedAt"]
     },
+    "WorkspaceProfile": {
+      "title": "WorkspaceProfile",
+      "description": "Public zero-PII directory record of signed-in workspace accounts (no email, emailHash, salt, or passwordHash).",
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "hasPassword": {
+          "type": "boolean"
+        },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "True when Primary Admin (hello@rkhrm.com) grants workspace-level admin access, including for accounts kept off the leaderboard."
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["accountId", "name", "department", "isShared", "createdAt", "updatedAt"]
+    },
     "ScoreBoard": {
       "title": "ScoreBoard",
       "description": "A shareable team scoreboard container readable publicly via link.",
@@ -381,6 +423,10 @@
     "/accounts/{accountId}": {
       "schema": { "$ref": "#/entities/Account" },
       "description": "Email-hashed user account records (no plaintext email PII stored)."
+    },
+    "/workspaceProfiles/{accountId}": {
+      "schema": { "$ref": "#/entities/WorkspaceProfile" },
+      "description": "Zero-PII directory of signed-in workspace accounts shown in Teammates & Boards."
     },
     "/passwordResetRequests/{requestId}": {
       "schema": { "$ref": "#/entities/PasswordResetRequest" },
