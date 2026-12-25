@@ -48,6 +48,7 @@ import {
   deleteBoardMember,
   deleteBoardMetric,
   deleteCarryForwardColumn,
+  deleteCarryForwardHoliday,
   deleteScoreEntry,
   dismissPasswordResetRequest,
   ensureBoardInitialized,
@@ -62,12 +63,14 @@ import {
   saveStoredSession,
   seedDecember2026CarryForwardSheet,
   setAccountPassword,
+  setCarryForwardLeaveCheckInEnabled,
   setMemberAdminStatus,
   setWorkspaceProfileAdminStatus,
   submitLeaveCheckInBatch,
   subscribeToBoard,
   subscribeToCarryForwardAlerts,
   subscribeToCarryForwardEntries,
+  subscribeToCarryForwardHolidays,
   subscribeToCarryForwardMembers,
   subscribeToCarryForwardSettings,
   subscribeToEntries,
@@ -77,6 +80,7 @@ import {
   subscribeToSharedBoards,
   subscribeToWorkspaceProfiles,
   syncCarryForwardAccountLinks,
+  syncMissingTeamColumnsToCarryForward,
   updateAccountProfile,
   updateBoardDetails,
   updateBoardMetric,
@@ -84,6 +88,7 @@ import {
   updateCarryForwardSettings,
   updateScoreEntry,
   upsertCarryForwardCell,
+  upsertCarryForwardHoliday,
   verifySessionExists,
 } from './services/boardService';
 import {
@@ -94,6 +99,7 @@ import {
   BoardMetric,
   CarryForwardAlert,
   CarryForwardEntry,
+  CarryForwardHoliday,
   CarryForwardMember,
   CarryForwardSettings,
   DEFAULT_BOARD_ID,
@@ -108,6 +114,7 @@ import {
 import {
   detectMissedWorkingDays,
   findMatchingAccountIdForColumn,
+  findMissingTeamMembersForCarryForward,
   resolveConfig,
 } from './utils/carryForward';
 import { getCurrentMonthKey, toMonthKey } from './utils/dateUtils';
@@ -155,6 +162,7 @@ function MainApp() {
   const [cfMembers, setCfMembers] = useState<CarryForwardMember[]>([]);
   const [cfEntries, setCfEntries] = useState<CarryForwardEntry[]>([]);
   const [cfAlerts, setCfAlerts] = useState<CarryForwardAlert[]>([]);
+  const [cfHolidays, setCfHolidays] = useState<CarryForwardHoliday[]>([]);
   const [cfSettingsLoaded, setCfSettingsLoaded] = useState(false);
   const [cfMembersLoaded, setCfMembersLoaded] = useState(false);
   const [cfEntriesLoaded, setCfEntriesLoaded] = useState(false);
@@ -163,6 +171,7 @@ function MainApp() {
   const [checkInSnoozeTick, setCheckInSnoozeTick] = useState(0);
   const cfSeedTriggeredRef = useRef<Set<string>>(new Set());
   const cfLinkAttemptedRef = useRef<Set<string>>(new Set());
+  const cfMissingSyncAttemptedRef = useRef<Set<string>>(new Set());
   const checkInSnoozedKeysRef = useRef<Set<string>>(new Set());
   const cfLoaded = cfSettingsLoaded && cfMembersLoaded && cfEntriesLoaded;
 
@@ -400,18 +409,10 @@ function MainApp() {
     let unsubMetrics: (() => void) | undefined;
     let unsubMembers: (() => void) | undefined;
     let unsubEntries: (() => void) | undefined;
-    let unsubCfSettings: (() => void) | undefined;
-    let unsubCfMembers: (() => void) | undefined;
-    let unsubCfEntries: (() => void) | undefined;
-    let unsubCfAlerts: (() => void) | undefined;
 
     const startSync = async () => {
       setBoardInitializing(true);
       setDataError(null);
-      setCfSettingsLoaded(false);
-      setCfMembersLoaded(false);
-      setCfEntriesLoaded(false);
-      setCfSeedError(null);
       try {
         const activeBoardId = await ensureBoardInitialized(
           boardId,
@@ -444,43 +445,6 @@ function MainApp() {
           (list) => setEntries(list),
           (err) => setDataError(err.message)
         );
-        unsubCfSettings = subscribeToCarryForwardSettings(
-          activeBoardId,
-          (s) => {
-            setCfSettings(s);
-            setCfSettingsLoaded(true);
-          },
-          () => {
-            setCfSettingsLoaded(true);
-          }
-        );
-        unsubCfMembers = subscribeToCarryForwardMembers(
-          activeBoardId,
-          (list) => {
-            setCfMembers(list);
-            setCfMembersLoaded(true);
-          },
-          () => {
-            setCfMembersLoaded(true);
-          }
-        );
-        unsubCfEntries = subscribeToCarryForwardEntries(
-          activeBoardId,
-          (list) => {
-            setCfEntries(list);
-            setCfEntriesLoaded(true);
-          },
-          () => {
-            setCfEntriesLoaded(true);
-          }
-        );
-        unsubCfAlerts = subscribeToCarryForwardAlerts(
-          activeBoardId,
-          (list) => setCfAlerts(list),
-          () => {
-            // Non-fatal alert sync failure
-          }
-        );
       } catch (err) {
         if (!cancelled) {
           setDataError(err instanceof Error ? err.message : 'Unable to connect to board.');
@@ -499,12 +463,84 @@ function MainApp() {
       unsubMetrics?.();
       unsubMembers?.();
       unsubEntries?.();
-      unsubCfSettings?.();
-      unsubCfMembers?.();
-      unsubCfEntries?.();
-      unsubCfAlerts?.();
     };
   }, [boardId, boardRefreshKey]);
+
+  // Privacy-gated Carry Forward sync: ONLY subscribes when signed in.
+  // Clears all Carry Forward data immediately when signed out.
+  useEffect(() => {
+    if (!session?.accountId) {
+      setCfSettings(null);
+      setCfMembers([]);
+      setCfEntries([]);
+      setCfAlerts([]);
+      setCfHolidays([]);
+      setCfSettingsLoaded(false);
+      setCfMembersLoaded(false);
+      setCfEntriesLoaded(false);
+      setCfSeedError(null);
+      return;
+    }
+    if (boardInitializing) return;
+
+    setCfSettingsLoaded(false);
+    setCfMembersLoaded(false);
+    setCfEntriesLoaded(false);
+    setCfSeedError(null);
+
+    const unsubCfSettings = subscribeToCarryForwardSettings(
+      boardId,
+      (s) => {
+        setCfSettings(s);
+        setCfSettingsLoaded(true);
+      },
+      () => {
+        setCfSettingsLoaded(true);
+      }
+    );
+    const unsubCfMembers = subscribeToCarryForwardMembers(
+      boardId,
+      (list) => {
+        setCfMembers(list);
+        setCfMembersLoaded(true);
+      },
+      () => {
+        setCfMembersLoaded(true);
+      }
+    );
+    const unsubCfEntries = subscribeToCarryForwardEntries(
+      boardId,
+      (list) => {
+        setCfEntries(list);
+        setCfEntriesLoaded(true);
+      },
+      () => {
+        setCfEntriesLoaded(true);
+      }
+    );
+    const unsubCfAlerts = subscribeToCarryForwardAlerts(
+      boardId,
+      (list) => setCfAlerts(list),
+      () => {
+        // Non-fatal alert sync failure
+      }
+    );
+    const unsubCfHolidays = subscribeToCarryForwardHolidays(
+      boardId,
+      (list) => setCfHolidays(list),
+      () => {
+        // Non-fatal holiday sync failure
+      }
+    );
+
+    return () => {
+      unsubCfSettings();
+      unsubCfMembers();
+      unsubCfEntries();
+      unsubCfAlerts();
+      unsubCfHolidays();
+    };
+  }, [boardId, boardRefreshKey, session?.accountId, boardInitializing]);
 
   const runDec2026Seed = useCallback(async () => {
     if (!isAdmin || !session || boardId !== DEFAULT_BOARD_ID) return;
@@ -577,6 +613,40 @@ function MainApp() {
       // Non-fatal
     });
   }, [session, cfLoaded, cfMembers, workspaceProfiles, members, boardId, isAdmin]);
+
+  // Auto-create Carry Forward columns for missing non-admin teammates (e.g. Gopal or new signups)
+  useEffect(() => {
+    if (
+      activeTab !== 'sheet' ||
+      !isAdmin ||
+      !session ||
+      boardInitializing ||
+      !cfLoaded ||
+      (boardId === DEFAULT_BOARD_ID && cfSettings?.seededDec2026 !== true)
+    ) {
+      return;
+    }
+    const missing = findMissingTeamMembersForCarryForward({
+      cfMembers,
+      workspaceProfiles,
+      boardMembers: members,
+    });
+    if (missing.length === 0) return;
+    const signature = missing.map((m) => m.accountId).sort().join('|');
+    const guardKey = `${boardId}::${signature}`;
+    if (cfMissingSyncAttemptedRef.current.has(guardKey)) return;
+    cfMissingSyncAttemptedRef.current.add(guardKey);
+
+    syncMissingTeamColumnsToCarryForward({
+      boardId,
+      adminAccountId: session.accountId,
+      cfMembers,
+      workspaceProfiles,
+      boardMembers: members,
+    }).catch(() => {
+      // Non-fatal — admin can also click Sync Team Members manually
+    });
+  }, [activeTab, isAdmin, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, workspaceProfiles, members]);
 
   const requireLogin = (reason: string, afterLogin?: () => void) => {
     setLoginPromptReason(reason);
@@ -864,18 +934,29 @@ function MainApp() {
     );
   }, [session, cfMembers, workspaceProfiles, members]);
 
+  const cfConfig = useMemo(() => resolveConfig(cfSettings), [cfSettings]);
+
   const missedCheckInDays = useMemo(() => {
-    if (!session || !cfLoaded || !ownCfColumn) return [];
+    if (!session || !cfLoaded || !ownCfColumn || !cfConfig.leaveCheckInEnabled) return [];
     const snoozeKey = `${boardId}:${session.accountId}`;
     if (checkInSnoozedKeysRef.current.has(snoozeKey)) return [];
     return detectMissedWorkingDays({
       member: ownCfColumn,
       entries: cfEntries,
       settings: cfSettings,
+      customHolidays: cfHolidays,
     });
-  }, [session, cfLoaded, ownCfColumn, boardId, cfEntries, cfSettings, checkInSnoozeTick]);
-
-  const cfConfig = useMemo(() => resolveConfig(cfSettings), [cfSettings]);
+  }, [
+    session,
+    cfLoaded,
+    ownCfColumn,
+    cfConfig.leaveCheckInEnabled,
+    boardId,
+    cfEntries,
+    cfSettings,
+    cfHolidays,
+    checkInSnoozeTick,
+  ]);
 
   const navItems: {
     id: ActiveTab;
@@ -1266,6 +1347,7 @@ function MainApp() {
               members={cfMembers}
               entries={cfEntries}
               alerts={cfAlerts}
+              holidays={cfHolidays}
               loaded={cfLoaded}
               seeding={cfSeeding}
               seedError={cfSeedError}
@@ -1282,6 +1364,14 @@ function MainApp() {
                   boardId,
                   adminAccountId: session.accountId,
                   ...params,
+                });
+              }}
+              onToggleLeaveCheckIn={async (enabled) => {
+                if (!session) return;
+                await setCarryForwardLeaveCheckInEnabled({
+                  boardId,
+                  adminAccountId: session.accountId,
+                  enabled,
                 });
               }}
               onAddColumn={async (params) => {
@@ -1320,6 +1410,28 @@ function MainApp() {
               }}
               onMarkAllAlertsRead={async (alertIds) => {
                 await markAllCarryForwardAlertsRead({ boardId, alertIds });
+              }}
+              onSaveHoliday={async ({ dateKey, label }) => {
+                if (!session) return;
+                await upsertCarryForwardHoliday({
+                  boardId,
+                  dateKey,
+                  label,
+                  adminAccountId: session.accountId,
+                });
+              }}
+              onDeleteHoliday={async (dateKey) => {
+                await deleteCarryForwardHoliday({ boardId, dateKey });
+              }}
+              onSyncTeamMembers={async () => {
+                if (!session) return 0;
+                return syncMissingTeamColumnsToCarryForward({
+                  boardId,
+                  adminAccountId: session.accountId,
+                  cfMembers,
+                  workspaceProfiles,
+                  boardMembers: members,
+                });
               }}
             />
           </div>

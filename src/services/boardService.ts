@@ -17,6 +17,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccountRecord,
   AccountSession,
+  ADMIN_ACCOUNT_ID,
   ADMIN_EMAIL,
   ALL_STARTER_METRICS,
   BoardMember,
@@ -26,6 +27,7 @@ import {
   CarryForwardEntry,
   CarryForwardEntrySource,
   CarryForwardEntryStatus,
+  CarryForwardHoliday,
   CarryForwardMember,
   CarryForwardReportedStatus,
   CarryForwardScheduleMode,
@@ -52,7 +54,9 @@ import {
   DEFAULT_CARRY_FORWARD_CONFIG,
   DecSeedCellSpec,
   findMatchingAccountIdForColumn,
+  findMissingTeamMembersForCarryForward,
   normalizeNameKey,
+  toLocalDateKey,
 } from '../utils/carryForward';
 
 export { hashPasswordWithSalt };
@@ -1965,6 +1969,7 @@ export async function deleteBoard(rawBoardId: string): Promise<void> {
     | 'carryForwardMembers'
     | 'carryForwardEntries'
     | 'carryForwardAlerts'
+    | 'carryForwardHolidays'
   > = [
     'entries',
     'members',
@@ -1973,6 +1978,7 @@ export async function deleteBoard(rawBoardId: string): Promise<void> {
     'carryForwardMembers',
     'carryForwardEntries',
     'carryForwardAlerts',
+    'carryForwardHolidays',
   ];
 
   const docRefsToDelete = [];
@@ -2177,8 +2183,9 @@ export function subscribeToCarryForwardAlerts(
 }
 
 /**
- * Self-links an unlinked preloaded Carry Forward column when a teammate signs in.
- * Matches Firestore rule: only updates linkedAccountId, updatedByAccountId, updatedAt.
+ * Self-links an unlinked preloaded Carry Forward column when a teammate signs in,
+ * OR automatically creates a new default Full-Day column for brand-new teammates
+ * (e.g. Gopal or future hires), skipping the primary admin account.
  */
 export async function autoLinkCarryForwardColumnForAccount(params: {
   boardId: string;
@@ -2187,9 +2194,10 @@ export async function autoLinkCarryForwardColumnForAccount(params: {
 }): Promise<void> {
   const boardId = sanitizeId(params.boardId);
   const accountId = sanitizeId(params.accountId);
-  const norm = normalizeNameKey(params.displayName);
+  const cleanName = clampString(params.displayName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  const norm = normalizeNameKey(cleanName);
   const firstWord = norm.split(' ')[0] || '';
-  if (!norm) return;
+  if (!norm || accountId === ADMIN_ACCOUNT_ID) return;
 
   const snap = await getDocs(
     query(
@@ -2199,6 +2207,19 @@ export async function autoLinkCarryForwardColumnForAccount(params: {
     )
   );
 
+  let maxOrder = 0;
+  for (const d of snap.docs) {
+    const col = d.data() as CarryForwardMember;
+    if (typeof col.sortOrder === 'number' && col.sortOrder > maxOrder) {
+      maxOrder = col.sortOrder;
+    }
+    if (col.linkedAccountId === accountId) {
+      // Already has a linked column
+      return;
+    }
+  }
+
+  // Try linking an existing unlinked preloaded column first
   for (const d of snap.docs) {
     const col = d.data() as CarryForwardMember;
     if (col.linkedAccountId) continue;
@@ -2209,9 +2230,35 @@ export async function autoLinkCarryForwardColumnForAccount(params: {
         updatedByAccountId: accountId,
         updatedAt: serverTimestamp(),
       });
-      break;
+      return;
     }
   }
+
+  // Check if this account has workspace-level admin flag before auto-creating
+  const profileSnap = await getDoc(doc(db, 'workspaceProfiles', accountId)).catch(() => null);
+  if (profileSnap?.exists() && profileSnap.data()?.isAdmin === true) {
+    return;
+  }
+
+  // Brand-new teammate: auto-create their own column starting today
+  const columnId = sanitizeId(`cf-${accountId}`);
+  const matchKey = clampString(norm || cleanName.toLowerCase(), VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  await setDoc(doc(db, 'boards', boardId, 'carryForwardMembers', columnId), {
+    columnId,
+    boardId,
+    displayName: cleanName,
+    matchKey,
+    linkedAccountId: accountId,
+    sortOrder: Math.min(1000, maxOrder + 1),
+    trackingStartDate: toLocalDateKey(new Date()),
+    scheduleMode: 'full',
+    customDailyTarget: -1,
+    tempHalfDayRanges: [],
+    updatedByAccountId: accountId,
+    isShared: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /**
@@ -2428,6 +2475,7 @@ export async function seedDecember2026CarryForwardSheet(params: {
           leaveTarget: DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget,
           trackingStartDate: DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
           seededDec2026: true,
+          leaveCheckInEnabled: true,
           updatedByAccountId: adminId,
           isShared: true,
           createdAt: serverTimestamp(),
@@ -2454,6 +2502,7 @@ export async function updateCarryForwardSettings(params: {
   halfDayTarget: number;
   leaveTarget: number;
   trackingStartDate: string;
+  leaveCheckInEnabled?: boolean;
 }): Promise<void> {
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
@@ -2476,14 +2525,18 @@ export async function updateCarryForwardSettings(params: {
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      await updateDoc(ref, {
+      const updates: Record<string, unknown> = {
         fullDayTarget,
         halfDayTarget,
         leaveTarget,
         trackingStartDate,
         updatedByAccountId: adminId,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (typeof params.leaveCheckInEnabled === 'boolean') {
+        updates.leaveCheckInEnabled = params.leaveCheckInEnabled;
+      }
+      await updateDoc(ref, updates);
     } else {
       await setDoc(ref, {
         boardId,
@@ -2492,6 +2545,53 @@ export async function updateCarryForwardSettings(params: {
         leaveTarget,
         trackingStartDate,
         seededDec2026: false,
+        leaveCheckInEnabled:
+          typeof params.leaveCheckInEnabled === 'boolean'
+            ? params.leaveCheckInEnabled
+            : true,
+        updatedByAccountId: adminId,
+        isShared: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function setCarryForwardLeaveCheckInEnabled(params: {
+  boardId: string;
+  adminAccountId: string;
+  enabled: boolean;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const adminId = sanitizeId(params.adminAccountId);
+  const enabled = Boolean(params.enabled);
+  const ref = doc(db, 'boards', boardId, 'carryForwardSettings', 'default');
+  const path = `boards/${boardId}/carryForwardSettings/default`;
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updates: Record<string, unknown> = {
+        leaveCheckInEnabled: enabled,
+        updatedByAccountId: adminId,
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof snap.data()?.halfDayTarget !== 'number') {
+        updates.halfDayTarget = DEFAULT_CARRY_FORWARD_CONFIG.halfDayTarget;
+      }
+      await updateDoc(ref, updates);
+    } else {
+      await setDoc(ref, {
+        boardId,
+        fullDayTarget: DEFAULT_CARRY_FORWARD_CONFIG.fullDayTarget,
+        halfDayTarget: DEFAULT_CARRY_FORWARD_CONFIG.halfDayTarget,
+        leaveTarget: DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget,
+        trackingStartDate: DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+        seededDec2026: false,
+        leaveCheckInEnabled: enabled,
         updatedByAccountId: adminId,
         isShared: true,
         createdAt: serverTimestamp(),
@@ -2900,4 +3000,159 @@ export async function markAllCarryForwardAlertsRead(params: {
       handleFirestoreError(error, OperationType.UPDATE, `boards/${boardId}/carryForwardAlerts`);
     }
   }
+}
+
+export function subscribeToCarryForwardHolidays(
+  boardId: string,
+  onData: (holidays: CarryForwardHoliday[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const cleanBoardId = sanitizeId(boardId);
+  const path = `boards/${cleanBoardId}/carryForwardHolidays`;
+  const q = query(
+    collection(db, 'boards', cleanBoardId, 'carryForwardHolidays'),
+    where('boardId', '==', cleanBoardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as CarryForwardHoliday),
+        dateKey: d.id,
+      }));
+      list.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export async function upsertCarryForwardHoliday(params: {
+  boardId: string;
+  dateKey: string;
+  label: string;
+  adminAccountId: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const adminId = sanitizeId(params.adminAccountId);
+  const dateKey = params.dateKey.trim();
+  if (!isValidDateKeyString(dateKey)) {
+    throw new Error('Please select a valid holiday date.');
+  }
+  const label = clampString(params.label || '', VALIDATION_LIMITS.MAX_CF_HOLIDAY_LABEL_LEN);
+  if (!label) {
+    throw new Error('Please enter a holiday name (for example: Christmas).');
+  }
+  const ref = doc(db, 'boards', boardId, 'carryForwardHolidays', dateKey);
+  const path = `boards/${boardId}/carryForwardHolidays/${dateKey}`;
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        label,
+        updatedByAccountId: adminId,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        dateKey,
+        boardId,
+        label,
+        updatedByAccountId: adminId,
+        isShared: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCarryForwardHoliday(params: {
+  boardId: string;
+  dateKey: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const dateKey = params.dateKey.trim();
+  const path = `boards/${boardId}/carryForwardHolidays/${dateKey}`;
+  try {
+    await deleteDoc(doc(db, 'boards', boardId, 'carryForwardHolidays', dateKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Admin helper to automatically create Carry Forward columns for any existing
+ * non-admin workspace accounts or board members missing from the sheet (e.g. Gopal).
+ */
+export async function syncMissingTeamColumnsToCarryForward(params: {
+  boardId: string;
+  adminAccountId: string;
+  cfMembers: CarryForwardMember[];
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+  trackingStartDate?: string;
+}): Promise<number> {
+  const missing = findMissingTeamMembersForCarryForward({
+    cfMembers: params.cfMembers,
+    workspaceProfiles: params.workspaceProfiles,
+    boardMembers: params.boardMembers,
+  });
+  if (missing.length === 0) return 0;
+
+  const boardId = sanitizeId(params.boardId);
+  const adminId = sanitizeId(params.adminAccountId);
+  const startDate =
+    params.trackingStartDate && isValidDateKeyString(params.trackingStartDate)
+      ? params.trackingStartDate.trim()
+      : toLocalDateKey(new Date());
+
+  let maxOrder = params.cfMembers.reduce(
+    (max, col) => (col.sortOrder > max ? col.sortOrder : max),
+    0
+  );
+
+  const batch = writeBatch(db);
+  for (const candidate of missing) {
+    maxOrder += 1;
+    const cleanName = clampString(candidate.displayName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+    const matchKey = clampString(
+      normalizeNameKey(cleanName) || cleanName.toLowerCase(),
+      VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN
+    );
+    const columnId = sanitizeId(`cf-${candidate.accountId}`);
+    batch.set(doc(db, 'boards', boardId, 'carryForwardMembers', columnId), {
+      columnId,
+      boardId,
+      displayName: cleanName,
+      matchKey,
+      linkedAccountId: sanitizeId(candidate.accountId),
+      sortOrder: Math.min(1000, maxOrder),
+      trackingStartDate: startDate,
+      scheduleMode: 'full',
+      customDailyTarget: -1,
+      tempHalfDayRanges: [],
+      updatedByAccountId: adminId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `boards/${boardId}/carryForwardMembers`);
+  }
+  return missing.length;
 }

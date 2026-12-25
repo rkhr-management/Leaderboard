@@ -164,14 +164,16 @@ service cloud.firestore {
     }
 
     function isValidCarryForwardSettings(data) {
-      return data.keys().hasAll(['boardId', 'fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['boardId', 'fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['boardId', 'fullDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'leaveCheckInEnabled', 'carryOverYearEnd', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
         && isValidId(data.boardId)
         && isNum(data.fullDayTarget) && data.fullDayTarget >= 0 && data.fullDayTarget <= 1000
-        && isNum(data.halfDayTarget) && data.halfDayTarget >= 0 && data.halfDayTarget <= 1000
+        && (!('halfDayTarget' in data) || (isNum(data.halfDayTarget) && data.halfDayTarget >= 0 && data.halfDayTarget <= 1000))
         && isNum(data.leaveTarget) && data.leaveTarget >= 0 && data.leaveTarget <= 1000
         && isValidDateKey(data.trackingStartDate)
         && data.seededDec2026 is bool
+        && (!('leaveCheckInEnabled' in data) || data.leaveCheckInEnabled is bool)
+        && (!('carryOverYearEnd' in data) || data.carryOverYearEnd is bool)
         && isValidId(data.updatedByAccountId)
         && data.isShared is bool
         && data.createdAt is timestamp
@@ -243,6 +245,18 @@ service cloud.firestore {
         && data.note is string && data.note.size() <= 200
         && data.status in ['unread', 'read']
         && isValidId(data.createdByAccountId)
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarryForwardHoliday(data) {
+      return data.keys().hasAll(['dateKey', 'boardId', 'label', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'boardId', 'label', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidDateKey(data.dateKey)
+        && isValidId(data.boardId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && isValidId(data.updatedByAccountId)
         && data.isShared is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -446,7 +460,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
           && isBoardAdminAccount(boardId, incoming().updatedByAccountId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'leaveCheckInEnabled', 'updatedByAccountId', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidId(settingId);
       }
 
@@ -463,7 +477,16 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && isBoardAdminAccount(boardId, incoming().updatedByAccountId);
+          && (
+            isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+            || (
+              incoming().linkedAccountId == incoming().updatedByAccountId
+              && incoming().scheduleMode == 'full'
+              && incoming().customDailyTarget == -1
+              && incoming().tempHalfDayRanges.size() == 0
+              && exists(/databases/$(database)/documents/accounts/$(incoming().updatedByAccountId))
+            )
+          );
         allow update: if isValidId(boardId)
           && isValidId(columnId)
           && isValidCarryForwardMember(incoming())
@@ -565,6 +588,34 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidId(alertId) && isBoardActive(boardId);
+      }
+
+      // Admin-marked custom holidays (zero out team targets and skip leave check-in prompts)
+      match /carryForwardHolidays/{dateKey} {
+        allow get: if isValidId(boardId) && isValidDateKey(dateKey);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidDateKey(dateKey)
+          && isValidCarryForwardHoliday(incoming())
+          && incoming().boardId == boardId
+          && incoming().dateKey == dateKey
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && isBoardAdminAccount(boardId, incoming().updatedByAccountId);
+        allow update: if isValidId(boardId)
+          && isValidDateKey(dateKey)
+          && isValidCarryForwardHoliday(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().dateKey == existing().dateKey
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'updatedByAccountId', 'updatedAt']);
+        allow delete: if isValidId(boardId) && isValidDateKey(dateKey) && isBoardActive(boardId);
       }
     }
   }

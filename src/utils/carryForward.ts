@@ -1,8 +1,10 @@
 import {
+  ADMIN_ACCOUNT_ID,
   BoardMember,
   CarryForwardDayMode,
   CarryForwardEntry,
   CarryForwardEntrySource,
+  CarryForwardHoliday,
   CarryForwardMember,
   CarryForwardScheduleMode,
   CarryForwardSettings,
@@ -314,6 +316,7 @@ export interface CarryForwardConfigLite {
   halfDayTarget: number;
   leaveTarget: number;
   trackingStartDate: string;
+  leaveCheckInEnabled: boolean;
 }
 
 export const DEFAULT_CARRY_FORWARD_CONFIG: CarryForwardConfigLite = {
@@ -321,6 +324,7 @@ export const DEFAULT_CARRY_FORWARD_CONFIG: CarryForwardConfigLite = {
   halfDayTarget: VALIDATION_LIMITS.DEFAULT_CF_HALF_DAY_TARGET,
   leaveTarget: VALIDATION_LIMITS.DEFAULT_CF_LEAVE_TARGET,
   trackingStartDate: VALIDATION_LIMITS.DEFAULT_CF_TRACKING_START,
+  leaveCheckInEnabled: true,
 };
 
 export function normalizeNameKey(raw: string): string {
@@ -366,17 +370,43 @@ export function formatReadableDate(dateKey: string): string {
   });
 }
 
-export function getHolidayInfo(dateKey: string): {
+export function buildCustomHolidayMap(
+  customHolidays?: CarryForwardHoliday[]
+): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!Array.isArray(customHolidays)) return map;
+  for (const h of customHolidays) {
+    if (h?.dateKey && h?.label?.trim()) {
+      map.set(h.dateKey.trim(), h.label.trim());
+    }
+  }
+  return map;
+}
+
+export function getHolidayInfo(
+  dateKey: string,
+  customHolidayMap?: Map<string, string>
+): {
   isHoliday: boolean;
-  label: 'Sunday' | 'Saturday' | null;
+  label: string | null;
+  isCustom: boolean;
 } {
+  const customLabel = customHolidayMap?.get(dateKey);
+  if (customLabel) {
+    return {
+      isHoliday: true,
+      label: customLabel,
+      isCustom: true,
+    };
+  }
   const date = parseDateKeyLocal(dateKey);
   if (!isStreakHoliday(date)) {
-    return { isHoliday: false, label: null };
+    return { isHoliday: false, label: null, isCustom: false };
   }
   return {
     isHoliday: true,
     label: date.getDay() === 0 ? 'Sunday' : 'Saturday',
+    isCustom: false,
   };
 }
 
@@ -431,15 +461,20 @@ export interface VisibleCarryForwardColumn {
 }
 
 /**
- * Admins see all columns (including unjoined preloaded recruiters).
- * Non-admins see only columns linked to an active account.
+ * Strict visibility rules:
+ * - Logged out (!currentAccountId): sees NOTHING ([]).
+ * - Admin: sees ALL columns (including unjoined preloaded recruiters).
+ * - Signed-in teammate: sees ONLY their own column.
  */
 export function resolveVisibleCarryForwardMembers(params: {
   members: CarryForwardMember[];
   workspaceProfiles: WorkspaceProfile[];
   boardMembers: BoardMember[];
   isAdmin: boolean;
+  currentAccountId: string | null;
 }): VisibleCarryForwardColumn[] {
+  if (!params.currentAccountId) return [];
+
   const sorted = [...params.members].sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.displayName.localeCompare(b.displayName);
@@ -463,7 +498,74 @@ export function resolveVisibleCarryForwardMembers(params: {
   });
 
   if (params.isAdmin) return resolved;
-  return resolved.filter((item) => item.isAccountJoined);
+  return resolved.filter((item) => item.resolvedAccountId === params.currentAccountId);
+}
+
+export interface MissingTeamMemberCandidate {
+  accountId: string;
+  displayName: string;
+}
+
+/**
+ * Finds non-admin workspace accounts or board members (e.g. Gopal or new hires)
+ * that do not yet have a Carry Forward column.
+ */
+export function findMissingTeamMembersForCarryForward(params: {
+  cfMembers: CarryForwardMember[];
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+}): MissingTeamMemberCandidate[] {
+  const existingAccountIds = new Set<string>();
+  const existingKeys = new Set<string>();
+
+  for (const col of params.cfMembers) {
+    if (col.linkedAccountId) existingAccountIds.add(col.linkedAccountId);
+    const k = normalizeNameKey(col.matchKey || col.displayName);
+    if (k) existingKeys.add(k);
+    const firstWord = k.split(' ')[0];
+    if (firstWord) existingKeys.add(firstWord);
+  }
+
+  const adminAccountIds = new Set<string>([ADMIN_ACCOUNT_ID]);
+  for (const p of params.workspaceProfiles) {
+    if (p.isAdmin === true) adminAccountIds.add(p.accountId);
+  }
+  for (const m of params.boardMembers) {
+    if (m.isAdmin === true) {
+      const aid =
+        m.linkedAccountId ||
+        (m.id.startsWith('member-acct-') ? m.id.slice('member-'.length) : '');
+      if (aid) adminAccountIds.add(aid);
+    }
+  }
+
+  const missing: MissingTeamMemberCandidate[] = [];
+  const seenAccounts = new Set<string>();
+
+  const consider = (accountId: string, name: string) => {
+    const cleanName = name.trim();
+    if (!cleanName || !accountId) return;
+    if (adminAccountIds.has(accountId)) return;
+    if (existingAccountIds.has(accountId) || seenAccounts.has(accountId)) return;
+    const norm = normalizeNameKey(cleanName);
+    const firstWord = norm.split(' ')[0] || '';
+    if (existingKeys.has(norm) || (firstWord && existingKeys.has(firstWord))) return;
+    seenAccounts.add(accountId);
+    existingKeys.add(norm);
+    missing.push({ accountId, displayName: cleanName });
+  };
+
+  for (const p of params.workspaceProfiles) {
+    consider(p.accountId, p.name);
+  }
+  for (const m of params.boardMembers) {
+    const aid =
+      m.linkedAccountId ||
+      (m.id.startsWith('member-acct-') ? m.id.slice('member-'.length) : '');
+    if (aid) consider(aid, m.name);
+  }
+
+  return missing;
 }
 
 export function findMatchingTempHalfDayRange(
@@ -513,6 +615,10 @@ export function resolveConfig(
         : DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget,
     trackingStartDate:
       settings?.trackingStartDate || DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+    leaveCheckInEnabled:
+      typeof settings?.leaveCheckInEnabled === 'boolean'
+        ? settings.leaveCheckInEnabled
+        : DEFAULT_CARRY_FORWARD_CONFIG.leaveCheckInEnabled,
   };
 }
 
@@ -663,7 +769,8 @@ export interface ComputedSheetRow {
   dateKey: string;
   dateLabel: string;
   isHoliday: boolean;
-  holidayLabel: 'Sunday' | 'Saturday' | null;
+  holidayLabel: string | null;
+  isCustomHoliday: boolean;
   cellsByColumnId: Record<string, ComputedSheetCell>;
 }
 
@@ -693,10 +800,12 @@ export function computeCarryForwardSheet(params: {
   columns: CarryForwardMember[];
   entries: CarryForwardEntry[];
   settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  customHolidays?: CarryForwardHoliday[];
   todayDateKey?: string;
 }): CarryForwardComputation {
   const todayKey = params.todayDateKey || toLocalDateKey(new Date());
   const config = resolveConfig(params.settings);
+  const customHolidayMap = buildCustomHolidayMap(params.customHolidays);
 
   const entryMap = new Map<string, CarryForwardEntry>();
   for (const e of params.entries) {
@@ -731,7 +840,10 @@ export function computeCarryForwardSheet(params: {
   const rows: ComputedSheetRow[] = [];
 
   for (const dateKey of eachDateKeyInRange(rangeStart, rangeEnd)) {
-    const { isHoliday, label: holidayLabel } = getHolidayInfo(dateKey);
+    const { isHoliday, label: holidayLabel, isCustom: isCustomHoliday } = getHolidayInfo(
+      dateKey,
+      customHolidayMap
+    );
     const cellsByColumnId: Record<string, ComputedSheetCell> = {};
 
     for (const col of params.columns) {
@@ -872,6 +984,7 @@ export function computeCarryForwardSheet(params: {
       dateLabel: formatShortSheetDate(dateKey),
       isHoliday,
       holidayLabel,
+      isCustomHoliday,
       cellsByColumnId,
     });
   }
@@ -899,7 +1012,7 @@ export interface LiveTodaySummary {
   dateKey: string;
   dateLabel: string;
   isHoliday: boolean;
-  holidayLabel: 'Sunday' | 'Saturday' | null;
+  holidayLabel: string | null;
   teamActual: number;
   teamTarget: number;
   remaining: number;
@@ -925,10 +1038,12 @@ export function computeLiveTodaySummary(params: {
   visibleColumns: VisibleCarryForwardColumn[];
   entries: CarryForwardEntry[];
   settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  customHolidays?: CarryForwardHoliday[];
 }): LiveTodaySummary {
   const dateKey = params.todayDateKey || toLocalDateKey(new Date());
   const config = resolveConfig(params.settings);
-  const { isHoliday, label: holidayLabel } = getHolidayInfo(dateKey);
+  const customHolidayMap = buildCustomHolidayMap(params.customHolidays);
+  const { isHoliday, label: holidayLabel } = getHolidayInfo(dateKey, customHolidayMap);
 
   const todayEntryByCol = new Map<string, CarryForwardEntry>();
   for (const e of params.entries) {
@@ -1093,11 +1208,13 @@ export function detectMissedWorkingDays(params: {
   member: CarryForwardMember;
   entries: CarryForwardEntry[];
   settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  customHolidays?: CarryForwardHoliday[];
   todayDateKey?: string;
   maxDays?: number;
 }): MissedWorkingDay[] {
   const todayKey = params.todayDateKey || toLocalDateKey(new Date());
   const config = resolveConfig(params.settings);
+  const customHolidayMap = buildCustomHolidayMap(params.customHolidays);
   const startKey =
     params.member.trackingStartDate && params.member.trackingStartDate > config.trackingStartDate
       ? params.member.trackingStartDate
@@ -1117,7 +1234,7 @@ export function detectMissedWorkingDays(params: {
 
   const missed: MissedWorkingDay[] = [];
   for (const dateKey of eachDateKeyInRange(startKey, yesterdayKey)) {
-    const { isHoliday } = getHolidayInfo(dateKey);
+    const { isHoliday } = getHolidayInfo(dateKey, customHolidayMap);
     if (isHoliday) continue;
     if (loggedDates.has(dateKey)) continue;
 
@@ -1143,6 +1260,44 @@ export function detectMissedWorkingDays(params: {
     return missed.slice(missed.length - max);
   }
   return missed;
+}
+
+/**
+ * Returns recent past working dates (before today) where no recruiter has any entry logged yet.
+ * Useful for admins to spot gaps like Dec 23–24 after a Dec 22 preload.
+ */
+export function getMissingPastWorkingDatesSummary(params: {
+  entries: CarryForwardEntry[];
+  settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  customHolidays?: CarryForwardHoliday[];
+  todayDateKey?: string;
+  lookbackDays?: number;
+}): string[] {
+  const todayKey = params.todayDateKey || toLocalDateKey(new Date());
+  const config = resolveConfig(params.settings);
+  const customHolidayMap = buildCustomHolidayMap(params.customHolidays);
+
+  const yesterday = parseDateKeyLocal(todayKey);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = toLocalDateKey(yesterday);
+
+  if (config.trackingStartDate > yesterdayKey) return [];
+
+  const lookbackStartDate = parseDateKeyLocal(yesterdayKey);
+  lookbackStartDate.setDate(lookbackStartDate.getDate() - ((params.lookbackDays ?? 14) - 1));
+  const lookbackStartKey = toLocalDateKey(lookbackStartDate);
+  const startKey =
+    config.trackingStartDate > lookbackStartKey ? config.trackingStartDate : lookbackStartKey;
+
+  const datesWithAnyEntry = new Set(params.entries.map((e) => e.dateKey));
+  const gaps: string[] = [];
+  for (const dateKey of eachDateKeyInRange(startKey, yesterdayKey)) {
+    if (getHolidayInfo(dateKey, customHolidayMap).isHoliday) continue;
+    if (!datesWithAnyEntry.has(dateKey)) {
+      gaps.push(dateKey);
+    }
+  }
+  return gaps;
 }
 
 function escapeCsvCell(raw: string): string {

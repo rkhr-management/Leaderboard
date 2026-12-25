@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   Bell,
   Calendar,
+  CalendarOff,
   Check,
   CheckCheck,
   Download,
   EyeOff,
   Lock,
   Plus,
+  RefreshCw,
   Settings2,
   Trash2,
   Users,
@@ -20,6 +22,7 @@ import {
   CarryForwardDayMode,
   CarryForwardEntry,
   CarryForwardEntryStatus,
+  CarryForwardHoliday,
   CarryForwardMember,
   CarryForwardScheduleMode,
   CarryForwardSettings,
@@ -32,8 +35,10 @@ import {
   computeCarryForwardSheet,
   computeLiveTodaySummary,
   DEFAULT_CARRY_FORWARD_CONFIG,
+  findMissingTeamMembersForCarryForward,
   formatReadableDate,
   formatShortSheetDate,
+  getMissingPastWorkingDatesSummary,
   resolveConfig,
   resolveVisibleCarryForwardMembers,
   toLocalDateKey,
@@ -50,6 +55,7 @@ interface CarryForwardViewProps {
   members: CarryForwardMember[];
   entries: CarryForwardEntry[];
   alerts: CarryForwardAlert[];
+  holidays: CarryForwardHoliday[];
   loaded: boolean;
   seeding: boolean;
   seedError: string | null;
@@ -60,7 +66,9 @@ interface CarryForwardViewProps {
     halfDayTarget: number;
     leaveTarget: number;
     trackingStartDate: string;
+    leaveCheckInEnabled?: boolean;
   }) => Promise<void>;
+  onToggleLeaveCheckIn: (enabled: boolean) => Promise<void>;
   onAddColumn: (params: {
     displayName: string;
     linkedAccountId?: string;
@@ -93,6 +101,9 @@ interface CarryForwardViewProps {
   onClearCell: (params: { columnId: string; dateKey: string }) => Promise<void>;
   onMarkAlertRead: (alertId: string) => Promise<void>;
   onMarkAllAlertsRead: (alertIds: string[]) => Promise<void>;
+  onSaveHoliday: (params: { dateKey: string; label: string }) => Promise<void>;
+  onDeleteHoliday: (dateKey: string) => Promise<void>;
+  onSyncTeamMembers: () => Promise<number>;
 }
 
 interface EditorTarget {
@@ -117,7 +128,7 @@ const MONTH_OPTIONS = [
   { value: 12, label: 'December' },
 ];
 
-type AdminPanel = 'none' | 'alerts' | 'settings' | 'columns';
+type AdminPanel = 'none' | 'alerts' | 'holidays' | 'settings' | 'columns';
 
 export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   session,
@@ -128,12 +139,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   members,
   entries,
   alerts,
+  holidays,
   loaded,
   seeding,
   seedError,
   onRetrySeed,
   onRequestSignIn,
   onSaveSettings,
+  onToggleLeaveCheckIn,
   onAddColumn,
   onUpdateColumn,
   onDeleteColumn,
@@ -141,6 +154,9 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   onClearCell,
   onMarkAlertRead,
   onMarkAllAlertsRead,
+  onSaveHoliday,
+  onDeleteHoliday,
+  onSyncTeamMembers,
 }) => {
   const todayDateKey = useMemo(() => toLocalDateKey(new Date()), []);
   const nowDate = useMemo(() => new Date(), []);
@@ -160,6 +176,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   const [leaveTargetDraft, setLeaveTargetDraft] = useState<string>(String(config.leaveTarget));
   const [startDateDraft, setStartDateDraft] = useState<string>(config.trackingStartDate);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [togglingCheckIn, setTogglingCheckIn] = useState(false);
 
   // Column add form state
   const [newColName, setNewColName] = useState('');
@@ -182,6 +199,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   const [editHighlighted, setEditHighlighted] = useState<boolean>(false);
   const [savingCell, setSavingCell] = useState(false);
 
+  // Holiday form state
+  const [holidayDateDraft, setHolidayDateDraft] = useState<string>(todayDateKey);
+  const [holidayLabelDraft, setHolidayLabelDraft] = useState<string>(
+    todayDateKey.endsWith('-12-25') ? 'Christmas' : 'Company Holiday'
+  );
+  const [savingHoliday, setSavingHoliday] = useState(false);
+  const [syncingTeam, setSyncingTeam] = useState(false);
+
   const yearOptions = useMemo(() => {
     const base = new Set<number>([2026, defaultYear, selectedYear, defaultYear + 1]);
     return Array.from(base).sort((a, b) => a - b);
@@ -194,8 +219,34 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         workspaceProfiles,
         boardMembers,
         isAdmin,
+        currentAccountId: session?.accountId || null,
       }),
-    [members, workspaceProfiles, boardMembers, isAdmin]
+    [members, workspaceProfiles, boardMembers, isAdmin, session?.accountId]
+  );
+
+  const missingTeamMembers = useMemo(
+    () =>
+      isAdmin
+        ? findMissingTeamMembersForCarryForward({
+            cfMembers: members,
+            workspaceProfiles,
+            boardMembers,
+          })
+        : [],
+    [isAdmin, members, workspaceProfiles, boardMembers]
+  );
+
+  const missingPastDates = useMemo(
+    () =>
+      isAdmin && loaded && members.length > 0
+        ? getMissingPastWorkingDatesSummary({
+            entries,
+            settings,
+            customHolidays: holidays,
+            todayDateKey,
+          })
+        : [],
+    [isAdmin, loaded, members.length, entries, settings, holidays, todayDateKey]
   );
 
   const visibleRawColumns = useMemo(
@@ -230,9 +281,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         columns: visibleRawColumns,
         entries,
         settings,
+        customHolidays: holidays,
         todayDateKey,
       }),
-    [selectedYear, selectedMonth, visibleRawColumns, entries, settings, todayDateKey]
+    [selectedYear, selectedMonth, visibleRawColumns, entries, settings, holidays, todayDateKey]
   );
 
   const liveToday = useMemo(
@@ -242,13 +294,19 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         visibleColumns,
         entries,
         settings,
+        customHolidays: holidays,
       }),
-    [todayDateKey, visibleColumns, entries, settings]
+    [todayDateKey, visibleColumns, entries, settings, holidays]
   );
 
   const unreadAlerts = useMemo(
     () => alerts.filter((a) => a.status === 'unread'),
     [alerts]
+  );
+
+  const todayIsMarkedHoliday = useMemo(
+    () => holidays.some((h) => h.dateKey === todayDateKey),
+    [holidays, todayDateKey]
   );
 
   const canEditColumn = (item: VisibleCarryForwardColumn): boolean => {
@@ -368,12 +426,31 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         halfDayTarget: Number(halfTargetDraft),
         leaveTarget: Number(leaveTargetDraft),
         trackingStartDate: startDateDraft || DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+        leaveCheckInEnabled: config.leaveCheckInEnabled,
       });
       showToast('ok', 'Target rules updated across the tracker.');
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Could not save target rules.');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleToggleLeaveCheckInClick = async () => {
+    const nextEnabled = !config.leaveCheckInEnabled;
+    setTogglingCheckIn(true);
+    try {
+      await onToggleLeaveCheckIn(nextEnabled);
+      showToast(
+        'ok',
+        nextEnabled
+          ? 'Welcome Back Leave Check-In popup turned ON and saved.'
+          : 'Welcome Back Leave Check-In popup turned OFF and saved.'
+      );
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not update popup setting.');
+    } finally {
+      setTogglingCheckIn(false);
     }
   };
 
@@ -478,6 +555,78 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       ) || null
     : null;
 
+  const handleSaveHolidaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holidayDateDraft || !holidayLabelDraft.trim()) {
+      showToast('err', 'Pick a date and enter a holiday name.');
+      return;
+    }
+    setSavingHoliday(true);
+    try {
+      await onSaveHoliday({
+        dateKey: holidayDateDraft,
+        label: holidayLabelDraft.trim(),
+      });
+      showToast('ok', `Marked ${formatShortSheetDate(holidayDateDraft)} as "${holidayLabelDraft.trim()}".`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not save holiday.');
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
+  const handleSyncTeamClick = async () => {
+    setSyncingTeam(true);
+    try {
+      const added = await onSyncTeamMembers();
+      if (added > 0) {
+        showToast('ok', `Added ${added} missing team ${added === 1 ? 'member' : 'members'} to Carry Forward.`);
+      } else {
+        showToast('ok', 'All active non-admin team members are already on the sheet.');
+      }
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not sync team members.');
+    } finally {
+      setSyncingTeam(false);
+    }
+  };
+
+  const openHolidayEditorForDate = (dateKey: string) => {
+    if (!isAdmin) return;
+    const existing = holidays.find((h) => h.dateKey === dateKey);
+    setHolidayDateDraft(dateKey);
+    setHolidayLabelDraft(
+      existing?.label || (dateKey.endsWith('-12-25') ? 'Christmas' : 'Company Holiday')
+    );
+    setAdminPanel('holidays');
+  };
+
+  // Strict privacy gate: Carry Forward cannot be viewed without signing in
+  if (!session) {
+    return (
+      <div className="rk-view-enter rounded-xl border border-slate-200 bg-white px-6 py-14 text-center max-w-lg mx-auto my-6 space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-[#0F2942]">
+          <Lock className="h-6 w-6" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-bold text-[#0F2942]">
+            Sign in to view Carry Forward
+          </h1>
+          <p className="text-sm text-slate-600">
+            Daily CV targets, leave records, and Carry Forward numbers are private. Sign in to view and update your own column.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRequestSignIn}
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#C81E1E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#A61717] rk-press"
+        >
+          Sign In
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5 rk-view-enter">
       {/* Feedback banner */}
@@ -514,6 +663,28 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
               Retry Preload
             </button>
           )}
+        </div>
+      )}
+
+      {/* Admin notice for missing past working days (e.g. Dec 23–24) */}
+      {isAdmin && missingPastDates.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
+          <div>
+            <span className="font-bold">Unlogged past working {missingPastDates.length === 1 ? 'day' : 'days'}: </span>
+            <span className="tabular-nums font-medium">
+              {missingPastDates.map(formatShortSheetDate).join(', ')}
+            </span>
+            <span>
+              {' '}· Shortfall stays blank until entered. Recruiters will be asked via the Leave Check-In popup on sign-in, or click any cell to fill manually.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => openHolidayEditorForDate(missingPastDates[missingPastDates.length - 1])}
+            className="shrink-0 rounded border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-100 rk-press"
+          >
+            Mark Holiday
+          </button>
         </div>
       )}
 
@@ -683,7 +854,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
               CV Tracker &amp; Carry Forward
             </h1>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-600 tabular-nums">
-              Daily shortfall per day · Full Day {config.fullDayTarget} CVs · Half Day{' '}
+              {isAdmin ? 'Admin view · All recruiters' : 'Personal view · Only your column is visible'} · Full Day {config.fullDayTarget} CVs · Half Day{' '}
               {config.halfDayTarget} CVs · Leave {config.leaveTarget === 0 ? 'L (0 target)' : `${config.leaveTarget} target`}
             </p>
           </div>
@@ -731,6 +902,21 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => openPanel('holidays')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                    adminPanel === 'holidays'
+                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <CalendarOff className="h-3.5 w-3.5" />
+                  Holidays
+                  {holidays.length > 0 && (
+                    <span className="tabular-nums">({holidays.length})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => openPanel('settings')}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
                     adminPanel === 'settings'
@@ -747,11 +933,16 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
                     adminPanel === 'columns'
                       ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      : missingTeamMembers.length > 0
+                      ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   <Users className="h-3.5 w-3.5" />
                   Columns &amp; Schedules
+                  {missingTeamMembers.length > 0 && (
+                    <span className="tabular-nums font-bold">(+{missingTeamMembers.length})</span>
+                  )}
                 </button>
               </>
             )}
@@ -809,20 +1000,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
           <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1">
               <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#FEF08A] border border-amber-300" />
-              Sunday / 2nd &amp; 4th Sat
+              Holiday (Sun / 2nd &amp; 4th Sat / Custom)
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#FEF9C3] border border-amber-300" />
               Temp Half Day (HD)
             </span>
-            {!session && (
-              <button
-                type="button"
-                onClick={onRequestSignIn}
-                className="font-semibold text-[#C81E1E] hover:underline"
-              >
-                Sign in to log your column
-              </button>
+            {isAdmin && (
+              <span className="text-slate-400">Tip: click any date to toggle holiday</span>
             )}
           </div>
         </div>
@@ -910,6 +1095,111 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         </section>
       )}
 
+      {/* Admin Panel: Custom Holidays */}
+      {isAdmin && adminPanel === 'holidays' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 rk-collapse-in">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#0F2942]">Company &amp; Custom Holidays</h3>
+              <p className="text-xs text-slate-500">
+                Marked holidays turn yellow across the sheet, set today&apos;s team target to 0, and are skipped by the Leave Check-In popup.
+              </p>
+            </div>
+            {!todayIsMarkedHoliday && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const defaultLabel = todayDateKey.endsWith('-12-25')
+                    ? 'Christmas'
+                    : 'Company Holiday';
+                  setSavingHoliday(true);
+                  try {
+                    await onSaveHoliday({ dateKey: todayDateKey, label: defaultLabel });
+                    showToast('ok', `Marked today (${formatShortSheetDate(todayDateKey)}) as ${defaultLabel}.`);
+                  } catch (err) {
+                    showToast('err', err instanceof Error ? err.message : 'Could not mark holiday.');
+                  } finally {
+                    setSavingHoliday(false);
+                  }
+                }}
+                disabled={savingHoliday}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 rk-press"
+              >
+                Mark Today ({formatShortSheetDate(todayDateKey)}) Holiday
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={handleSaveHolidaySubmit}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+          >
+            <label className="block text-xs font-medium text-slate-700">
+              Holiday Date
+              <input
+                type="date"
+                value={holidayDateDraft}
+                onChange={(e) => setHolidayDateDraft(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
+                required
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Holiday Label
+              <input
+                type="text"
+                maxLength={VALIDATION_LIMITS.MAX_CF_HOLIDAY_LABEL_LEN}
+                placeholder="e.g. Christmas, Diwali, Office Off"
+                value={holidayLabelDraft}
+                onChange={(e) => setHolidayLabelDraft(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2942] focus:outline-none"
+                required
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={savingHoliday}
+              className="rounded-lg bg-[#0F2942] px-4 py-2 text-sm font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
+            >
+              {savingHoliday ? 'Saving…' : 'Save Holiday'}
+            </button>
+          </form>
+
+          {holidays.length === 0 ? (
+            <p className="text-xs text-slate-500 py-2">
+              No custom holidays marked yet. Sundays and 2nd/4th Saturdays are always automatic holidays.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+              {holidays.map((h) => (
+                <div
+                  key={h.dateKey}
+                  className="flex items-center justify-between gap-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2.5 tabular-nums">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#FEF08A] border border-amber-400" />
+                    <span className="font-bold text-[#0F2942]">
+                      {formatReadableDate(h.dateKey)}
+                    </span>
+                    <span className="text-slate-600">· {h.label}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onDeleteHoliday(h.dateKey);
+                      showToast('ok', `Removed holiday ${formatShortSheetDate(h.dateKey)}.`);
+                    }}
+                    className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-[#C81E1E]"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Admin Panel: Target Rules */}
       {isAdmin && adminPanel === 'settings' && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 rk-collapse-in">
@@ -977,19 +1267,81 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
               {savingSettings ? 'Saving…' : 'Save Rules'}
             </button>
           </form>
+
+          <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="max-w-xl">
+              <p className="text-xs font-bold text-[#0F2942]">
+                Welcome Back Leave Check-In Popup
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                When ON, recruiters returning with blank past working days are asked whether they were on leave or want to log CVs. Turn OFF to hide this popup for everyone until re-enabled. Saved in Firebase.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.leaveCheckInEnabled}
+              aria-label="Toggle Welcome Back Leave Check-In popup"
+              disabled={togglingCheckIn}
+              onClick={handleToggleLeaveCheckInClick}
+              className={`inline-flex items-center gap-2.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 rk-press ${
+                config.leaveCheckInEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
+                  config.leaveCheckInEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform mt-0.5 ${
+                    config.leaveCheckInEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span>
+                {togglingCheckIn
+                  ? 'Saving…'
+                  : config.leaveCheckInEnabled
+                  ? 'ON (Default)'
+                  : 'OFF'}
+              </span>
+            </button>
+          </div>
         </section>
       )}
 
       {/* Admin Panel: Columns & Schedules */}
       {isAdmin && adminPanel === 'columns' && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 rk-collapse-in">
-          <div>
-            <h3 className="text-sm font-bold text-[#0F2942]">
-              Recruiter Columns &amp; Work Schedules
-            </h3>
-            <p className="text-xs text-slate-500">
-              Set permanent Full Day ({config.fullDayTarget}) or Half Day ({config.halfDayTarget}), schedule temporary half-day date ranges, or link recruiter columns to signed-in accounts.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#0F2942]">
+                Recruiter Columns &amp; Work Schedules
+              </h3>
+              <p className="text-xs text-slate-500">
+                New signups automatically get their own column. Set permanent Full Day ({config.fullDayTarget}) or Half Day ({config.halfDayTarget}), or add temporary half-day ranges.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSyncTeamClick}
+              disabled={syncingTeam}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold rk-press ${
+                missingTeamMembers.length > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingTeam ? 'animate-spin' : ''}`} />
+              {syncingTeam
+                ? 'Syncing…'
+                : missingTeamMembers.length > 0
+                ? `Add Missing Team (${missingTeamMembers.map((m) => m.displayName).join(', ')})`
+                : 'Sync Team Members'}
+            </button>
           </div>
 
           {/* Add Column Form */}
@@ -1312,18 +1664,25 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
           <div className="md:hidden rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
               <label className="text-xs font-semibold text-[#0F2942] shrink-0">Recruiter</label>
-              <select
-                value={activeMobileColumnId}
-                onChange={(e) => setMobileColumnId(e.target.value)}
-                className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900"
-              >
-                {visibleColumns.map((item) => (
-                  <option key={item.column.columnId} value={item.column.columnId}>
-                    {item.column.displayName}
-                    {item.column.scheduleMode === 'half' ? ' (Half)' : ''}
-                  </option>
-                ))}
-              </select>
+              {visibleColumns.length > 1 ? (
+                <select
+                  value={activeMobileColumnId}
+                  onChange={(e) => setMobileColumnId(e.target.value)}
+                  className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+                >
+                  {visibleColumns.map((item) => (
+                    <option key={item.column.columnId} value={item.column.columnId}>
+                      {item.column.displayName}
+                      {item.column.scheduleMode === 'half' ? ' (Half)' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-sm font-bold text-[#0F2942]">
+                  {mobileColumnItem?.column.displayName}
+                  {mobileColumnItem?.column.scheduleMode === 'half' ? ' (Half)' : ''}
+                </span>
+              )}
             </div>
             {mobileColumnItem && (
               <div className="overflow-x-auto">
@@ -1455,7 +1814,13 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                     if (row.isHoliday) {
                       return (
                         <tr key={row.dateKey} className="bg-[#FEF08A]">
-                          <td className="sticky left-0 z-10 bg-[#FEF08A] border-b border-r border-slate-400 px-3 py-1 font-semibold text-slate-900 whitespace-nowrap">
+                          <td
+                            onClick={() => isAdmin && openHolidayEditorForDate(row.dateKey)}
+                            title={isAdmin ? 'Click to edit or remove holiday' : undefined}
+                            className={`sticky left-0 z-10 bg-[#FEF08A] border-b border-r border-slate-400 px-3 py-1 font-semibold text-slate-900 whitespace-nowrap ${
+                              isAdmin ? 'cursor-pointer hover:underline' : ''
+                            }`}
+                          >
                             {row.dateLabel}
                           </td>
                           <td
@@ -1463,6 +1828,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                             className="border-b border-slate-400 px-3 py-1 text-left font-bold text-slate-900"
                           >
                             {row.holidayLabel}
+                            {row.isCustomHoliday && (
+                              <span className="ml-2 text-[10px] font-medium text-amber-900">
+                                (Custom Holiday)
+                              </span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1475,9 +1845,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                         className={isToday ? 'bg-blue-50/40' : 'bg-white hover:bg-slate-50/70'}
                       >
                         <td
+                          onClick={() => isAdmin && openHolidayEditorForDate(row.dateKey)}
+                          title={isAdmin ? 'Click to mark this date as a holiday' : undefined}
                           className={`sticky left-0 z-10 border-b border-r border-slate-300 px-3 py-1.5 font-semibold whitespace-nowrap ${
                             isToday ? 'bg-blue-100 text-[#0F2942]' : 'bg-white text-slate-800'
-                          }`}
+                          } ${isAdmin ? 'cursor-pointer hover:text-[#C81E1E]' : ''}`}
                         >
                           {row.dateLabel}
                           {isToday && (

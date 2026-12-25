@@ -33,6 +33,7 @@ export const VALIDATION_LIMITS = {
   MAX_CF_NOTE_LEN: 200,
   MAX_CF_TEMP_RANGES: 30,
   MAX_CF_RANGE_NOTE_LEN: 120,
+  MAX_CF_HOLIDAY_LABEL_LEN: 60,
 } as const;
 
 export const DEFAULT_BOARD_ID = 'team-main';
@@ -382,6 +383,7 @@ export interface CarryForwardSettings {
   leaveTarget: number;
   trackingStartDate: string; // YYYY-MM-DD
   seededDec2026: boolean;
+  leaveCheckInEnabled?: boolean;
   updatedByAccountId: string;
   isShared: boolean;
   createdAt: Timestamp;
@@ -434,6 +436,16 @@ export interface CarryForwardAlert {
   note: string;
   status: CarryForwardAlertStatus;
   createdByAccountId: string;
+  isShared: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface CarryForwardHoliday {
+  dateKey: string; // YYYY-MM-DD
+  boardId: string;
+  label: string;
+  updatedByAccountId: string;
   isShared: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;

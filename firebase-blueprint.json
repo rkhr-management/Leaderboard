@@ -450,6 +450,14 @@
         "seededDec2026": {
           "type": "boolean"
         },
+        "leaveCheckInEnabled": {
+          "type": "boolean",
+          "description": "Controls whether the returning-recruiter Welcome Back Leave Check-In popup is shown automatically (defaults to true when unset)."
+        },
+        "carryOverYearEnd": {
+          "type": "boolean",
+          "description": "Legacy compatibility flag present on pre-restore CarryForwardSettings documents."
+        },
         "updatedByAccountId": {
           "type": "string",
           "minLength": 1,
@@ -468,7 +476,7 @@
           "format": "date-time"
         }
       },
-      "required": ["boardId", "fullDayTarget", "halfDayTarget", "leaveTarget", "trackingStartDate", "seededDec2026", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
+      "required": ["boardId", "fullDayTarget", "leaveTarget", "trackingStartDate", "seededDec2026", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
     },
     "CarryForwardMember": {
       "title": "CarryForwardMember",
@@ -687,6 +695,48 @@
         }
       },
       "required": ["alertId", "boardId", "columnId", "memberName", "dateKey", "reportedStatus", "doneCount", "note", "status", "createdByAccountId", "isShared", "createdAt", "updatedAt"]
+    },
+    "CarryForwardHoliday": {
+      "title": "CarryForwardHoliday",
+      "description": "Admin-marked custom company holiday date that sets team CV target to 0 and skips leave check-in prompts.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "updatedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dateKey", "boardId", "label", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -733,6 +783,10 @@
     "/boards/{boardId}/carryForwardAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/CarryForwardAlert" },
       "description": "Self-reported return-from-leave notifications for admins."
+    },
+    "/boards/{boardId}/carryForwardHolidays/{dateKey}": {
+      "schema": { "$ref": "#/entities/CarryForwardHoliday" },
+      "description": "Admin-marked custom holiday dates that zero out targets and skip leave prompts."
     }
   }
 }

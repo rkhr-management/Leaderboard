@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Timestamp } from 'firebase/firestore';
-import type { CarryForwardEntry, CarryForwardMember } from '../src/types';
+import type {
+  CarryForwardEntry,
+  CarryForwardHoliday,
+  CarryForwardMember,
+  WorkspaceProfile,
+} from '../src/types';
 import {
   buildCarryForwardCsv,
   computeCarryForwardSheet,
@@ -9,6 +14,9 @@ import {
   DEC_2026_SEED_COLUMNS,
   DEC_2026_SEED_ROWS,
   detectMissedWorkingDays,
+  findMissingTeamMembersForCarryForward,
+  getMissingPastWorkingDatesSummary,
+  resolveConfig,
   resolveVisibleCarryForwardMembers,
 } from '../src/utils/carryForward';
 
@@ -247,26 +255,141 @@ test('detectMissedWorkingDays skips Sundays and 2nd/4th Saturdays and already lo
   );
 });
 
-test('resolveVisibleCarryForwardMembers hides unjoined preloaded recruiters from non-admins', () => {
-  const joined = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
+test('resolveVisibleCarryForwardMembers blocks logged-out viewers and restricts teammates to their own column only', () => {
+  const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
+  const jeel = makeMember({ columnId: 'cf-jeel', displayName: 'Jeel', linkedAccountId: 'acct-j' });
   const unjoined = makeMember({ columnId: 'cf-darshana', displayName: 'Darshana', linkedAccountId: '' });
 
-  const adminView = resolveVisibleCarryForwardMembers({
-    members: [joined, unjoined],
-    workspaceProfiles: [],
-    boardMembers: [],
-    isAdmin: true,
-  });
-  assert.equal(adminView.length, 2);
-
-  const teammateView = resolveVisibleCarryForwardMembers({
-    members: [joined, unjoined],
+  const loggedOutView = resolveVisibleCarryForwardMembers({
+    members: [brijal, jeel, unjoined],
     workspaceProfiles: [],
     boardMembers: [],
     isAdmin: false,
+    currentAccountId: null,
+  });
+  assert.equal(loggedOutView.length, 0);
+
+  const adminView = resolveVisibleCarryForwardMembers({
+    members: [brijal, jeel, unjoined],
+    workspaceProfiles: [],
+    boardMembers: [],
+    isAdmin: true,
+    currentAccountId: 'acct-admin',
+  });
+  assert.equal(adminView.length, 3);
+
+  const teammateView = resolveVisibleCarryForwardMembers({
+    members: [brijal, jeel, unjoined],
+    workspaceProfiles: [],
+    boardMembers: [],
+    isAdmin: false,
+    currentAccountId: 'acct-b',
   });
   assert.equal(teammateView.length, 1);
   assert.equal(teammateView[0].column.columnId, 'cf-brijal');
+});
+
+test('custom holidays zero out targets, show custom label, and skip missed-day check-in prompts', () => {
+  const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
+  const christmas: CarryForwardHoliday = {
+    dateKey: '2026-12-25',
+    boardId: 'team-main',
+    label: 'Christmas',
+    updatedByAccountId: 'acct-admin',
+    isShared: true,
+    createdAt: mockTs,
+    updatedAt: mockTs,
+  };
+
+  const sheet = computeCarryForwardSheet({
+    year: 2026,
+    monthFilter: 12,
+    columns: [brijal],
+    entries: [],
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-22' },
+    customHolidays: [christmas],
+    todayDateKey: '2026-12-25',
+  });
+  const dec25 = sheet.rows.find((r) => r.dateKey === '2026-12-25');
+  assert.equal(dec25?.isHoliday, true);
+  assert.equal(dec25?.isCustomHoliday, true);
+  assert.equal(dec25?.holidayLabel, 'Christmas');
+
+  const live = computeLiveTodaySummary({
+    todayDateKey: '2026-12-25',
+    visibleColumns: [{ column: brijal, resolvedAccountId: 'acct-b', isAccountJoined: true }],
+    entries: [],
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' },
+    customHolidays: [christmas],
+  });
+  assert.equal(live.isHoliday, true);
+  assert.equal(live.holidayLabel, 'Christmas');
+  assert.equal(live.teamTarget, 0);
+
+  const missed = detectMissedWorkingDays({
+    member: { ...brijal, trackingStartDate: '2026-12-23' },
+    entries: [],
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' },
+    customHolidays: [christmas],
+    todayDateKey: '2026-12-26',
+  });
+  assert.deepEqual(
+    missed.map((m) => m.dateKey),
+    ['2026-12-23', '2026-12-24']
+  );
+
+  const gaps = getMissingPastWorkingDatesSummary({
+    entries: [makeEntry({ dateKey: '2026-12-22', columnId: 'cf-brijal', doneCount: 4 })],
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-22' },
+    customHolidays: [christmas],
+    todayDateKey: '2026-12-26',
+  });
+  assert.deepEqual(gaps, ['2026-12-23', '2026-12-24']);
+});
+
+test('findMissingTeamMembersForCarryForward detects Gopal and skips admin accounts', () => {
+  const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
+  const profiles: WorkspaceProfile[] = [
+    {
+      accountId: 'acct-b',
+      name: 'Brijal',
+      department: 'Recruitment',
+      hasPassword: true,
+      isAdmin: false,
+      isShared: true,
+      createdAt: mockTs,
+      updatedAt: mockTs,
+    },
+    {
+      accountId: 'acct-gopal',
+      name: 'Gopal',
+      department: 'Recruitment',
+      hasPassword: true,
+      isAdmin: false,
+      isShared: true,
+      createdAt: mockTs,
+      updatedAt: mockTs,
+    },
+    {
+      accountId: 'acct-co-admin',
+      name: 'HR Admin',
+      department: 'Leadership',
+      hasPassword: true,
+      isAdmin: true,
+      isShared: true,
+      createdAt: mockTs,
+      updatedAt: mockTs,
+    },
+  ];
+  const missing = findMissingTeamMembersForCarryForward({
+    cfMembers: [brijal],
+    workspaceProfiles: profiles,
+    boardMembers: [],
+  });
+  assert.deepEqual(
+    missing.map((m) => m.displayName),
+    ['Gopal']
+  );
 });
 
 test('DEC_2026_SEED_ROWS covers all 9 teammates, 18 working rows, and exports clean CSV', () => {
@@ -289,6 +412,7 @@ test('DEC_2026_SEED_ROWS covers all 9 teammates, 18 working rows, and exports cl
         dateLabel: '1-Dec-26',
         isHoliday: false,
         holidayLabel: null,
+        isCustomHoliday: false,
         cellsByColumnId: {
           'cf-brijal': {
             columnId: 'cf-brijal',
@@ -309,4 +433,11 @@ test('DEC_2026_SEED_ROWS covers all 9 teammates, 18 working rows, and exports cl
   });
   assert.match(csv, /^Date,Brijal,Carry forward Brijal/);
   assert.match(csv, /1-Dec-26,0,6/);
+});
+
+test('resolveConfig defaults leaveCheckInEnabled to true and respects saved boolean values', () => {
+  assert.equal(resolveConfig(null).leaveCheckInEnabled, true);
+  assert.equal(resolveConfig({}).leaveCheckInEnabled, true);
+  assert.equal(resolveConfig({ leaveCheckInEnabled: false }).leaveCheckInEnabled, false);
+  assert.equal(resolveConfig({ leaveCheckInEnabled: true }).leaveCheckInEnabled, true);
 });
