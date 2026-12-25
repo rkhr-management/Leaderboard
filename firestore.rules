@@ -159,6 +159,95 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidCarryForwardSettings(data) {
+      return data.keys().hasAll(['boardId', 'fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.boardId)
+        && isNum(data.fullDayTarget) && data.fullDayTarget >= 0 && data.fullDayTarget <= 1000
+        && isNum(data.halfDayTarget) && data.halfDayTarget >= 0 && data.halfDayTarget <= 1000
+        && isNum(data.leaveTarget) && data.leaveTarget >= 0 && data.leaveTarget <= 1000
+        && isValidDateKey(data.trackingStartDate)
+        && data.seededDec2026 is bool
+        && isValidId(data.updatedByAccountId)
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarryForwardMember(data) {
+      return data.keys().hasAll(['columnId', 'boardId', 'displayName', 'matchKey', 'linkedAccountId', 'sortOrder', 'trackingStartDate', 'scheduleMode', 'customDailyTarget', 'tempHalfDayRanges', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['columnId', 'boardId', 'displayName', 'matchKey', 'linkedAccountId', 'sortOrder', 'trackingStartDate', 'scheduleMode', 'customDailyTarget', 'tempHalfDayRanges', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.columnId)
+        && isValidId(data.boardId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.matchKey is string && data.matchKey.size() >= 1 && data.matchKey.size() <= 80
+        && data.linkedAccountId is string && data.linkedAccountId.size() <= 128
+        && isNum(data.sortOrder) && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && isValidDateKey(data.trackingStartDate)
+        && data.scheduleMode in ['full', 'half']
+        && isNum(data.customDailyTarget) && data.customDailyTarget >= -1 && data.customDailyTarget <= 1000
+        && data.tempHalfDayRanges is list
+        && data.tempHalfDayRanges.size() <= 30
+        && (
+          data.tempHalfDayRanges.size() == 0
+          || (
+            data.tempHalfDayRanges[0] is map
+            && data.tempHalfDayRanges[0].keys().hasAll(['startDate', 'endDate', 'note'])
+            && data.tempHalfDayRanges[0].keys().hasOnly(['startDate', 'endDate', 'note'])
+            && isValidDateKey(data.tempHalfDayRanges[0].startDate)
+            && isValidDateKey(data.tempHalfDayRanges[0].endDate)
+            && data.tempHalfDayRanges[0].note is string
+            && data.tempHalfDayRanges[0].note.size() <= 120
+          )
+        )
+        && isValidId(data.updatedByAccountId)
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarryForwardEntry(data) {
+      return data.keys().hasAll(['entryId', 'boardId', 'dateKey', 'columnId', 'status', 'dayMode', 'doneCount', 'targetOverride', 'highlighted', 'source', 'note', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['entryId', 'boardId', 'dateKey', 'columnId', 'status', 'dayMode', 'doneCount', 'targetOverride', 'highlighted', 'source', 'note', 'updatedByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.entryId)
+        && isValidId(data.boardId)
+        && isValidDateKey(data.dateKey)
+        && isValidId(data.columnId)
+        && data.status in ['logged', 'leave']
+        && data.dayMode in ['auto', 'full', 'half']
+        && isNum(data.doneCount) && data.doneCount >= 0 && data.doneCount <= 1000
+        && isNum(data.targetOverride) && data.targetOverride >= -1 && data.targetOverride <= 1000
+        && data.highlighted is bool
+        && data.source in ['manual', 'checkin', 'seed', 'admin']
+        && data.note is string && data.note.size() <= 200
+        && isValidId(data.updatedByAccountId)
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarryForwardAlert(data) {
+      return data.keys().hasAll(['alertId', 'boardId', 'columnId', 'memberName', 'dateKey', 'reportedStatus', 'doneCount', 'note', 'status', 'createdByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['alertId', 'boardId', 'columnId', 'memberName', 'dateKey', 'reportedStatus', 'doneCount', 'note', 'status', 'createdByAccountId', 'isShared', 'createdAt', 'updatedAt'])
+        && isValidId(data.alertId)
+        && isValidId(data.boardId)
+        && isValidId(data.columnId)
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
+        && isValidDateKey(data.dateKey)
+        && data.reportedStatus in ['leave', 'half', 'full']
+        && isNum(data.doneCount) && data.doneCount >= 0 && data.doneCount <= 1000
+        && data.note is string && data.note.size() <= 200
+        && data.status in ['unread', 'read']
+        && isValidId(data.createdByAccountId)
+        && data.isShared is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Email-hashed accounts (no plaintext email PII)
     match /accounts/{accountId} {
       allow get: if isValidId(accountId);
@@ -333,6 +422,149 @@ service cloud.firestore {
             )
           );
         allow delete: if isValidId(boardId) && isValidId(entryId) && isBoardActive(boardId);
+      }
+
+      // Admin-managed target settings for the CV Tracker & Carry Forward sheet
+      match /carryForwardSettings/{settingId} {
+        allow get: if isValidId(boardId) && settingId == 'default';
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && settingId == 'default'
+          && isValidCarryForwardSettings(incoming())
+          && incoming().boardId == boardId
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && isBoardAdminAccount(boardId, incoming().updatedByAccountId);
+        allow update: if isValidId(boardId)
+          && settingId == 'default'
+          && isValidCarryForwardSettings(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'updatedByAccountId', 'updatedAt']);
+        allow delete: if isValidId(boardId) && isValidId(settingId);
+      }
+
+      // Recruiter columns and schedules (permanent/temp half-day) for the Carry Forward sheet
+      match /carryForwardMembers/{columnId} {
+        allow get: if isValidId(boardId) && isValidId(columnId);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidId(columnId)
+          && isValidCarryForwardMember(incoming())
+          && incoming().boardId == boardId
+          && incoming().columnId == columnId
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && isBoardAdminAccount(boardId, incoming().updatedByAccountId);
+        allow update: if isValidId(boardId)
+          && isValidId(columnId)
+          && isValidCarryForwardMember(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().columnId == existing().columnId
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && (
+            (
+              isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'matchKey', 'linkedAccountId', 'sortOrder', 'trackingStartDate', 'scheduleMode', 'customDailyTarget', 'tempHalfDayRanges', 'updatedByAccountId', 'updatedAt'])
+            )
+            || (
+              existing().linkedAccountId == ''
+              && incoming().linkedAccountId == incoming().updatedByAccountId
+              && exists(/databases/$(database)/documents/accounts/$(incoming().updatedByAccountId))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['linkedAccountId', 'updatedByAccountId', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(boardId) && isValidId(columnId) && isBoardActive(boardId);
+      }
+
+      // Daily CV entries and leave logs for the Carry Forward sheet
+      match /carryForwardEntries/{entryId} {
+        allow get: if isValidId(boardId) && isValidId(entryId);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidId(entryId)
+          && isValidCarryForwardEntry(incoming())
+          && incoming().boardId == boardId
+          && incoming().entryId == entryId
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && exists(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId))
+          && (
+            isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+            || get(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId)).data.linkedAccountId == incoming().updatedByAccountId
+          );
+        allow update: if isValidId(boardId)
+          && isValidId(entryId)
+          && isValidCarryForwardEntry(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().entryId == existing().entryId
+          && incoming().dateKey == existing().dateKey
+          && incoming().columnId == existing().columnId
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && (
+            (
+              isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dayMode', 'doneCount', 'targetOverride', 'highlighted', 'source', 'note', 'updatedByAccountId', 'updatedAt'])
+            )
+            || (
+              get(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(existing().columnId)).data.linkedAccountId == incoming().updatedByAccountId
+              && incoming().targetOverride == existing().targetOverride
+              && incoming().highlighted == existing().highlighted
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dayMode', 'doneCount', 'source', 'note', 'updatedByAccountId', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(boardId) && isValidId(entryId) && isBoardActive(boardId);
+      }
+
+      // Admin notifications generated when returning recruiters submit the leave check-in
+      match /carryForwardAlerts/{alertId} {
+        allow get: if isValidId(boardId) && isValidId(alertId);
+        allow list: if resource.data.boardId == boardId && resource.data.isShared == true;
+        allow create: if isValidId(boardId)
+          && isValidId(alertId)
+          && isValidCarryForwardAlert(incoming())
+          && incoming().boardId == boardId
+          && incoming().alertId == alertId
+          && incoming().status == 'unread'
+          && incoming().isShared == true
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && exists(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId))
+          && (
+            isBoardAdminAccount(boardId, incoming().createdByAccountId)
+            || get(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId)).data.linkedAccountId == incoming().createdByAccountId
+          );
+        allow update: if isValidId(boardId)
+          && isValidId(alertId)
+          && isValidCarryForwardAlert(incoming())
+          && incoming().boardId == existing().boardId
+          && incoming().alertId == existing().alertId
+          && incoming().columnId == existing().columnId
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdByAccountId == existing().createdByAccountId
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardActive(boardId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isValidId(boardId) && isValidId(alertId) && isBoardActive(boardId);
       }
     }
   }

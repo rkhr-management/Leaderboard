@@ -25,6 +25,14 @@ export const VALIDATION_LIMITS = {
   MIN_PASSWORD_LEN: 6,
   MAX_PASSWORD_LEN: 128,
   MAX_RESET_NOTE_LEN: 160,
+  DEFAULT_CF_FULL_DAY_TARGET: 6,
+  DEFAULT_CF_HALF_DAY_TARGET: 3,
+  DEFAULT_CF_LEAVE_TARGET: 0,
+  MAX_CF_TARGET: 1000,
+  DEFAULT_CF_TRACKING_START: '2026-12-01',
+  MAX_CF_NOTE_LEN: 200,
+  MAX_CF_TEMP_RANGES: 30,
+  MAX_CF_RANGE_NOTE_LEN: 120,
 } as const;
 
 export const DEFAULT_BOARD_ID = 'team-main';
@@ -354,7 +362,91 @@ export interface LeaderboardRow {
   dailyTotals: Record<string, number>;
 }
 
-export type ActiveTab = 'leaderboard' | 'badges' | 'guide' | 'insights' | 'activity' | 'manage';
+export type CarryForwardScheduleMode = 'full' | 'half';
+export type CarryForwardEntryStatus = 'logged' | 'leave';
+export type CarryForwardDayMode = 'auto' | 'full' | 'half';
+export type CarryForwardEntrySource = 'manual' | 'checkin' | 'seed' | 'admin';
+export type CarryForwardAlertStatus = 'unread' | 'read';
+export type CarryForwardReportedStatus = 'leave' | 'half' | 'full';
+
+export interface TempHalfDayRange {
+  startDate: string; // YYYY-MM-DD inclusive
+  endDate: string; // YYYY-MM-DD inclusive
+  note: string;
+}
+
+export interface CarryForwardSettings {
+  boardId: string;
+  fullDayTarget: number;
+  halfDayTarget: number;
+  leaveTarget: number;
+  trackingStartDate: string; // YYYY-MM-DD
+  seededDec2026: boolean;
+  updatedByAccountId: string;
+  isShared: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface CarryForwardMember {
+  columnId: string;
+  boardId: string;
+  displayName: string;
+  matchKey: string;
+  linkedAccountId: string;
+  sortOrder: number;
+  trackingStartDate: string;
+  scheduleMode: CarryForwardScheduleMode;
+  customDailyTarget: number; // -1 when unused
+  tempHalfDayRanges: TempHalfDayRange[];
+  updatedByAccountId: string;
+  isShared: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface CarryForwardEntry {
+  entryId: string;
+  boardId: string;
+  dateKey: string; // YYYY-MM-DD
+  columnId: string;
+  status: CarryForwardEntryStatus;
+  dayMode: CarryForwardDayMode;
+  doneCount: number;
+  targetOverride: number; // -1 when unused
+  highlighted: boolean;
+  source: CarryForwardEntrySource;
+  note: string;
+  updatedByAccountId: string;
+  isShared: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface CarryForwardAlert {
+  alertId: string;
+  boardId: string;
+  columnId: string;
+  memberName: string;
+  dateKey: string; // YYYY-MM-DD
+  reportedStatus: CarryForwardReportedStatus;
+  doneCount: number;
+  note: string;
+  status: CarryForwardAlertStatus;
+  createdByAccountId: string;
+  isShared: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type ActiveTab =
+  | 'leaderboard'
+  | 'sheet'
+  | 'badges'
+  | 'guide'
+  | 'insights'
+  | 'activity'
+  | 'manage';
 export type TimeframeFilter = 'month' | 'today';
 export type SortMode = 'points_desc' | 'entries_desc' | 'name_asc';
 export type LeaderboardMode = 'overall' | 'daily';

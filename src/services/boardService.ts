@@ -21,6 +21,15 @@ import {
   ALL_STARTER_METRICS,
   BoardMember,
   BoardMetric,
+  CarryForwardAlert,
+  CarryForwardDayMode,
+  CarryForwardEntry,
+  CarryForwardEntrySource,
+  CarryForwardEntryStatus,
+  CarryForwardMember,
+  CarryForwardReportedStatus,
+  CarryForwardScheduleMode,
+  CarryForwardSettings,
   isPrimaryAdmin,
   isRetiredMetric,
   MEMBER_COLOR_PALETTE,
@@ -28,6 +37,7 @@ import {
   ScoreBoard,
   ScoreEntry,
   ScoringPolicy,
+  TempHalfDayRange,
   VALIDATION_LIMITS,
   WorkspaceProfile,
 } from '../types';
@@ -36,6 +46,14 @@ import {
   validatePasswordInput,
   verifyPasswordHash,
 } from '../utils/authLogic';
+import {
+  DEC_2026_SEED_COLUMNS,
+  DEC_2026_SEED_ROWS,
+  DEFAULT_CARRY_FORWARD_CONFIG,
+  DecSeedCellSpec,
+  findMatchingAccountIdForColumn,
+  normalizeNameKey,
+} from '../utils/carryForward';
 
 export { hashPasswordWithSalt };
 
@@ -475,6 +493,13 @@ export async function authenticateOrCreateAccount(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, memberPath);
   }
+
+  // Non-fatal: link any matching preloaded Carry Forward column for this returning/new account
+  await autoLinkCarryForwardColumnForAccount({
+    boardId: params.currentBoardId,
+    accountId,
+    displayName: cleanName,
+  }).catch(() => {});
 
   const session: AccountSession = {
     accountId,
@@ -1932,10 +1957,22 @@ export async function updateBoardDetails(params: {
 
 export async function deleteBoard(rawBoardId: string): Promise<void> {
   const boardId = sanitizeId(rawBoardId);
-  const subcollections: Array<'entries' | 'members' | 'metrics'> = [
+  const subcollections: Array<
+    | 'entries'
+    | 'members'
+    | 'metrics'
+    | 'carryForwardSettings'
+    | 'carryForwardMembers'
+    | 'carryForwardEntries'
+    | 'carryForwardAlerts'
+  > = [
     'entries',
     'members',
     'metrics',
+    'carryForwardSettings',
+    'carryForwardMembers',
+    'carryForwardEntries',
+    'carryForwardAlerts',
   ];
 
   const docRefsToDelete = [];
@@ -1974,5 +2011,893 @@ export async function deleteBoard(rawBoardId: string): Promise<void> {
     await deleteDoc(doc(db, 'boards', boardId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `boards/${boardId}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Carry Forward Sheet (CV Tracker, Schedules, Leave Check-In & Admin Alerts)
+// ---------------------------------------------------------------------------
+
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const seedInFlightByBoard = new Map<string, Promise<void>>();
+
+export function isValidDateKeyString(val: string): boolean {
+  return DATE_KEY_PATTERN.test(val.trim());
+}
+
+export function buildCarryForwardEntryId(dateKey: string, columnId: string): string {
+  return sanitizeId(`${dateKey}__${sanitizeId(columnId)}`);
+}
+
+function sanitizeTempHalfDayRanges(ranges: TempHalfDayRange[]): TempHalfDayRange[] {
+  const cleaned: TempHalfDayRange[] = [];
+  for (const r of ranges) {
+    const startDate = r.startDate.trim();
+    const endDate = r.endDate.trim();
+    if (!isValidDateKeyString(startDate) || !isValidDateKeyString(endDate)) {
+      continue;
+    }
+    const [a, b] = startDate <= endDate ? [startDate, endDate] : [endDate, startDate];
+    cleaned.push({
+      startDate: a,
+      endDate: b,
+      note: clampString(r.note || '', VALIDATION_LIMITS.MAX_CF_RANGE_NOTE_LEN),
+    });
+    if (cleaned.length >= VALIDATION_LIMITS.MAX_CF_TEMP_RANGES) break;
+  }
+  return cleaned;
+}
+
+export function subscribeToCarryForwardSettings(
+  boardId: string,
+  onData: (settings: CarryForwardSettings | null) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const cleanBoardId = sanitizeId(boardId);
+  const path = `boards/${cleanBoardId}/carryForwardSettings/default`;
+  return onSnapshot(
+    doc(db, 'boards', cleanBoardId, 'carryForwardSettings', 'default'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(snap.data() as CarryForwardSettings);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToCarryForwardMembers(
+  boardId: string,
+  onData: (members: CarryForwardMember[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const cleanBoardId = sanitizeId(boardId);
+  const path = `boards/${cleanBoardId}/carryForwardMembers`;
+  const q = query(
+    collection(db, 'boards', cleanBoardId, 'carryForwardMembers'),
+    where('boardId', '==', cleanBoardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as CarryForwardMember),
+        columnId: d.id,
+      }));
+      list.sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.displayName.localeCompare(b.displayName);
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToCarryForwardEntries(
+  boardId: string,
+  onData: (entries: CarryForwardEntry[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const cleanBoardId = sanitizeId(boardId);
+  const path = `boards/${cleanBoardId}/carryForwardEntries`;
+  const q = query(
+    collection(db, 'boards', cleanBoardId, 'carryForwardEntries'),
+    where('boardId', '==', cleanBoardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as CarryForwardEntry),
+        entryId: d.id,
+      }));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+export function subscribeToCarryForwardAlerts(
+  boardId: string,
+  onData: (alerts: CarryForwardAlert[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const cleanBoardId = sanitizeId(boardId);
+  const path = `boards/${cleanBoardId}/carryForwardAlerts`;
+  const q = query(
+    collection(db, 'boards', cleanBoardId, 'carryForwardAlerts'),
+    where('boardId', '==', cleanBoardId),
+    where('isShared', '==', true)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as CarryForwardAlert),
+        alertId: d.id,
+      }));
+      list.sort((a, b) => {
+        const diff = (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
+        if (diff !== 0) return diff;
+        return b.dateKey.localeCompare(a.dateKey);
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e as Error);
+      }
+    }
+  );
+}
+
+/**
+ * Self-links an unlinked preloaded Carry Forward column when a teammate signs in.
+ * Matches Firestore rule: only updates linkedAccountId, updatedByAccountId, updatedAt.
+ */
+export async function autoLinkCarryForwardColumnForAccount(params: {
+  boardId: string;
+  accountId: string;
+  displayName: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const accountId = sanitizeId(params.accountId);
+  const norm = normalizeNameKey(params.displayName);
+  const firstWord = norm.split(' ')[0] || '';
+  if (!norm) return;
+
+  const snap = await getDocs(
+    query(
+      collection(db, 'boards', boardId, 'carryForwardMembers'),
+      where('boardId', '==', boardId),
+      where('isShared', '==', true)
+    )
+  );
+
+  for (const d of snap.docs) {
+    const col = d.data() as CarryForwardMember;
+    if (col.linkedAccountId) continue;
+    const colKey = normalizeNameKey(col.matchKey || col.displayName);
+    if (colKey && (colKey === norm || colKey === firstWord)) {
+      await updateDoc(doc(db, 'boards', boardId, 'carryForwardMembers', d.id), {
+        linkedAccountId: accountId,
+        updatedByAccountId: accountId,
+        updatedAt: serverTimestamp(),
+      });
+      break;
+    }
+  }
+}
+
+/**
+ * Admin-triggered or owner-triggered sync to link unlinked columns against known workspace accounts.
+ */
+export async function syncCarryForwardAccountLinks(params: {
+  boardId: string;
+  members: CarryForwardMember[];
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+  actorAccountId: string;
+  isAdmin: boolean;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const actorId = sanitizeId(params.actorAccountId);
+
+  for (const col of params.members) {
+    if (col.linkedAccountId) continue;
+    const matched = findMatchingAccountIdForColumn({
+      matchKey: col.matchKey,
+      displayName: col.displayName,
+      workspaceProfiles: params.workspaceProfiles,
+      boardMembers: params.boardMembers,
+    });
+    if (!matched) continue;
+    if (!params.isAdmin && matched !== actorId) continue;
+
+    const path = `boards/${boardId}/carryForwardMembers/${col.columnId}`;
+    try {
+      await updateDoc(doc(db, 'boards', boardId, 'carryForwardMembers', col.columnId), {
+        linkedAccountId: sanitizeId(matched),
+        updatedByAccountId: actorId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+}
+
+/**
+ * Safe one-time seeder for December 2026 Excel sheet.
+ * Ordering guarantee:
+ *   1. Commit carryForwardMembers FIRST (so Firestore exists() checks pass on entries)
+ *   2. Commit carryForwardEntries in chunks of <= 200
+ *   3. Write/update carryForwardSettings.seededDec2026 = true LAST
+ * Uses an in-flight Map lock per board to prevent overlapping writes.
+ */
+export async function seedDecember2026CarryForwardSheet(params: {
+  boardId: string;
+  adminAccountId: string;
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const existingPromise = seedInFlightByBoard.get(boardId);
+  if (existingPromise) return existingPromise;
+
+  const task = (async () => {
+    const adminId = sanitizeId(params.adminAccountId);
+    const settingsRef = doc(db, 'boards', boardId, 'carryForwardSettings', 'default');
+    const settingsSnap = await getDoc(settingsRef);
+    if (settingsSnap.exists() && settingsSnap.data()?.seededDec2026 === true) {
+      return;
+    }
+
+    // 1. Ensure all 9 recruiter columns exist FIRST
+    const existingColsSnap = await getDocs(
+      query(
+        collection(db, 'boards', boardId, 'carryForwardMembers'),
+        where('boardId', '==', boardId),
+        where('isShared', '==', true)
+      )
+    );
+    const existingColIds = new Set(existingColsSnap.docs.map((d) => d.id));
+    const missingCols = DEC_2026_SEED_COLUMNS.filter((c) => !existingColIds.has(c.columnId));
+
+    if (missingCols.length > 0) {
+      const memberBatch = writeBatch(db);
+      for (const col of missingCols) {
+        const linked = findMatchingAccountIdForColumn({
+          matchKey: col.matchKey,
+          displayName: col.displayName,
+          workspaceProfiles: params.workspaceProfiles,
+          boardMembers: params.boardMembers,
+        });
+        memberBatch.set(doc(db, 'boards', boardId, 'carryForwardMembers', col.columnId), {
+          columnId: col.columnId,
+          boardId,
+          displayName: col.displayName,
+          matchKey: col.matchKey,
+          linkedAccountId: linked ? sanitizeId(linked) : '',
+          sortOrder: col.sortOrder,
+          trackingStartDate: DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+          scheduleMode: col.scheduleMode,
+          customDailyTarget: -1,
+          tempHalfDayRanges: [],
+          updatedByAccountId: adminId,
+          isShared: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      try {
+        await memberBatch.commit();
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.WRITE,
+          `boards/${boardId}/carryForwardMembers`
+        );
+      }
+    }
+
+    // 2. Write missing entries in chunked batches (<= 200 per batch)
+    const existingEntriesSnap = await getDocs(
+      query(
+        collection(db, 'boards', boardId, 'carryForwardEntries'),
+        where('boardId', '==', boardId),
+        where('isShared', '==', true)
+      )
+    );
+    const existingEntryIds = new Set(existingEntriesSnap.docs.map((d) => d.id));
+
+    const entryWrites: Array<{ entryId: string; payload: Record<string, unknown> }> = [];
+    for (const row of DEC_2026_SEED_ROWS) {
+      for (const col of DEC_2026_SEED_COLUMNS) {
+        const rawVal = row.cells[col.columnId];
+        if (rawVal === null || rawVal === undefined) continue;
+
+        const entryId = buildCarryForwardEntryId(row.dateKey, col.columnId);
+        if (existingEntryIds.has(entryId)) continue;
+
+        let status: CarryForwardEntryStatus = 'logged';
+        let dayMode: CarryForwardDayMode = 'auto';
+        let doneCount = 0;
+        let targetOverride = -1;
+        let highlighted = false;
+
+        if (rawVal === 'L') {
+          status = 'leave';
+        } else if (typeof rawVal === 'number') {
+          status = 'logged';
+          doneCount = Math.max(0, Math.round(rawVal));
+        } else {
+          const spec = rawVal as DecSeedCellSpec;
+          status = spec.leave ? 'leave' : 'logged';
+          dayMode = spec.dayMode || 'auto';
+          doneCount = spec.leave ? 0 : Math.max(0, Math.round(spec.done ?? 0));
+          targetOverride =
+            typeof spec.targetOverride === 'number' && spec.targetOverride >= 0
+              ? Math.round(spec.targetOverride)
+              : -1;
+          highlighted = Boolean(spec.highlighted);
+        }
+
+        entryWrites.push({
+          entryId,
+          payload: {
+            entryId,
+            boardId,
+            dateKey: row.dateKey,
+            columnId: col.columnId,
+            status,
+            dayMode,
+            doneCount,
+            targetOverride,
+            highlighted,
+            source: 'seed' as CarryForwardEntrySource,
+            note: '',
+            updatedByAccountId: adminId,
+            isShared: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    for (let i = 0; i < entryWrites.length; i += 200) {
+      const chunk = entryWrites.slice(i, i + 200);
+      const entryBatch = writeBatch(db);
+      for (const item of chunk) {
+        entryBatch.set(
+          doc(db, 'boards', boardId, 'carryForwardEntries', item.entryId),
+          item.payload
+        );
+      }
+      try {
+        await entryBatch.commit();
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.WRITE,
+          `boards/${boardId}/carryForwardEntries`
+        );
+      }
+    }
+
+    // 3. Persist seededDec2026: true LAST
+    const settingsPath = `boards/${boardId}/carryForwardSettings/default`;
+    try {
+      if (settingsSnap.exists()) {
+        await updateDoc(settingsRef, {
+          seededDec2026: true,
+          updatedByAccountId: adminId,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(settingsRef, {
+          boardId,
+          fullDayTarget: DEFAULT_CARRY_FORWARD_CONFIG.fullDayTarget,
+          halfDayTarget: DEFAULT_CARRY_FORWARD_CONFIG.halfDayTarget,
+          leaveTarget: DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget,
+          trackingStartDate: DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+          seededDec2026: true,
+          updatedByAccountId: adminId,
+          isShared: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, settingsPath);
+    }
+  })();
+
+  seedInFlightByBoard.set(boardId, task);
+  try {
+    await task;
+  } finally {
+    seedInFlightByBoard.delete(boardId);
+  }
+}
+
+export async function updateCarryForwardSettings(params: {
+  boardId: string;
+  adminAccountId: string;
+  fullDayTarget: number;
+  halfDayTarget: number;
+  leaveTarget: number;
+  trackingStartDate: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const adminId = sanitizeId(params.adminAccountId);
+  const fullDayTarget = Math.round(
+    clampNumber(params.fullDayTarget, 0, VALIDATION_LIMITS.MAX_CF_TARGET)
+  );
+  const halfDayTarget = Math.round(
+    clampNumber(params.halfDayTarget, 0, VALIDATION_LIMITS.MAX_CF_TARGET)
+  );
+  const leaveTarget = Math.round(
+    clampNumber(params.leaveTarget, 0, VALIDATION_LIMITS.MAX_CF_TARGET)
+  );
+  const trackingStartDate = isValidDateKeyString(params.trackingStartDate)
+    ? params.trackingStartDate.trim()
+    : DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate;
+
+  const ref = doc(db, 'boards', boardId, 'carryForwardSettings', 'default');
+  const path = `boards/${boardId}/carryForwardSettings/default`;
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        fullDayTarget,
+        halfDayTarget,
+        leaveTarget,
+        trackingStartDate,
+        updatedByAccountId: adminId,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        boardId,
+        fullDayTarget,
+        halfDayTarget,
+        leaveTarget,
+        trackingStartDate,
+        seededDec2026: false,
+        updatedByAccountId: adminId,
+        isShared: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function addCarryForwardColumn(params: {
+  boardId: string;
+  adminAccountId: string;
+  displayName: string;
+  linkedAccountId?: string;
+  sortOrder: number;
+  trackingStartDate?: string;
+  scheduleMode?: CarryForwardScheduleMode;
+  customDailyTarget?: number;
+}): Promise<string> {
+  const boardId = sanitizeId(params.boardId);
+  const adminId = sanitizeId(params.adminAccountId);
+  const displayName = clampString(params.displayName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  if (!displayName) throw new Error('Please enter a recruiter name.');
+
+  const matchKey = clampString(
+    normalizeNameKey(displayName) || displayName.toLowerCase(),
+    VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN
+  );
+  const columnId = sanitizeId(`cf-${matchKey.replace(/\s+/g, '-')}-${Date.now().toString(36).slice(-4)}`);
+  const trackingStartDate =
+    params.trackingStartDate && isValidDateKeyString(params.trackingStartDate)
+      ? params.trackingStartDate.trim()
+      : DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate;
+  const customDailyTarget =
+    typeof params.customDailyTarget === 'number' && params.customDailyTarget >= 0
+      ? Math.round(clampNumber(params.customDailyTarget, 0, VALIDATION_LIMITS.MAX_CF_TARGET))
+      : -1;
+
+  const path = `boards/${boardId}/carryForwardMembers/${columnId}`;
+  try {
+    await setDoc(doc(db, 'boards', boardId, 'carryForwardMembers', columnId), {
+      columnId,
+      boardId,
+      displayName,
+      matchKey,
+      linkedAccountId: params.linkedAccountId ? sanitizeId(params.linkedAccountId) : '',
+      sortOrder: Math.round(clampNumber(params.sortOrder, 0, 1000)),
+      trackingStartDate,
+      scheduleMode: params.scheduleMode === 'half' ? 'half' : 'full',
+      customDailyTarget,
+      tempHalfDayRanges: [],
+      updatedByAccountId: adminId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return columnId;
+}
+
+export async function updateCarryForwardColumn(params: {
+  boardId: string;
+  columnId: string;
+  adminAccountId: string;
+  displayName?: string;
+  linkedAccountId?: string;
+  sortOrder?: number;
+  trackingStartDate?: string;
+  scheduleMode?: CarryForwardScheduleMode;
+  customDailyTarget?: number;
+  tempHalfDayRanges?: TempHalfDayRange[];
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const columnId = sanitizeId(params.columnId);
+  const adminId = sanitizeId(params.adminAccountId);
+  const path = `boards/${boardId}/carryForwardMembers/${columnId}`;
+
+  const updates: Record<string, unknown> = {
+    updatedByAccountId: adminId,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (params.displayName !== undefined) {
+    const clean = clampString(params.displayName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+    if (!clean) throw new Error('Name cannot be empty.');
+    updates.displayName = clean;
+    updates.matchKey = clampString(
+      normalizeNameKey(clean) || clean.toLowerCase(),
+      VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN
+    );
+  }
+  if (params.linkedAccountId !== undefined) {
+    updates.linkedAccountId = params.linkedAccountId ? sanitizeId(params.linkedAccountId) : '';
+  }
+  if (params.sortOrder !== undefined) {
+    updates.sortOrder = Math.round(clampNumber(params.sortOrder, 0, 1000));
+  }
+  if (params.trackingStartDate !== undefined && isValidDateKeyString(params.trackingStartDate)) {
+    updates.trackingStartDate = params.trackingStartDate.trim();
+  }
+  if (params.scheduleMode !== undefined) {
+    updates.scheduleMode = params.scheduleMode === 'half' ? 'half' : 'full';
+  }
+  if (params.customDailyTarget !== undefined) {
+    updates.customDailyTarget =
+      params.customDailyTarget >= 0
+        ? Math.round(clampNumber(params.customDailyTarget, 0, VALIDATION_LIMITS.MAX_CF_TARGET))
+        : -1;
+  }
+  if (params.tempHalfDayRanges !== undefined) {
+    updates.tempHalfDayRanges = sanitizeTempHalfDayRanges(params.tempHalfDayRanges);
+  }
+
+  try {
+    await updateDoc(doc(db, 'boards', boardId, 'carryForwardMembers', columnId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCarryForwardColumn(params: {
+  boardId: string;
+  columnId: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const columnId = sanitizeId(params.columnId);
+
+  const refsToDelete = [doc(db, 'boards', boardId, 'carryForwardMembers', columnId)];
+
+  try {
+    const entriesSnap = await getDocs(
+      query(
+        collection(db, 'boards', boardId, 'carryForwardEntries'),
+        where('boardId', '==', boardId),
+        where('columnId', '==', columnId),
+        where('isShared', '==', true)
+      )
+    );
+    for (const d of entriesSnap.docs) {
+      refsToDelete.push(doc(db, 'boards', boardId, 'carryForwardEntries', d.id));
+    }
+
+    const alertsSnap = await getDocs(
+      query(
+        collection(db, 'boards', boardId, 'carryForwardAlerts'),
+        where('boardId', '==', boardId),
+        where('columnId', '==', columnId),
+        where('isShared', '==', true)
+      )
+    );
+    for (const d of alertsSnap.docs) {
+      refsToDelete.push(doc(db, 'boards', boardId, 'carryForwardAlerts', d.id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `boards/${boardId}/carryForwardEntries`);
+  }
+
+  for (let i = 0; i < refsToDelete.length; i += 400) {
+    const chunk = refsToDelete.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const ref of chunk) {
+      batch.delete(ref);
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.DELETE,
+        `boards/${boardId}/carryForwardMembers/${columnId}`
+      );
+    }
+  }
+}
+
+export async function upsertCarryForwardCell(params: {
+  boardId: string;
+  columnId: string;
+  dateKey: string;
+  status: CarryForwardEntryStatus;
+  dayMode: CarryForwardDayMode;
+  doneCount: number;
+  note: string;
+  actorAccountId: string;
+  isAdmin: boolean;
+  source?: CarryForwardEntrySource;
+  targetOverride?: number; // admin only (-1 when unused)
+  highlighted?: boolean; // admin only
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const columnId = sanitizeId(params.columnId);
+  const actorId = sanitizeId(params.actorAccountId);
+  if (!isValidDateKeyString(params.dateKey)) {
+    throw new Error('Invalid date format.');
+  }
+  const dateKey = params.dateKey.trim();
+  const entryId = buildCarryForwardEntryId(dateKey, columnId);
+  const path = `boards/${boardId}/carryForwardEntries/${entryId}`;
+  const ref = doc(db, 'boards', boardId, 'carryForwardEntries', entryId);
+
+  const status: CarryForwardEntryStatus = params.status === 'leave' ? 'leave' : 'logged';
+  const dayMode: CarryForwardDayMode =
+    params.dayMode === 'half' || params.dayMode === 'full' ? params.dayMode : 'auto';
+  const doneCount =
+    status === 'leave'
+      ? 0
+      : Math.round(clampNumber(params.doneCount, 0, VALIDATION_LIMITS.MAX_CF_TARGET));
+  const note = clampString(params.note || '', VALIDATION_LIMITS.MAX_CF_NOTE_LEN);
+  const source: CarryForwardEntrySource =
+    params.source || (params.isAdmin ? 'admin' : 'manual');
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updates: Record<string, unknown> = {
+        status,
+        dayMode,
+        doneCount,
+        source,
+        note,
+        updatedByAccountId: actorId,
+        updatedAt: serverTimestamp(),
+      };
+      if (params.isAdmin) {
+        if (params.targetOverride !== undefined) {
+          updates.targetOverride =
+            params.targetOverride >= 0
+              ? Math.round(clampNumber(params.targetOverride, 0, VALIDATION_LIMITS.MAX_CF_TARGET))
+              : -1;
+        }
+        if (params.highlighted !== undefined) {
+          updates.highlighted = Boolean(params.highlighted);
+        }
+      }
+      await updateDoc(ref, updates);
+    } else {
+      const targetOverride =
+        params.isAdmin && typeof params.targetOverride === 'number' && params.targetOverride >= 0
+          ? Math.round(clampNumber(params.targetOverride, 0, VALIDATION_LIMITS.MAX_CF_TARGET))
+          : -1;
+      const highlighted = params.isAdmin ? Boolean(params.highlighted) : false;
+
+      await setDoc(ref, {
+        entryId,
+        boardId,
+        dateKey,
+        columnId,
+        status,
+        dayMode,
+        doneCount,
+        targetOverride,
+        highlighted,
+        source,
+        note,
+        updatedByAccountId: actorId,
+        isShared: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearCarryForwardCell(params: {
+  boardId: string;
+  columnId: string;
+  dateKey: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const columnId = sanitizeId(params.columnId);
+  const entryId = buildCarryForwardEntryId(params.dateKey.trim(), columnId);
+  const path = `boards/${boardId}/carryForwardEntries/${entryId}`;
+  try {
+    await deleteDoc(doc(db, 'boards', boardId, 'carryForwardEntries', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface LeaveCheckInSubmissionItem {
+  dateKey: string;
+  reportedStatus: CarryForwardReportedStatus;
+  doneCount: number;
+  note: string;
+}
+
+/**
+ * Applies returning recruiter check-in answers immediately to carryForwardEntries
+ * and generates unread admin notification docs in carryForwardAlerts.
+ */
+export async function submitLeaveCheckInBatch(params: {
+  boardId: string;
+  columnId: string;
+  memberName: string;
+  actorAccountId: string;
+  items: LeaveCheckInSubmissionItem[];
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const columnId = sanitizeId(params.columnId);
+  const actorId = sanitizeId(params.actorAccountId);
+  const memberName = clampString(params.memberName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
+  if (!memberName || params.items.length === 0) return;
+
+  const batch = writeBatch(db);
+
+  for (const item of params.items) {
+    if (!isValidDateKeyString(item.dateKey)) continue;
+    const dateKey = item.dateKey.trim();
+    const isLeave = item.reportedStatus === 'leave';
+    const dayMode: CarryForwardDayMode = isLeave
+      ? 'auto'
+      : item.reportedStatus === 'half'
+      ? 'half'
+      : 'full';
+    const doneCount = isLeave
+      ? 0
+      : Math.round(clampNumber(item.doneCount, 0, VALIDATION_LIMITS.MAX_CF_TARGET));
+    const note = clampString(item.note || '', VALIDATION_LIMITS.MAX_CF_NOTE_LEN);
+
+    const entryId = buildCarryForwardEntryId(dateKey, columnId);
+    batch.set(doc(db, 'boards', boardId, 'carryForwardEntries', entryId), {
+      entryId,
+      boardId,
+      dateKey,
+      columnId,
+      status: isLeave ? 'leave' : 'logged',
+      dayMode,
+      doneCount,
+      targetOverride: -1,
+      highlighted: false,
+      source: 'checkin' as CarryForwardEntrySource,
+      note,
+      updatedByAccountId: actorId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const alertId = sanitizeId(`alert-${dateKey}-${columnId}-${Date.now().toString(36).slice(-4)}`);
+    batch.set(doc(db, 'boards', boardId, 'carryForwardAlerts', alertId), {
+      alertId,
+      boardId,
+      columnId,
+      memberName,
+      dateKey,
+      reportedStatus: item.reportedStatus,
+      doneCount,
+      note,
+      status: 'unread',
+      createdByAccountId: actorId,
+      isShared: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `boards/${boardId}/carryForwardEntries`);
+  }
+}
+
+export async function markCarryForwardAlertRead(params: {
+  boardId: string;
+  alertId: string;
+}): Promise<void> {
+  const boardId = sanitizeId(params.boardId);
+  const alertId = sanitizeId(params.alertId);
+  const path = `boards/${boardId}/carryForwardAlerts/${alertId}`;
+  try {
+    await updateDoc(doc(db, 'boards', boardId, 'carryForwardAlerts', alertId), {
+      status: 'read',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function markAllCarryForwardAlertsRead(params: {
+  boardId: string;
+  alertIds: string[];
+}): Promise<void> {
+  if (params.alertIds.length === 0) return;
+  const boardId = sanitizeId(params.boardId);
+
+  for (let i = 0; i < params.alertIds.length; i += 400) {
+    const chunk = params.alertIds.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const rawId of chunk) {
+      batch.update(doc(db, 'boards', boardId, 'carryForwardAlerts', sanitizeId(rawId)), {
+        status: 'read',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `boards/${boardId}/carryForwardAlerts`);
+    }
   }
 }

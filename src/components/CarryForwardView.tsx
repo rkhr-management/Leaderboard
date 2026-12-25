@@ -1,0 +1,1755 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Bell,
+  Calendar,
+  Check,
+  CheckCheck,
+  Download,
+  EyeOff,
+  Lock,
+  Plus,
+  Settings2,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  AccountSession,
+  BoardMember,
+  CarryForwardAlert,
+  CarryForwardDayMode,
+  CarryForwardEntry,
+  CarryForwardEntryStatus,
+  CarryForwardMember,
+  CarryForwardScheduleMode,
+  CarryForwardSettings,
+  TempHalfDayRange,
+  VALIDATION_LIMITS,
+  WorkspaceProfile,
+} from '../types';
+import {
+  buildCarryForwardCsv,
+  computeCarryForwardSheet,
+  computeLiveTodaySummary,
+  DEFAULT_CARRY_FORWARD_CONFIG,
+  formatReadableDate,
+  formatShortSheetDate,
+  resolveConfig,
+  resolveVisibleCarryForwardMembers,
+  toLocalDateKey,
+  VisibleCarryForwardColumn,
+} from '../utils/carryForward';
+
+interface CarryForwardViewProps {
+  boardId: string;
+  session: AccountSession | null;
+  isAdmin: boolean;
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+  settings: CarryForwardSettings | null;
+  members: CarryForwardMember[];
+  entries: CarryForwardEntry[];
+  alerts: CarryForwardAlert[];
+  loaded: boolean;
+  seeding: boolean;
+  seedError: string | null;
+  onRetrySeed?: () => void;
+  onRequestSignIn: () => void;
+  onSaveSettings: (params: {
+    fullDayTarget: number;
+    halfDayTarget: number;
+    leaveTarget: number;
+    trackingStartDate: string;
+  }) => Promise<void>;
+  onAddColumn: (params: {
+    displayName: string;
+    linkedAccountId?: string;
+    sortOrder: number;
+    trackingStartDate?: string;
+    scheduleMode?: CarryForwardScheduleMode;
+    customDailyTarget?: number;
+  }) => Promise<void>;
+  onUpdateColumn: (params: {
+    columnId: string;
+    displayName?: string;
+    linkedAccountId?: string;
+    sortOrder?: number;
+    trackingStartDate?: string;
+    scheduleMode?: CarryForwardScheduleMode;
+    customDailyTarget?: number;
+    tempHalfDayRanges?: TempHalfDayRange[];
+  }) => Promise<void>;
+  onDeleteColumn: (columnId: string) => Promise<void>;
+  onSaveCell: (params: {
+    columnId: string;
+    dateKey: string;
+    status: CarryForwardEntryStatus;
+    dayMode: CarryForwardDayMode;
+    doneCount: number;
+    note: string;
+    targetOverride?: number;
+    highlighted?: boolean;
+  }) => Promise<void>;
+  onClearCell: (params: { columnId: string; dateKey: string }) => Promise<void>;
+  onMarkAlertRead: (alertId: string) => Promise<void>;
+  onMarkAllAlertsRead: (alertIds: string[]) => Promise<void>;
+}
+
+interface EditorTarget {
+  columnId: string;
+  displayName: string;
+  dateKey: string;
+}
+
+const MONTH_OPTIONS = [
+  { value: 'all' as const, label: 'All Months' },
+  { value: 1, label: 'January' },
+  { value: 2, label: 'February' },
+  { value: 3, label: 'March' },
+  { value: 4, label: 'April' },
+  { value: 5, label: 'May' },
+  { value: 6, label: 'June' },
+  { value: 7, label: 'July' },
+  { value: 8, label: 'August' },
+  { value: 9, label: 'September' },
+  { value: 10, label: 'October' },
+  { value: 11, label: 'November' },
+  { value: 12, label: 'December' },
+];
+
+type AdminPanel = 'none' | 'alerts' | 'settings' | 'columns';
+
+export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
+  session,
+  isAdmin,
+  workspaceProfiles,
+  boardMembers,
+  settings,
+  members,
+  entries,
+  alerts,
+  loaded,
+  seeding,
+  seedError,
+  onRetrySeed,
+  onRequestSignIn,
+  onSaveSettings,
+  onAddColumn,
+  onUpdateColumn,
+  onDeleteColumn,
+  onSaveCell,
+  onClearCell,
+  onMarkAlertRead,
+  onMarkAllAlertsRead,
+}) => {
+  const todayDateKey = useMemo(() => toLocalDateKey(new Date()), []);
+  const nowDate = useMemo(() => new Date(), []);
+  const defaultYear = nowDate.getFullYear() >= 2026 ? nowDate.getFullYear() : 2026;
+  const defaultMonth = nowDate.getMonth() + 1;
+
+  const [selectedYear, setSelectedYear] = useState<number>(defaultYear);
+  const [selectedMonth, setSelectedMonth] = useState<number | 'all'>(defaultMonth);
+  const [mobileColumnId, setMobileColumnId] = useState<string>('');
+  const [adminPanel, setAdminPanel] = useState<AdminPanel>('none');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Target rules form state
+  const config = useMemo(() => resolveConfig(settings), [settings]);
+  const [fullTargetDraft, setFullTargetDraft] = useState<string>(String(config.fullDayTarget));
+  const [halfTargetDraft, setHalfTargetDraft] = useState<string>(String(config.halfDayTarget));
+  const [leaveTargetDraft, setLeaveTargetDraft] = useState<string>(String(config.leaveTarget));
+  const [startDateDraft, setStartDateDraft] = useState<string>(config.trackingStartDate);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Column add form state
+  const [newColName, setNewColName] = useState('');
+  const [newColAccountId, setNewColAccountId] = useState('');
+  const [newColSchedule, setNewColSchedule] = useState<CarryForwardScheduleMode>('full');
+  const [newColStartDate, setNewColStartDate] = useState(config.trackingStartDate);
+  const [addingCol, setAddingCol] = useState(false);
+  const [pendingDeleteColId, setPendingDeleteColId] = useState<string | null>(null);
+  const [rangeDraftByCol, setRangeDraftByCol] = useState<
+    Record<string, { startDate: string; endDate: string; note: string }>
+  >({});
+
+  // Cell editor state
+  const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
+  const [editStatus, setEditStatus] = useState<CarryForwardEntryStatus>('logged');
+  const [editDayMode, setEditDayMode] = useState<CarryForwardDayMode>('auto');
+  const [editDoneStr, setEditDoneStr] = useState<string>('0');
+  const [editNote, setEditNote] = useState<string>('');
+  const [editTargetOverrideStr, setEditTargetOverrideStr] = useState<string>('');
+  const [editHighlighted, setEditHighlighted] = useState<boolean>(false);
+  const [savingCell, setSavingCell] = useState(false);
+
+  const yearOptions = useMemo(() => {
+    const base = new Set<number>([2026, defaultYear, selectedYear, defaultYear + 1]);
+    return Array.from(base).sort((a, b) => a - b);
+  }, [defaultYear, selectedYear]);
+
+  const visibleColumns: VisibleCarryForwardColumn[] = useMemo(
+    () =>
+      resolveVisibleCarryForwardMembers({
+        members,
+        workspaceProfiles,
+        boardMembers,
+        isAdmin,
+      }),
+    [members, workspaceProfiles, boardMembers, isAdmin]
+  );
+
+  const visibleRawColumns = useMemo(
+    () => visibleColumns.map((item) => item.column),
+    [visibleColumns]
+  );
+
+  const ownColumn = useMemo(() => {
+    if (!session) return null;
+    return (
+      visibleColumns.find(
+        (item) =>
+          item.column.linkedAccountId === session.accountId ||
+          item.resolvedAccountId === session.accountId
+      )?.column || null
+    );
+  }, [session, visibleColumns]);
+
+  const activeMobileColumnId = useMemo(() => {
+    if (mobileColumnId && visibleRawColumns.some((c) => c.columnId === mobileColumnId)) {
+      return mobileColumnId;
+    }
+    if (ownColumn) return ownColumn.columnId;
+    return visibleRawColumns[0]?.columnId || '';
+  }, [mobileColumnId, visibleRawColumns, ownColumn]);
+
+  const sheet = useMemo(
+    () =>
+      computeCarryForwardSheet({
+        year: selectedYear,
+        monthFilter: selectedMonth,
+        columns: visibleRawColumns,
+        entries,
+        settings,
+        todayDateKey,
+      }),
+    [selectedYear, selectedMonth, visibleRawColumns, entries, settings, todayDateKey]
+  );
+
+  const liveToday = useMemo(
+    () =>
+      computeLiveTodaySummary({
+        todayDateKey,
+        visibleColumns,
+        entries,
+        settings,
+      }),
+    [todayDateKey, visibleColumns, entries, settings]
+  );
+
+  const unreadAlerts = useMemo(
+    () => alerts.filter((a) => a.status === 'unread'),
+    [alerts]
+  );
+
+  const canEditColumn = (item: VisibleCarryForwardColumn): boolean => {
+    if (!session) return false;
+    if (isAdmin) return true;
+    return (
+      item.column.linkedAccountId === session.accountId ||
+      item.resolvedAccountId === session.accountId
+    );
+  };
+
+  const openPanel = (panel: AdminPanel) => {
+    if (adminPanel === panel) {
+      setAdminPanel('none');
+      return;
+    }
+    if (panel === 'settings') {
+      setFullTargetDraft(String(config.fullDayTarget));
+      setHalfTargetDraft(String(config.halfDayTarget));
+      setLeaveTargetDraft(String(config.leaveTarget));
+      setStartDateDraft(config.trackingStartDate);
+    }
+    if (panel === 'columns') {
+      setNewColStartDate(config.trackingStartDate);
+    }
+    setAdminPanel(panel);
+  };
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setFeedback({ type, text });
+    window.setTimeout(() => {
+      setFeedback((prev) => (prev?.text === text ? null : prev));
+    }, 3200);
+  };
+
+  const openCellEditor = (columnId: string, dateKey: string) => {
+    const colItem = visibleColumns.find((v) => v.column.columnId === columnId);
+    if (!colItem) return;
+    if (!session) {
+      onRequestSignIn();
+      return;
+    }
+    if (!canEditColumn(colItem)) {
+      showToast('err', `Only ${colItem.column.displayName} or an admin can edit this column.`);
+      return;
+    }
+
+    const existing = entries.find((e) => e.columnId === columnId && e.dateKey === dateKey) || null;
+    setEditorTarget({
+      columnId,
+      displayName: colItem.column.displayName,
+      dateKey,
+    });
+    setEditStatus(existing?.status || 'logged');
+    setEditDayMode(existing?.dayMode || 'auto');
+    setEditDoneStr(existing?.status === 'logged' ? String(existing.doneCount) : '0');
+    setEditNote(existing?.note || '');
+    setEditTargetOverrideStr(
+      existing && existing.targetOverride >= 0 ? String(existing.targetOverride) : ''
+    );
+    setEditHighlighted(Boolean(existing?.highlighted));
+  };
+
+  const handleSaveEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editorTarget) return;
+    const parsedDone = editStatus === 'leave' ? 0 : Math.max(0, Math.round(Number(editDoneStr) || 0));
+    const parsedOverride =
+      isAdmin && editTargetOverrideStr.trim() !== ''
+        ? Math.max(0, Math.round(Number(editTargetOverrideStr) || 0))
+        : -1;
+
+    setSavingCell(true);
+    try {
+      await onSaveCell({
+        columnId: editorTarget.columnId,
+        dateKey: editorTarget.dateKey,
+        status: editStatus,
+        dayMode: editDayMode,
+        doneCount: parsedDone,
+        note: editNote,
+        targetOverride: isAdmin ? parsedOverride : undefined,
+        highlighted: isAdmin ? editHighlighted : undefined,
+      });
+      setEditorTarget(null);
+      showToast('ok', `Saved ${editorTarget.displayName} for ${formatShortSheetDate(editorTarget.dateKey)}.`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not save entry.');
+    } finally {
+      setSavingCell(false);
+    }
+  };
+
+  const handleClearEditor = async () => {
+    if (!editorTarget) return;
+    setSavingCell(true);
+    try {
+      await onClearCell({
+        columnId: editorTarget.columnId,
+        dateKey: editorTarget.dateKey,
+      });
+      setEditorTarget(null);
+      showToast('ok', `Cleared ${editorTarget.displayName} for ${formatShortSheetDate(editorTarget.dateKey)}.`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not clear entry.');
+    } finally {
+      setSavingCell(false);
+    }
+  };
+
+  const handleSaveSettingsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      await onSaveSettings({
+        fullDayTarget: Number(fullTargetDraft),
+        halfDayTarget: Number(halfTargetDraft),
+        leaveTarget: Number(leaveTargetDraft),
+        trackingStartDate: startDateDraft || DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+      });
+      showToast('ok', 'Target rules updated across the tracker.');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not save target rules.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleAddColumnSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const chosenProfile = workspaceProfiles.find((p) => p.accountId === newColAccountId);
+    const displayName = (newColName.trim() || chosenProfile?.name || '').trim();
+    if (!displayName) {
+      showToast('err', 'Enter a recruiter name or select a teammate account.');
+      return;
+    }
+    setAddingCol(true);
+    try {
+      await onAddColumn({
+        displayName,
+        linkedAccountId: newColAccountId || undefined,
+        sortOrder: members.length + 1,
+        trackingStartDate: newColStartDate || config.trackingStartDate,
+        scheduleMode: newColSchedule,
+      });
+      setNewColName('');
+      setNewColAccountId('');
+      setNewColSchedule('full');
+      showToast('ok', `Added ${displayName} to Carry Forward sheet.`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not add column.');
+    } finally {
+      setAddingCol(false);
+    }
+  };
+
+  const handleAddTempRange = async (col: CarryForwardMember) => {
+    const draft = rangeDraftByCol[col.columnId];
+    if (!draft?.startDate || !draft?.endDate) {
+      showToast('err', 'Pick both start and end dates for the temporary half-day range.');
+      return;
+    }
+    const existing = Array.isArray(col.tempHalfDayRanges) ? col.tempHalfDayRanges : [];
+    if (existing.length >= VALIDATION_LIMITS.MAX_CF_TEMP_RANGES) {
+      showToast('err', `Maximum ${VALIDATION_LIMITS.MAX_CF_TEMP_RANGES} temporary ranges reached.`);
+      return;
+    }
+    const [startDate, endDate] =
+      draft.startDate <= draft.endDate
+        ? [draft.startDate, draft.endDate]
+        : [draft.endDate, draft.startDate];
+    try {
+      await onUpdateColumn({
+        columnId: col.columnId,
+        tempHalfDayRanges: [
+          ...existing,
+          { startDate, endDate, note: (draft.note || '').trim().slice(0, 120) },
+        ],
+      });
+      setRangeDraftByCol((prev) => ({
+        ...prev,
+        [col.columnId]: { startDate: '', endDate: '', note: '' },
+      }));
+      showToast('ok', `Added temporary half-day range for ${col.displayName}.`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not add range.');
+    }
+  };
+
+  const handleRemoveTempRange = async (col: CarryForwardMember, index: number) => {
+    const next = (col.tempHalfDayRanges || []).filter((_, i) => i !== index);
+    try {
+      await onUpdateColumn({
+        columnId: col.columnId,
+        tempHalfDayRanges: next,
+      });
+      showToast('ok', `Removed temporary half-day range for ${col.displayName}.`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not remove range.');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csv = buildCarryForwardCsv({
+      columns: visibleRawColumns,
+      rows: sheet.rows,
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const monthPart =
+      selectedMonth === 'all' ? 'full-year' : String(selectedMonth).padStart(2, '0');
+    a.download = `rkhrm-carry-forward-${selectedYear}-${monthPart}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const mobileColumnItem =
+    visibleColumns.find((v) => v.column.columnId === activeMobileColumnId) || null;
+  const activeEditorColumn = editorTarget
+    ? visibleColumns.find((v) => v.column.columnId === editorTarget.columnId)?.column || null
+    : null;
+  const activeEditorExisting = editorTarget
+    ? entries.find(
+        (e) => e.columnId === editorTarget.columnId && e.dateKey === editorTarget.dateKey
+      ) || null
+    : null;
+
+  return (
+    <div className="space-y-5 rk-view-enter">
+      {/* Feedback banner */}
+      {feedback && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm rk-collapse-in ${
+            feedback.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-red-200 bg-red-50 text-red-900'
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-current/70 hover:text-current"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Seed error notice */}
+      {seedError && isAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <span>Could not finish preloading the December 2026 sheet: {seedError}</span>
+          {onRetrySeed && (
+            <button
+              type="button"
+              onClick={onRetrySeed}
+              className="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 rk-press"
+            >
+              Retry Preload
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Admin Real-Time Today's Live CV Pulse */}
+      {isAdmin && (
+        <section
+          aria-label="Today's Live CV Pulse"
+          className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+        >
+          <div className="h-1 bg-[#0F2942]" />
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
+                  <h2 className="text-base font-bold tracking-tight text-[#0F2942]">
+                    Today&apos;s Live CV Pulse
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
+                  {liveToday.dateLabel} · Real-time actual vs effective daily target
+                  {selectedMonth !== nowDate.getMonth() + 1 || selectedYear !== nowDate.getFullYear()
+                    ? ' (pinned to today)'
+                    : ''}
+                </p>
+              </div>
+              {liveToday.isHoliday ? (
+                <span className="text-xs font-semibold text-amber-900 bg-amber-100 px-2.5 py-1 rounded">
+                  Holiday · {liveToday.holidayLabel}
+                </span>
+              ) : (
+                <div className="text-xs text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>{liveToday.counts.fullDay} Full Day</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveToday.counts.halfDay} Half Day</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveToday.counts.leave} Leave</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveToday.counts.pending} Pending</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-emerald-700">
+                    {liveToday.counts.met} Met Target
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {!liveToday.isHoliday && (
+              <>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Actual CVs Today
+                    </div>
+                    <div className="mt-1 text-2xl font-bold text-[#0F2942] tabular-nums">
+                      {liveToday.teamActual}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Today&apos;s Team Target
+                    </div>
+                    <div className="mt-1 text-2xl font-bold text-[#0F2942] tabular-nums">
+                      {liveToday.teamTarget}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Remaining Today
+                    </div>
+                    <div
+                      className={`mt-1 text-2xl font-bold tabular-nums ${
+                        liveToday.remaining === 0 && liveToday.teamTarget > 0
+                          ? 'text-emerald-700'
+                          : 'text-[#C81E1E]'
+                      }`}
+                    >
+                      {liveToday.remaining}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col justify-between">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Progress
+                      </span>
+                      <span className="text-lg font-bold text-[#0F2942] tabular-nums">
+                        {liveToday.completionPct}%
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          liveToday.completionPct >= 100 ? 'bg-emerald-600' : 'bg-[#0F2942]'
+                        }`}
+                        style={{ width: `${liveToday.completionPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live recruiter roster */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {liveToday.rows.map((row) => (
+                    <button
+                      key={row.columnId}
+                      type="button"
+                      onClick={() => openCellEditor(row.columnId, todayDateKey)}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors rk-press ${
+                        row.status === 'leave'
+                          ? 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                          : row.highlighted
+                          ? 'border-amber-300 bg-[#FEF9C3]/70 hover:bg-[#FEF9C3]'
+                          : row.isMet
+                          ? 'border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50'
+                          : 'border-slate-200 bg-white hover:border-[#0F2942]/40'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-slate-900">
+                            {row.displayName}
+                          </span>
+                          {!row.isAccountJoined && (
+                            <span title="Hidden from teammates until they sign up" className="text-slate-400">
+                              <EyeOff className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {row.status === 'leave'
+                            ? `Leave · Target ${row.effectiveTarget}`
+                            : `${row.schedule.label}${
+                                row.status === 'pending' ? ' · Not logged yet' : ''
+                              }`}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        {row.status === 'leave' ? (
+                          <span className="text-sm font-bold text-slate-600">L</span>
+                        ) : (
+                          <>
+                            <span
+                              className={`text-sm font-bold ${
+                                row.isMet ? 'text-emerald-700' : 'text-[#0F2942]'
+                              }`}
+                            >
+                              {row.doneCount}
+                            </span>
+                            <span className="text-xs text-slate-500"> / {row.effectiveTarget}</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Header & Controls Toolbar */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-[#0F2942]">
+              CV Tracker &amp; Carry Forward
+            </h1>
+            <p className="mt-0.5 text-xs sm:text-sm text-slate-600 tabular-nums">
+              Daily shortfall per day · Full Day {config.fullDayTarget} CVs · Half Day{' '}
+              {config.halfDayTarget} CVs · Leave {config.leaveTarget === 0 ? 'L (0 target)' : `${config.leaveTarget} target`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {ownColumn && (
+              <button
+                type="button"
+                onClick={() => openCellEditor(ownColumn.columnId, todayDateKey)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C81E1E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#A61717] rk-press"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Log Today
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={visibleRawColumns.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 rk-press"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openPanel('alerts')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                    adminPanel === 'alerts'
+                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      : unreadAlerts.length > 0
+                      ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  Alerts
+                  {unreadAlerts.length > 0 && (
+                    <span className="tabular-nums font-bold">({unreadAlerts.length})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPanel('settings')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                    adminPanel === 'settings'
+                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Target Rules
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPanel('columns')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                    adminPanel === 'columns'
+                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  Columns &amp; Schedules
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Date Filter Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+              <Calendar className="h-3.5 w-3.5 text-slate-400" />
+              <span>Year</span>
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F2942] focus:outline-none"
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+              <span>Month</span>
+              <select
+                value={selectedMonth}
+                onChange={(e) =>
+                  setSelectedMonth(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                }
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F2942] focus:outline-none"
+              >
+                {MONTH_OPTIONS.map((m) => (
+                  <option key={String(m.value)} value={String(m.value)}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedYear(defaultYear);
+                setSelectedMonth(defaultMonth);
+              }}
+              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rk-press"
+            >
+              Current Month
+            </button>
+          </div>
+
+          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#FEF08A] border border-amber-300" />
+              Sunday / 2nd &amp; 4th Sat
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#FEF9C3] border border-amber-300" />
+              Temp Half Day (HD)
+            </span>
+            {!session && (
+              <button
+                type="button"
+                onClick={onRequestSignIn}
+                className="font-semibold text-[#C81E1E] hover:underline"
+              >
+                Sign in to log your column
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Admin Panel: Check-In Alerts */}
+      {isAdmin && adminPanel === 'alerts' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 rk-collapse-in">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[#0F2942]">
+                Return-from-Leave Check-In Alerts
+              </h3>
+              <p className="text-xs text-slate-500">
+                Auto-applied entries reported by returning recruiters when they check in.
+              </p>
+            </div>
+            {unreadAlerts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onMarkAllAlertsRead(unreadAlerts.map((a) => a.alertId))}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 rk-press"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                Mark All Read
+              </button>
+            )}
+          </div>
+
+          {alerts.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">
+              No check-in alerts yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+              {alerts.slice(0, 40).map((alert) => {
+                const isUnread = alert.status === 'unread';
+                return (
+                  <div
+                    key={alert.alertId}
+                    className={`flex flex-wrap items-center justify-between gap-3 py-2.5 px-2 rounded-lg ${
+                      isUnread ? 'bg-amber-50/70' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 text-xs">
+                      <div className="font-semibold text-slate-900">
+                        {alert.memberName} · {formatReadableDate(alert.dateKey)}
+                      </div>
+                      <div className="text-slate-600 mt-0.5 tabular-nums">
+                        Reported:{' '}
+                        <span className="font-semibold text-[#0F2942]">
+                          {alert.reportedStatus === 'leave'
+                            ? 'Leave (L)'
+                            : alert.reportedStatus === 'half'
+                            ? `Half Day · ${alert.doneCount} CVs`
+                            : `Full Day · ${alert.doneCount} CVs`}
+                        </span>
+                        {alert.note ? ` · "${alert.note}"` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openCellEditor(alert.columnId, alert.dateKey)}
+                        className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 rk-press"
+                      >
+                        Edit Entry
+                      </button>
+                      {isUnread && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkAlertRead(alert.alertId)}
+                          className="inline-flex items-center gap-1 rounded bg-[#0F2942] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#163A5F] rk-press"
+                        >
+                          <Check className="h-3 w-3" />
+                          Mark Read
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Admin Panel: Target Rules */}
+      {isAdmin && adminPanel === 'settings' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 rk-collapse-in">
+          <div>
+            <h3 className="text-sm font-bold text-[#0F2942]">Admin Target Rules</h3>
+            <p className="text-xs text-slate-500">
+              Changes immediately update every working day&apos;s daily shortfall and today&apos;s live team target.
+            </p>
+          </div>
+          <form
+            onSubmit={handleSaveSettingsSubmit}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+          >
+            <label className="block text-xs font-medium text-slate-700">
+              Full Day Target
+              <input
+                type="number"
+                min={0}
+                max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                value={fullTargetDraft}
+                onChange={(e) => setFullTargetDraft(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
+                required
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Half Day Target
+              <input
+                type="number"
+                min={0}
+                max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                value={halfTargetDraft}
+                onChange={(e) => setHalfTargetDraft(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
+                required
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Leave Day Target (0 = L | L)
+              <input
+                type="number"
+                min={0}
+                max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                value={leaveTargetDraft}
+                onChange={(e) => setLeaveTargetDraft(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
+                required
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Tracking Start Date
+              <input
+                type="date"
+                value={startDateDraft}
+                onChange={(e) => setStartDateDraft(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
+                required
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="rounded-lg bg-[#0F2942] px-4 py-2 text-sm font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
+            >
+              {savingSettings ? 'Saving…' : 'Save Rules'}
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* Admin Panel: Columns & Schedules */}
+      {isAdmin && adminPanel === 'columns' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 rk-collapse-in">
+          <div>
+            <h3 className="text-sm font-bold text-[#0F2942]">
+              Recruiter Columns &amp; Work Schedules
+            </h3>
+            <p className="text-xs text-slate-500">
+              Set permanent Full Day ({config.fullDayTarget}) or Half Day ({config.halfDayTarget}), schedule temporary half-day date ranges, or link recruiter columns to signed-in accounts.
+            </p>
+          </div>
+
+          {/* Add Column Form */}
+          <form
+            onSubmit={handleAddColumnSubmit}
+            className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+          >
+            <label className="block text-xs font-medium text-slate-700">
+              Display Name
+              <input
+                type="text"
+                maxLength={80}
+                placeholder="e.g. Riya"
+                value={newColName}
+                onChange={(e) => setNewColName(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-[#0F2942] focus:outline-none"
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Link Account (optional)
+              <select
+                value={newColAccountId}
+                onChange={(e) => setNewColAccountId(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-[#0F2942] focus:outline-none"
+              >
+                <option value="">Wait for signup</option>
+                {workspaceProfiles.map((p) => (
+                  <option key={p.accountId} value={p.accountId}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Permanent Schedule
+              <select
+                value={newColSchedule}
+                onChange={(e) =>
+                  setNewColSchedule(e.target.value === 'half' ? 'half' : 'full')
+                }
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-[#0F2942] focus:outline-none"
+              >
+                <option value="full">Full Day ({config.fullDayTarget})</option>
+                <option value="half">Half Day ({config.halfDayTarget})</option>
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Start Date
+              <input
+                type="date"
+                value={newColStartDate}
+                onChange={(e) => setNewColStartDate(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-[#0F2942] focus:outline-none"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={addingCol}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2942] px-3 py-2 text-xs font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {addingCol ? 'Adding…' : 'Add Column'}
+            </button>
+          </form>
+
+          {/* Existing Columns List */}
+          <div className="space-y-3">
+            {visibleColumns.map((item) => {
+              const col = item.column;
+              const draft = rangeDraftByCol[col.columnId] || {
+                startDate: '',
+                endDate: '',
+                note: '',
+              };
+              return (
+                <div
+                  key={col.columnId}
+                  className="rounded-lg border border-slate-200 p-3.5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-[#0F2942]">
+                        {col.displayName}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {item.isAccountJoined ? 'Joined' : 'Awaiting signup (hidden from team)'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-md border border-slate-200 overflow-hidden text-xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateColumn({
+                              columnId: col.columnId,
+                              scheduleMode: 'full',
+                            })
+                          }
+                          className={`px-2.5 py-1 font-semibold ${
+                            col.scheduleMode === 'full'
+                              ? 'bg-[#0F2942] text-white'
+                              : 'bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          Full ({config.fullDayTarget})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateColumn({
+                              columnId: col.columnId,
+                              scheduleMode: 'half',
+                            })
+                          }
+                          className={`px-2.5 py-1 font-semibold ${
+                            col.scheduleMode === 'half'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          Half ({config.halfDayTarget})
+                        </button>
+                      </div>
+
+                      <select
+                        aria-label={`Link account for ${col.displayName}`}
+                        value={col.linkedAccountId || ''}
+                        onChange={(e) =>
+                          onUpdateColumn({
+                            columnId: col.columnId,
+                            linkedAccountId: e.target.value,
+                          })
+                        }
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#0F2942] focus:outline-none"
+                      >
+                        <option value="">Unlinked</option>
+                        {workspaceProfiles.map((p) => (
+                          <option key={p.accountId} value={p.accountId}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {pendingDeleteColId === col.columnId ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onDeleteColumn(col.columnId);
+                              setPendingDeleteColId(null);
+                              showToast('ok', `Deleted column ${col.displayName}.`);
+                            }}
+                            className="rounded bg-[#C81E1E] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#A61717]"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteColId(null)}
+                            className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteColId(col.columnId)}
+                          className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-[#C81E1E]"
+                          title={`Remove ${col.displayName}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Temp Half-Day Date Ranges */}
+                  <div className="border-t border-slate-100 pt-2.5 space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Temporary Half-Day Date Ranges ({config.halfDayTarget} CVs/day)
+                    </div>
+                    {(col.tempHalfDayRanges || []).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {col.tempHalfDayRanges.map((r, idx) => (
+                          <div
+                            key={`${r.startDate}-${r.endDate}-${idx}`}
+                            className="inline-flex items-center gap-2 rounded-md border border-amber-300 bg-[#FEF9C3] px-2.5 py-1 text-[11px] text-amber-950 tabular-nums"
+                          >
+                            <span className="font-semibold">
+                              {formatShortSheetDate(r.startDate)} – {formatShortSheetDate(r.endDate)}
+                            </span>
+                            {r.note && <span>· {r.note}</span>}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTempRange(col, idx)}
+                              className="text-amber-800 hover:text-red-700"
+                              aria-label="Remove half-day range"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        aria-label="Temp half-day start date"
+                        value={draft.startDate}
+                        onChange={(e) =>
+                          setRangeDraftByCol((prev) => ({
+                            ...prev,
+                            [col.columnId]: { ...draft, startDate: e.target.value },
+                          }))
+                        }
+                        className="rounded border border-slate-200 px-2 py-1 text-xs"
+                      />
+                      <span className="text-xs text-slate-400">to</span>
+                      <input
+                        type="date"
+                        aria-label="Temp half-day end date"
+                        value={draft.endDate}
+                        onChange={(e) =>
+                          setRangeDraftByCol((prev) => ({
+                            ...prev,
+                            [col.columnId]: { ...draft, endDate: e.target.value },
+                          }))
+                        }
+                        className="rounded border border-slate-200 px-2 py-1 text-xs"
+                      />
+                      <input
+                        type="text"
+                        maxLength={120}
+                        placeholder="Note (optional)"
+                        value={draft.note}
+                        onChange={(e) =>
+                          setRangeDraftByCol((prev) => ({
+                            ...prev,
+                            [col.columnId]: { ...draft, note: e.target.value },
+                          }))
+                        }
+                        className="rounded border border-slate-200 px-2 py-1 text-xs w-40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddTempRange(col)}
+                        className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100 rk-press"
+                      >
+                        + Add Range
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Loading / Empty State */}
+      {!loaded || seeding ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          {seeding
+            ? 'Loading December 2026 Carry Forward sheet…'
+            : 'Syncing Carry Forward sheet…'}
+        </div>
+      ) : visibleColumns.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
+          <h3 className="text-base font-bold text-[#0F2942]">No visible recruiter columns yet</h3>
+          <p className="text-sm text-slate-600">
+            Columns become visible to teammates as soon as they sign in or an admin opens the Carry Forward tab.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Period Summary Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
+            {visibleColumns.map((item) => {
+              const summary = sheet.summariesByColumnId[item.column.columnId];
+              if (!summary) return null;
+              return (
+                <div
+                  key={item.column.columnId}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-xs font-bold text-[#0F2942]">
+                      {item.column.displayName}
+                    </span>
+                    {item.column.scheduleMode === 'half' && (
+                      <span className="text-[10px] font-semibold text-amber-800">Half</span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                    <div>
+                      <span className="text-lg font-bold text-slate-900">
+                        {summary.totalDone}
+                      </span>
+                      <span className="text-[10px] text-slate-500 ml-1">CVs</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-sm font-bold text-[#C81E1E]">
+                        {summary.totalShortfall}
+                      </span>
+                      <span className="text-[10px] text-slate-500 ml-1">CF</span>
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-slate-500 tabular-nums">
+                    {summary.leaveDays}L · {summary.halfDays}HD
+                    {summary.missedDays > 0 ? ` · ${summary.missedDays} blank` : ''}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Mobile Single-Recruiter Sheet */}
+          <div className="md:hidden rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <label className="text-xs font-semibold text-[#0F2942] shrink-0">Recruiter</label>
+              <select
+                value={activeMobileColumnId}
+                onChange={(e) => setMobileColumnId(e.target.value)}
+                className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+              >
+                {visibleColumns.map((item) => (
+                  <option key={item.column.columnId} value={item.column.columnId}>
+                    {item.column.displayName}
+                    {item.column.scheduleMode === 'half' ? ' (Half)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {mobileColumnItem && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse tabular-nums">
+                  <thead>
+                    <tr className="bg-[#CFE2F3] text-[#0F2942] border-b border-slate-300">
+                      <th className="py-2 px-3 text-left font-bold">Date</th>
+                      <th className="py-2 px-3 text-center font-bold">
+                        {mobileColumnItem.column.displayName}
+                      </th>
+                      <th className="py-2 px-3 text-center font-bold">
+                        Carry forward
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sheet.rows.map((row) => {
+                      if (row.isHoliday) {
+                        return (
+                          <tr
+                            key={row.dateKey}
+                            className="bg-[#FEF08A] border-b border-amber-300 text-amber-950 font-semibold"
+                          >
+                            <td className="py-1.5 px-3 whitespace-nowrap">{row.dateLabel}</td>
+                            <td className="py-1.5 px-3 text-center" colSpan={2}>
+                              {row.holidayLabel}
+                            </td>
+                          </tr>
+                        );
+                      }
+                      const cell = row.cellsByColumnId[mobileColumnItem.column.columnId];
+                      const editable = canEditColumn(mobileColumnItem);
+                      const isToday = row.dateKey === todayDateKey;
+                      return (
+                        <tr
+                          key={row.dateKey}
+                          onClick={() =>
+                            editable && openCellEditor(mobileColumnItem.column.columnId, row.dateKey)
+                          }
+                          className={`border-b border-slate-200 ${
+                            isToday ? 'bg-blue-50/50' : 'bg-white'
+                          } ${editable ? 'active:bg-slate-100' : ''}`}
+                        >
+                          <td className="py-2 px-3 font-medium text-slate-800 whitespace-nowrap">
+                            {row.dateLabel}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-center font-semibold ${
+                              cell?.highlighted ? 'bg-[#FEF9C3]' : ''
+                            } ${cell?.status === 'leave' ? 'text-slate-600' : 'text-slate-900'}`}
+                          >
+                            {cell?.doneDisplay}
+                            {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
+                              <span className="ml-1 text-[9px] font-bold text-amber-800">HD</span>
+                            )}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-center font-semibold ${
+                              cell?.highlighted ? 'bg-[#FEF9C3]' : ''
+                            } ${
+                              cell?.dailyShortfall && cell.dailyShortfall > 0
+                                ? 'text-[#C81E1E]'
+                                : 'text-slate-700'
+                            }`}
+                          >
+                            {cell?.carryForwardDisplay}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Paired Matrix Matching Excel Screenshot */}
+          <div className="hidden md:block rounded-xl border border-slate-300 bg-white overflow-hidden">
+            <div className="overflow-x-auto max-h-[72vh] overflow-y-auto">
+              <table className="w-full border-collapse text-xs tabular-nums">
+                <thead className="sticky top-0 z-20">
+                  <tr className="bg-[#CFE2F3] text-[#0F2942]">
+                    <th className="sticky left-0 z-30 bg-[#CFE2F3] border-b border-r border-slate-400 px-3 py-2 text-left font-bold whitespace-nowrap min-w-[92px]">
+                      Date
+                    </th>
+                    {visibleColumns.map((item) => {
+                      const editable = canEditColumn(item);
+                      return (
+                        <React.Fragment key={item.column.columnId}>
+                          <th className="border-b border-r border-slate-400 px-2.5 py-2 text-center font-bold whitespace-nowrap min-w-[76px]">
+                            <div className="inline-flex items-center justify-center gap-1">
+                              <span>{item.column.displayName}</span>
+                              {!editable && session && (
+                                <span title="Read-only column" className="text-slate-500">
+                                  <Lock className="h-3 w-3" />
+                                </span>
+                              )}
+                              {isAdmin && !item.isAccountJoined && (
+                                <span
+                                  title="Hidden from non-admins until they create an account"
+                                  className="text-slate-600"
+                                >
+                                  <EyeOff className="h-3 w-3" />
+                                </span>
+                              )}
+                            </div>
+                            {item.column.scheduleMode === 'half' && (
+                              <div className="text-[10px] font-medium text-amber-900">
+                                Half ({config.halfDayTarget})
+                              </div>
+                            )}
+                            {isAdmin && !item.isAccountJoined && (
+                              <div className="text-[9px] font-medium text-slate-600">
+                                Awaiting signup
+                              </div>
+                            )}
+                          </th>
+                          <th className="border-b border-r border-slate-400 px-2 py-2 text-center font-bold leading-tight min-w-[82px]">
+                            <div>Carry forward</div>
+                            <div>{item.column.displayName}</div>
+                          </th>
+                        </React.Fragment>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sheet.rows.map((row) => {
+                    if (row.isHoliday) {
+                      return (
+                        <tr key={row.dateKey} className="bg-[#FEF08A]">
+                          <td className="sticky left-0 z-10 bg-[#FEF08A] border-b border-r border-slate-400 px-3 py-1 font-semibold text-slate-900 whitespace-nowrap">
+                            {row.dateLabel}
+                          </td>
+                          <td
+                            colSpan={visibleColumns.length * 2}
+                            className="border-b border-slate-400 px-3 py-1 text-left font-bold text-slate-900"
+                          >
+                            {row.holidayLabel}
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    const isToday = row.dateKey === todayDateKey;
+                    return (
+                      <tr
+                        key={row.dateKey}
+                        className={isToday ? 'bg-blue-50/40' : 'bg-white hover:bg-slate-50/70'}
+                      >
+                        <td
+                          className={`sticky left-0 z-10 border-b border-r border-slate-300 px-3 py-1.5 font-semibold whitespace-nowrap ${
+                            isToday ? 'bg-blue-100 text-[#0F2942]' : 'bg-white text-slate-800'
+                          }`}
+                        >
+                          {row.dateLabel}
+                          {isToday && (
+                            <span className="ml-1.5 text-[9px] font-bold uppercase text-[#C81E1E]">
+                              Today
+                            </span>
+                          )}
+                        </td>
+                        {visibleColumns.map((item) => {
+                          const cell = row.cellsByColumnId[item.column.columnId];
+                          const editable = canEditColumn(item);
+                          const isHighlighted = Boolean(cell?.highlighted);
+                          const cellBg = isHighlighted
+                            ? 'bg-[#FEF9C3]'
+                            : cell?.status === 'leave'
+                            ? 'bg-slate-50'
+                            : '';
+
+                          return (
+                            <React.Fragment key={item.column.columnId}>
+                              <td
+                                onClick={() =>
+                                  openCellEditor(item.column.columnId, row.dateKey)
+                                }
+                                title={
+                                  cell?.entry?.note
+                                    ? cell.entry.note
+                                    : editable
+                                    ? 'Click to edit'
+                                    : 'Read-only'
+                                }
+                                className={`border-b border-r border-slate-300 px-2 py-1.5 text-center font-medium ${cellBg} ${
+                                  editable
+                                    ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-[#0F2942]/40'
+                                    : ''
+                                } ${
+                                  cell?.status === 'leave'
+                                    ? 'font-bold text-slate-700'
+                                    : 'text-slate-900'
+                                }`}
+                              >
+                                <span>{cell?.doneDisplay}</span>
+                                {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
+                                  <span className="ml-1 text-[9px] font-bold text-amber-800">
+                                    HD
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                onClick={() =>
+                                  openCellEditor(item.column.columnId, row.dateKey)
+                                }
+                                className={`border-b border-r border-slate-300 px-2 py-1.5 text-center font-semibold ${cellBg} ${
+                                  editable
+                                    ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-[#0F2942]/40'
+                                    : ''
+                                } ${
+                                  cell?.status === 'leave'
+                                    ? 'text-slate-700'
+                                    : cell?.dailyShortfall && cell.dailyShortfall > 0
+                                    ? 'text-[#0F2942]'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {cell?.carryForwardDisplay}
+                              </td>
+                            </React.Fragment>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Cell Editor Modal */}
+      {editorTarget && activeEditorColumn && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 rk-backdrop-in"
+          onClick={() => !savingCell && setEditorTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden rk-modal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 bg-[#0F2942] text-white">
+              <div>
+                <h3 className="text-sm font-bold">{editorTarget.displayName}</h3>
+                <p className="text-xs text-slate-200 tabular-nums">
+                  {formatReadableDate(editorTarget.dateKey)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditorTarget(null)}
+                className="rounded p-1 text-white/80 hover:text-white"
+                aria-label="Close editor"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditor} className="p-5 space-y-4">
+              {/* Status toggle */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditStatus('logged')}
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                    editStatus === 'logged'
+                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  CVs Done
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditStatus('leave')}
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                    editStatus === 'leave'
+                      ? 'border-[#C81E1E] bg-[#C81E1E] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Mark Leave (L)
+                </button>
+              </div>
+
+              {editStatus === 'logged' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setEditDoneStr(String(n))}
+                        className={`h-9 w-9 rounded-lg border text-sm font-bold tabular-nums rk-press ${
+                          Number(editDoneStr) === n
+                            ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    CVs Completed
+                    <input
+                      type="number"
+                      min={0}
+                      max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                      value={editDoneStr}
+                      onChange={(e) => setEditDoneStr(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
+                      required
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* Day Mode (Auto / Half / Full) */}
+              {editStatus === 'logged' && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700">Shift for this day</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'half', label: `Half (${config.halfDayTarget})` },
+                        { id: 'full', label: `Full (${config.fullDayTarget})` },
+                      ] as Array<{ id: CarryForwardDayMode; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setEditDayMode(opt.id)}
+                        className={`rounded-md border px-2 py-1.5 text-xs font-semibold rk-press ${
+                          editDayMode === opt.id
+                            ? 'border-amber-500 bg-amber-50 text-amber-950'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <label className="block text-xs font-medium text-slate-700">
+                Note (optional)
+                <input
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.MAX_CF_NOTE_LEN}
+                  placeholder="Optional context…"
+                  value={editNote}
+                  onChange={(e) => setEditNote(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2942] focus:outline-none"
+                />
+              </label>
+
+              {/* Admin-only overrides */}
+              {isAdmin && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                    Admin Overrides
+                  </div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Custom target override (leave blank for automatic)
+                    <input
+                      type="number"
+                      min={0}
+                      max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                      placeholder="Auto"
+                      value={editTargetOverrideStr}
+                      onChange={(e) => setEditTargetOverrideStr(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums focus:border-[#0F2942] focus:outline-none"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editHighlighted}
+                      onChange={(e) => setEditHighlighted(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    Highlight cell yellow (like temp half-day note)
+                  </label>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                {activeEditorExisting ? (
+                  <button
+                    type="button"
+                    disabled={savingCell}
+                    onClick={handleClearEditor}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-[#C81E1E] hover:border-red-200"
+                  >
+                    Clear Cell
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingCell}
+                    onClick={() => setEditorTarget(null)}
+                    className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCell}
+                    className="rounded-lg bg-[#0F2942] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
+                  >
+                    {savingCell ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

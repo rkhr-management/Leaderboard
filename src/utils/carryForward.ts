@@ -1,0 +1,1187 @@
+import {
+  BoardMember,
+  CarryForwardDayMode,
+  CarryForwardEntry,
+  CarryForwardEntrySource,
+  CarryForwardMember,
+  CarryForwardScheduleMode,
+  CarryForwardSettings,
+  TempHalfDayRange,
+  VALIDATION_LIMITS,
+  WorkspaceProfile,
+} from '../types';
+import { isStreakHoliday } from './engagement';
+
+export interface DecSeedCellSpec {
+  done?: number;
+  leave?: boolean;
+  dayMode?: CarryForwardDayMode;
+  highlighted?: boolean;
+  targetOverride?: number;
+}
+
+export interface DecSeedColumnDef {
+  columnId: string;
+  displayName: string;
+  matchKey: string;
+  sortOrder: number;
+  scheduleMode: CarryForwardScheduleMode;
+}
+
+export const DEC_2026_SEED_COLUMNS: DecSeedColumnDef[] = [
+  { columnId: 'cf-brijal', displayName: 'Brijal', matchKey: 'brijal', sortOrder: 1, scheduleMode: 'full' },
+  { columnId: 'cf-darshana', displayName: 'Darshana', matchKey: 'darshana', sortOrder: 2, scheduleMode: 'full' },
+  { columnId: 'cf-jashmeena', displayName: 'Jashmeena', matchKey: 'jashmeena', sortOrder: 3, scheduleMode: 'full' },
+  { columnId: 'cf-jeel', displayName: 'Jeel', matchKey: 'jeel', sortOrder: 4, scheduleMode: 'full' },
+  { columnId: 'cf-jignesh', displayName: 'Jignesh', matchKey: 'jignesh', sortOrder: 5, scheduleMode: 'full' },
+  { columnId: 'cf-prachi', displayName: 'Prachi', matchKey: 'prachi', sortOrder: 6, scheduleMode: 'full' },
+  { columnId: 'cf-shiv', displayName: 'Shiv', matchKey: 'shiv', sortOrder: 7, scheduleMode: 'full' },
+  { columnId: 'cf-zarna', displayName: 'Zarna', matchKey: 'zarna', sortOrder: 8, scheduleMode: 'half' },
+  { columnId: 'cf-mittal', displayName: 'Mittal', matchKey: 'mittal', sortOrder: 9, scheduleMode: 'full' },
+];
+
+type SeedVal = number | 'L' | null | DecSeedCellSpec;
+
+/**
+ * Exact 18 working rows (1-Dec-26 to 22-Dec-26) transcribed from the shared Excel sheet.
+ * Sundays (6, 13, 20) and 2nd Saturday (12) are generated automatically by the holiday engine.
+ * Daily shortfall = max(0, effectiveTarget - done).
+ */
+export const DEC_2026_SEED_ROWS: Array<{
+  dateKey: string;
+  cells: Record<string, SeedVal>;
+}> = [
+  {
+    dateKey: '2026-12-01',
+    cells: {
+      'cf-brijal': 0,
+      'cf-darshana': 5,
+      'cf-jashmeena': 3,
+      'cf-jeel': 0,
+      'cf-jignesh': 2,
+      'cf-prachi': 1,
+      'cf-shiv': 'L',
+      'cf-zarna': { done: 0, dayMode: 'half', targetOverride: 3 },
+      'cf-mittal': 2,
+    },
+  },
+  {
+    dateKey: '2026-12-02',
+    cells: {
+      'cf-brijal': 4,
+      'cf-darshana': 6,
+      'cf-jashmeena': 1,
+      'cf-jeel': 5,
+      'cf-jignesh': 2,
+      'cf-prachi': 3,
+      'cf-shiv': 2,
+      'cf-zarna': { done: 1, dayMode: 'half', targetOverride: 3 },
+      'cf-mittal': 1,
+    },
+  },
+  {
+    dateKey: '2026-12-03',
+    cells: {
+      'cf-brijal': 1,
+      'cf-darshana': 4,
+      'cf-jashmeena': 5,
+      'cf-jeel': 5,
+      'cf-jignesh': 3,
+      'cf-prachi': 3,
+      'cf-shiv': 6,
+      'cf-zarna': { done: 2, dayMode: 'full', targetOverride: 6 },
+      'cf-mittal': 2,
+    },
+  },
+  {
+    dateKey: '2026-12-04',
+    cells: {
+      'cf-brijal': 6,
+      'cf-darshana': 4,
+      'cf-jashmeena': 0,
+      'cf-jeel': 4,
+      'cf-jignesh': 3,
+      'cf-prachi': 8,
+      'cf-shiv': 3,
+      'cf-zarna': { done: 0, dayMode: 'half', targetOverride: 3 },
+      'cf-mittal': 3,
+    },
+  },
+  {
+    dateKey: '2026-12-05',
+    cells: {
+      'cf-brijal': 2,
+      'cf-darshana': 2,
+      'cf-jashmeena': 3,
+      'cf-jeel': 0,
+      'cf-jignesh': 0,
+      'cf-prachi': 4,
+      'cf-shiv': 0,
+      'cf-zarna': { done: 2, dayMode: 'half', targetOverride: 3 },
+      'cf-mittal': { done: 2, dayMode: 'half', highlighted: true, targetOverride: 3 },
+    },
+  },
+  // 2026-12-06: Sunday
+  {
+    dateKey: '2026-12-07',
+    cells: {
+      'cf-brijal': 1,
+      'cf-darshana': 3,
+      'cf-jashmeena': 1,
+      'cf-jeel': 1,
+      'cf-jignesh': 1,
+      'cf-prachi': 2,
+      'cf-shiv': 0,
+      'cf-zarna': { done: 0, targetOverride: 4 },
+      'cf-mittal': 3,
+    },
+  },
+  {
+    dateKey: '2026-12-08',
+    cells: {
+      'cf-brijal': 5,
+      'cf-darshana': 6,
+      'cf-jashmeena': 5,
+      'cf-jeel': 'L',
+      'cf-jignesh': 2,
+      'cf-prachi': 4,
+      'cf-shiv': 8,
+      'cf-zarna': { done: 4, targetOverride: 4 },
+      'cf-mittal': 4,
+    },
+  },
+  {
+    dateKey: '2026-12-09',
+    cells: {
+      'cf-brijal': 2,
+      'cf-darshana': 2,
+      'cf-jashmeena': 1,
+      'cf-jeel': 'L',
+      'cf-jignesh': 3,
+      'cf-prachi': 1,
+      'cf-shiv': 2,
+      'cf-zarna': { done: 0, targetOverride: 4 },
+      'cf-mittal': 2,
+    },
+  },
+  {
+    dateKey: '2026-12-10',
+    cells: {
+      'cf-brijal': 2,
+      'cf-darshana': 6,
+      'cf-jashmeena': 6,
+      'cf-jeel': 'L',
+      'cf-jignesh': 3,
+      'cf-prachi': 3,
+      'cf-shiv': 3,
+      'cf-zarna': { done: 2, targetOverride: 2 },
+      'cf-mittal': 4,
+    },
+  },
+  {
+    dateKey: '2026-12-11',
+    cells: {
+      'cf-brijal': 2,
+      'cf-darshana': 4,
+      'cf-jashmeena': 4,
+      'cf-jeel': 0,
+      'cf-jignesh': 'L',
+      'cf-prachi': 4,
+      'cf-shiv': 3,
+      'cf-zarna': { done: 3, targetOverride: 4 },
+      'cf-mittal': 3,
+    },
+  },
+  // 2026-12-12: 2nd Saturday
+  // 2026-12-13: Sunday
+  {
+    dateKey: '2026-12-14',
+    cells: {
+      'cf-brijal': 'L',
+      'cf-darshana': 3,
+      'cf-jashmeena': 3,
+      'cf-jeel': 0,
+      'cf-jignesh': 1,
+      'cf-prachi': 3,
+      'cf-shiv': 1,
+      'cf-zarna': { done: 4, targetOverride: 4 },
+      'cf-mittal': 6,
+    },
+  },
+  {
+    dateKey: '2026-12-15',
+    cells: {
+      'cf-brijal': 'L',
+      'cf-darshana': 8,
+      'cf-jashmeena': 2,
+      'cf-jeel': 3,
+      'cf-jignesh': 4,
+      'cf-prachi': 3,
+      'cf-shiv': 3,
+      'cf-zarna': { done: 2, targetOverride: 4 },
+      'cf-mittal': 2,
+    },
+  },
+  {
+    dateKey: '2026-12-16',
+    cells: {
+      'cf-brijal': 3,
+      'cf-darshana': 3,
+      'cf-jashmeena': 3,
+      'cf-jeel': 2,
+      'cf-jignesh': 3,
+      'cf-prachi': 2,
+      'cf-shiv': 1,
+      'cf-zarna': { done: 1, dayMode: 'full', targetOverride: 6 },
+      'cf-mittal': 1,
+    },
+  },
+  {
+    dateKey: '2026-12-17',
+    cells: {
+      'cf-brijal': 3,
+      'cf-darshana': 1,
+      'cf-jashmeena': 2,
+      'cf-jeel': 3,
+      'cf-jignesh': 2,
+      'cf-prachi': 3,
+      'cf-shiv': 'L',
+      'cf-zarna': { done: 2, dayMode: 'half', targetOverride: 3 },
+      'cf-mittal': 6,
+    },
+  },
+  {
+    dateKey: '2026-12-18',
+    cells: {
+      'cf-brijal': 3,
+      'cf-darshana': 2,
+      'cf-jashmeena': 2,
+      'cf-jeel': 2,
+      'cf-jignesh': 2,
+      'cf-prachi': 'L',
+      'cf-shiv': null,
+      'cf-zarna': { done: 0, targetOverride: 4 },
+      'cf-mittal': 6,
+    },
+  },
+  {
+    dateKey: '2026-12-19',
+    cells: {
+      'cf-brijal': 2,
+      'cf-darshana': 2,
+      'cf-jashmeena': 2,
+      'cf-jeel': 3,
+      'cf-jignesh': 1,
+      'cf-prachi': 5,
+      'cf-shiv': null,
+      'cf-zarna': { done: 1, targetOverride: 4 },
+      'cf-mittal': 2,
+    },
+  },
+  // 2026-12-20: Sunday
+  {
+    dateKey: '2026-12-21',
+    cells: {
+      'cf-brijal': 6,
+      'cf-darshana': 5,
+      'cf-jashmeena': 0,
+      'cf-jeel': 2,
+      'cf-jignesh': 2,
+      'cf-prachi': 6,
+      'cf-shiv': 1,
+      'cf-zarna': { done: 1, targetOverride: 4 },
+      'cf-mittal': 'L',
+    },
+  },
+  {
+    dateKey: '2026-12-22',
+    cells: {
+      'cf-brijal': 4,
+      'cf-darshana': 4,
+      'cf-jashmeena': 3,
+      'cf-jeel': 4,
+      'cf-jignesh': 0,
+      'cf-prachi': 5,
+      'cf-shiv': 2,
+      'cf-zarna': { done: 1, targetOverride: 4 },
+      'cf-mittal': 1,
+    },
+  },
+];
+
+export interface CarryForwardConfigLite {
+  fullDayTarget: number;
+  halfDayTarget: number;
+  leaveTarget: number;
+  trackingStartDate: string;
+}
+
+export const DEFAULT_CARRY_FORWARD_CONFIG: CarryForwardConfigLite = {
+  fullDayTarget: VALIDATION_LIMITS.DEFAULT_CF_FULL_DAY_TARGET,
+  halfDayTarget: VALIDATION_LIMITS.DEFAULT_CF_HALF_DAY_TARGET,
+  leaveTarget: VALIDATION_LIMITS.DEFAULT_CF_LEAVE_TARGET,
+  trackingStartDate: VALIDATION_LIMITS.DEFAULT_CF_TRACKING_START,
+};
+
+export function normalizeNameKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export function toLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseDateKeyLocal(dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0);
+}
+
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+export function formatShortSheetDate(dateKey: string): string {
+  const [yStr, mStr, dStr] = dateKey.split('-');
+  const y = Number(yStr) % 100;
+  const m = Math.max(1, Math.min(12, Number(mStr) || 1));
+  const d = Number(dStr) || 1;
+  return `${d}-${SHORT_MONTHS[m - 1]}-${String(y).padStart(2, '0')}`;
+}
+
+export function formatReadableDate(dateKey: string): string {
+  const date = parseDateKeyLocal(dateKey);
+  return date.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function getHolidayInfo(dateKey: string): {
+  isHoliday: boolean;
+  label: 'Sunday' | 'Saturday' | null;
+} {
+  const date = parseDateKeyLocal(dateKey);
+  if (!isStreakHoliday(date)) {
+    return { isHoliday: false, label: null };
+  }
+  return {
+    isHoliday: true,
+    label: date.getDay() === 0 ? 'Sunday' : 'Saturday',
+  };
+}
+
+export function eachDateKeyInRange(startKey: string, endKey: string): string[] {
+  const result: string[] = [];
+  if (startKey > endKey) return result;
+  const cursor = parseDateKeyLocal(startKey);
+  const end = parseDateKeyLocal(endKey);
+  while (cursor.getTime() <= end.getTime()) {
+    result.push(toLocalDateKey(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return result;
+}
+
+export function findMatchingAccountIdForColumn(params: {
+  matchKey: string;
+  displayName: string;
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+}): string {
+  const key = normalizeNameKey(params.matchKey || params.displayName);
+  if (!key) return '';
+
+  for (const profile of params.workspaceProfiles) {
+    const pNorm = normalizeNameKey(profile.name);
+    const firstWord = pNorm.split(' ')[0] || '';
+    if (pNorm === key || firstWord === key) {
+      return profile.accountId;
+    }
+  }
+
+  for (const member of params.boardMembers) {
+    const accountId =
+      member.linkedAccountId ||
+      (member.id.startsWith('member-acct-') ? member.id.slice('member-'.length) : '');
+    if (!accountId) continue;
+    const mNorm = normalizeNameKey(member.name);
+    const firstWord = mNorm.split(' ')[0] || '';
+    if (mNorm === key || firstWord === key) {
+      return accountId;
+    }
+  }
+
+  return '';
+}
+
+export interface VisibleCarryForwardColumn {
+  column: CarryForwardMember;
+  resolvedAccountId: string;
+  isAccountJoined: boolean;
+}
+
+/**
+ * Admins see all columns (including unjoined preloaded recruiters).
+ * Non-admins see only columns linked to an active account.
+ */
+export function resolveVisibleCarryForwardMembers(params: {
+  members: CarryForwardMember[];
+  workspaceProfiles: WorkspaceProfile[];
+  boardMembers: BoardMember[];
+  isAdmin: boolean;
+}): VisibleCarryForwardColumn[] {
+  const sorted = [...params.members].sort((a, b) => {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.displayName.localeCompare(b.displayName);
+  });
+
+  const resolved: VisibleCarryForwardColumn[] = sorted.map((col) => {
+    const directAccountId = col.linkedAccountId || '';
+    const matchedAccountId =
+      directAccountId ||
+      findMatchingAccountIdForColumn({
+        matchKey: col.matchKey,
+        displayName: col.displayName,
+        workspaceProfiles: params.workspaceProfiles,
+        boardMembers: params.boardMembers,
+      });
+    return {
+      column: col,
+      resolvedAccountId: matchedAccountId,
+      isAccountJoined: Boolean(matchedAccountId),
+    };
+  });
+
+  if (params.isAdmin) return resolved;
+  return resolved.filter((item) => item.isAccountJoined);
+}
+
+export function findMatchingTempHalfDayRange(
+  ranges: TempHalfDayRange[] | undefined,
+  dateKey: string
+): TempHalfDayRange | null {
+  if (!Array.isArray(ranges) || ranges.length === 0) return null;
+  for (const r of ranges) {
+    if (r.startDate && r.endDate && dateKey >= r.startDate && dateKey <= r.endDate) {
+      return r;
+    }
+  }
+  return null;
+}
+
+export type ResolvedScheduleKind =
+  | 'holiday'
+  | 'leave'
+  | 'temp_half'
+  | 'perm_half'
+  | 'full'
+  | 'custom';
+
+export interface ResolvedDayTarget {
+  kind: ResolvedScheduleKind;
+  target: number;
+  isTempHalfDay: boolean;
+  isHalfDay: boolean;
+  label: string;
+}
+
+export function resolveConfig(
+  settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null
+): CarryForwardConfigLite {
+  return {
+    fullDayTarget:
+      typeof settings?.fullDayTarget === 'number' && settings.fullDayTarget >= 0
+        ? settings.fullDayTarget
+        : DEFAULT_CARRY_FORWARD_CONFIG.fullDayTarget,
+    halfDayTarget:
+      typeof settings?.halfDayTarget === 'number' && settings.halfDayTarget >= 0
+        ? settings.halfDayTarget
+        : DEFAULT_CARRY_FORWARD_CONFIG.halfDayTarget,
+    leaveTarget:
+      typeof settings?.leaveTarget === 'number' && settings.leaveTarget >= 0
+        ? settings.leaveTarget
+        : DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget,
+    trackingStartDate:
+      settings?.trackingStartDate || DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
+  };
+}
+
+/**
+ * Layered schedule precedence:
+ * 1. Holiday (Sunday / 2nd & 4th Saturday) -> 0
+ * 2. Entry Leave -> targetOverride >= 0 ? targetOverride : leaveTarget (default 0)
+ * 3. Entry explicit targetOverride >= 0 -> custom / half / full override
+ * 4. Entry dayMode ('half' -> halfDayTarget, 'full' -> fullDayTarget)
+ * 5. Temp Half-Day range covering dateKey -> halfDayTarget
+ * 6. Member customDailyTarget >= 0
+ * 7. Member permanent scheduleMode ('half' -> halfDayTarget, 'full' -> fullDayTarget)
+ */
+export function resolveDayTarget(params: {
+  dateKey: string;
+  member: CarryForwardMember;
+  entry: CarryForwardEntry | null;
+  config: CarryForwardConfigLite;
+  isHoliday?: boolean;
+}): ResolvedDayTarget {
+  const holiday = params.isHoliday ?? getHolidayInfo(params.dateKey).isHoliday;
+  if (holiday) {
+    return {
+      kind: 'holiday',
+      target: 0,
+      isTempHalfDay: false,
+      isHalfDay: false,
+      label: 'Holiday',
+    };
+  }
+
+  const { entry, member, config } = params;
+
+  if (entry?.status === 'leave') {
+    const target = entry.targetOverride >= 0 ? entry.targetOverride : config.leaveTarget;
+    return {
+      kind: 'leave',
+      target,
+      isTempHalfDay: false,
+      isHalfDay: false,
+      label: 'Leave',
+    };
+  }
+
+  if (entry && entry.targetOverride >= 0) {
+    if (entry.dayMode === 'half') {
+      return {
+        kind: 'temp_half',
+        target: entry.targetOverride,
+        isTempHalfDay: true,
+        isHalfDay: true,
+        label: 'Half Day',
+      };
+    }
+    if (entry.dayMode === 'full') {
+      return {
+        kind: 'full',
+        target: entry.targetOverride,
+        isTempHalfDay: false,
+        isHalfDay: false,
+        label: 'Full Day',
+      };
+    }
+    return {
+      kind: 'custom',
+      target: entry.targetOverride,
+      isTempHalfDay: false,
+      isHalfDay: false,
+      label: `Target ${entry.targetOverride}`,
+    };
+  }
+
+  if (entry?.dayMode === 'half') {
+    return {
+      kind: 'temp_half',
+      target: config.halfDayTarget,
+      isTempHalfDay: true,
+      isHalfDay: true,
+      label: 'Half Day',
+    };
+  }
+
+  if (entry?.dayMode === 'full') {
+    return {
+      kind: 'full',
+      target: config.fullDayTarget,
+      isTempHalfDay: false,
+      isHalfDay: false,
+      label: 'Full Day',
+    };
+  }
+
+  const activeRange = findMatchingTempHalfDayRange(member.tempHalfDayRanges, params.dateKey);
+  if (activeRange) {
+    return {
+      kind: 'temp_half',
+      target: config.halfDayTarget,
+      isTempHalfDay: true,
+      isHalfDay: true,
+      label: activeRange.note ? `Temp HD · ${activeRange.note}` : 'Temp Half Day',
+    };
+  }
+
+  if (typeof member.customDailyTarget === 'number' && member.customDailyTarget >= 0) {
+    return {
+      kind: 'custom',
+      target: member.customDailyTarget,
+      isTempHalfDay: false,
+      isHalfDay: member.customDailyTarget === config.halfDayTarget,
+      label: `Custom ${member.customDailyTarget}`,
+    };
+  }
+
+  if (member.scheduleMode === 'half') {
+    return {
+      kind: 'perm_half',
+      target: config.halfDayTarget,
+      isTempHalfDay: false,
+      isHalfDay: true,
+      label: 'Half Day',
+    };
+  }
+
+  return {
+    kind: 'full',
+    target: config.fullDayTarget,
+    isTempHalfDay: false,
+    isHalfDay: false,
+    label: 'Full Day',
+  };
+}
+
+export interface ComputedSheetCell {
+  columnId: string;
+  dateKey: string;
+  entry: CarryForwardEntry | null;
+  status: 'logged' | 'leave' | 'pending' | 'missed' | 'holiday' | 'untracked' | 'future';
+  schedule: ResolvedDayTarget;
+  doneDisplay: string;
+  carryForwardDisplay: string;
+  doneValue: number | null;
+  effectiveTarget: number;
+  dailyShortfall: number | null;
+  highlighted: boolean;
+}
+
+export interface ComputedSheetRow {
+  dateKey: string;
+  dateLabel: string;
+  isHoliday: boolean;
+  holidayLabel: 'Sunday' | 'Saturday' | null;
+  cellsByColumnId: Record<string, ComputedSheetCell>;
+}
+
+export interface MemberPeriodSummary {
+  columnId: string;
+  totalDone: number;
+  totalShortfall: number;
+  totalTarget: number;
+  leaveDays: number;
+  loggedDays: number;
+  halfDays: number;
+  missedDays: number;
+}
+
+export interface CarryForwardComputation {
+  rows: ComputedSheetRow[];
+  summariesByColumnId: Record<string, MemberPeriodSummary>;
+}
+
+/**
+ * Daily shortfall Carry Forward computation matching the user's Excel sheet:
+ * Each working day's carry forward = max(0, effectiveTarget - doneCount).
+ */
+export function computeCarryForwardSheet(params: {
+  year: number;
+  monthFilter: number | 'all';
+  columns: CarryForwardMember[];
+  entries: CarryForwardEntry[];
+  settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  todayDateKey?: string;
+}): CarryForwardComputation {
+  const todayKey = params.todayDateKey || toLocalDateKey(new Date());
+  const config = resolveConfig(params.settings);
+
+  const entryMap = new Map<string, CarryForwardEntry>();
+  for (const e of params.entries) {
+    entryMap.set(`${e.dateKey}__${e.columnId}`, e);
+  }
+
+  const summaries: Record<string, MemberPeriodSummary> = {};
+  for (const col of params.columns) {
+    summaries[col.columnId] = {
+      columnId: col.columnId,
+      totalDone: 0,
+      totalShortfall: 0,
+      totalTarget: 0,
+      leaveDays: 0,
+      loggedDays: 0,
+      halfDays: 0,
+      missedDays: 0,
+    };
+  }
+
+  const rangeStart =
+    params.monthFilter === 'all'
+      ? `${params.year}-01-01`
+      : `${params.year}-${String(params.monthFilter).padStart(2, '0')}-01`;
+
+  const rangeEndDate =
+    params.monthFilter === 'all'
+      ? new Date(params.year, 11, 31)
+      : new Date(params.year, params.monthFilter, 0);
+  const rangeEnd = toLocalDateKey(rangeEndDate);
+
+  const rows: ComputedSheetRow[] = [];
+
+  for (const dateKey of eachDateKeyInRange(rangeStart, rangeEnd)) {
+    const { isHoliday, label: holidayLabel } = getHolidayInfo(dateKey);
+    const cellsByColumnId: Record<string, ComputedSheetCell> = {};
+
+    for (const col of params.columns) {
+      const colStart = col.trackingStartDate || config.trackingStartDate;
+      const entry = entryMap.get(`${dateKey}__${col.columnId}`) || null;
+      const schedule = resolveDayTarget({
+        dateKey,
+        member: col,
+        entry,
+        config,
+        isHoliday,
+      });
+
+      let cell: ComputedSheetCell;
+
+      if (isHoliday) {
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry,
+          status: 'holiday',
+          schedule,
+          doneDisplay: holidayLabel || 'Holiday',
+          carryForwardDisplay: '',
+          doneValue: null,
+          effectiveTarget: 0,
+          dailyShortfall: 0,
+          highlighted: false,
+        };
+      } else if (dateKey < colStart && !entry) {
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry: null,
+          status: 'untracked',
+          schedule,
+          doneDisplay: '—',
+          carryForwardDisplay: '—',
+          doneValue: null,
+          effectiveTarget: 0,
+          dailyShortfall: null,
+          highlighted: false,
+        };
+      } else if (entry?.status === 'leave') {
+        const leaveShortfall = Math.max(0, schedule.target);
+        summaries[col.columnId].leaveDays += 1;
+        summaries[col.columnId].totalTarget += schedule.target;
+        summaries[col.columnId].totalShortfall += leaveShortfall;
+
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry,
+          status: 'leave',
+          schedule,
+          doneDisplay: 'L',
+          carryForwardDisplay: schedule.target > 0 ? String(schedule.target) : 'L',
+          doneValue: null,
+          effectiveTarget: schedule.target,
+          dailyShortfall: leaveShortfall,
+          highlighted: Boolean(entry.highlighted),
+        };
+      } else if (entry?.status === 'logged') {
+        const done = Math.max(0, entry.doneCount);
+        const shortfall = Math.max(0, schedule.target - done);
+        summaries[col.columnId].loggedDays += 1;
+        summaries[col.columnId].totalDone += done;
+        summaries[col.columnId].totalTarget += schedule.target;
+        summaries[col.columnId].totalShortfall += shortfall;
+        if (schedule.isHalfDay) {
+          summaries[col.columnId].halfDays += 1;
+        }
+
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry,
+          status: 'logged',
+          schedule,
+          doneDisplay: String(done),
+          carryForwardDisplay: String(shortfall),
+          doneValue: done,
+          effectiveTarget: schedule.target,
+          dailyShortfall: shortfall,
+          highlighted: Boolean(entry.highlighted || schedule.isTempHalfDay),
+        };
+      } else if (dateKey > todayKey) {
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry: null,
+          status: 'future',
+          schedule,
+          doneDisplay: '',
+          carryForwardDisplay: '',
+          doneValue: null,
+          effectiveTarget: schedule.target,
+          dailyShortfall: null,
+          highlighted: schedule.isTempHalfDay,
+        };
+      } else if (dateKey === todayKey) {
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry: null,
+          status: 'pending',
+          schedule,
+          doneDisplay: '',
+          carryForwardDisplay: '',
+          doneValue: null,
+          effectiveTarget: schedule.target,
+          dailyShortfall: null,
+          highlighted: schedule.isTempHalfDay,
+        };
+      } else {
+        // Past working day with no entry (like Shiv Dec 18 & Dec 19 in screenshot)
+        summaries[col.columnId].missedDays += 1;
+        cell = {
+          columnId: col.columnId,
+          dateKey,
+          entry: null,
+          status: 'missed',
+          schedule,
+          doneDisplay: '',
+          carryForwardDisplay: '',
+          doneValue: null,
+          effectiveTarget: schedule.target,
+          dailyShortfall: null,
+          highlighted: schedule.isTempHalfDay,
+        };
+      }
+
+      cellsByColumnId[col.columnId] = cell;
+    }
+
+    rows.push({
+      dateKey,
+      dateLabel: formatShortSheetDate(dateKey),
+      isHoliday,
+      holidayLabel,
+      cellsByColumnId,
+    });
+  }
+
+  return { rows, summariesByColumnId: summaries };
+}
+
+export interface LiveTodayRecruiterRow {
+  columnId: string;
+  displayName: string;
+  resolvedAccountId: string;
+  isAccountJoined: boolean;
+  status: 'logged' | 'leave' | 'pending' | 'holiday' | 'untracked';
+  schedule: ResolvedDayTarget;
+  doneCount: number;
+  effectiveTarget: number;
+  remaining: number;
+  isMet: boolean;
+  highlighted: boolean;
+  source: CarryForwardEntrySource | null;
+  note: string;
+}
+
+export interface LiveTodaySummary {
+  dateKey: string;
+  dateLabel: string;
+  isHoliday: boolean;
+  holidayLabel: 'Sunday' | 'Saturday' | null;
+  teamActual: number;
+  teamTarget: number;
+  remaining: number;
+  completionPct: number;
+  counts: {
+    total: number;
+    fullDay: number;
+    halfDay: number;
+    leave: number;
+    logged: number;
+    pending: number;
+    met: number;
+  };
+  rows: LiveTodayRecruiterRow[];
+}
+
+/**
+ * Always evaluates today's actual date independently of the sheet's Year/Month filter.
+ * Uses existing in-memory live subscriptions — zero extra Firestore reads.
+ */
+export function computeLiveTodaySummary(params: {
+  todayDateKey?: string;
+  visibleColumns: VisibleCarryForwardColumn[];
+  entries: CarryForwardEntry[];
+  settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+}): LiveTodaySummary {
+  const dateKey = params.todayDateKey || toLocalDateKey(new Date());
+  const config = resolveConfig(params.settings);
+  const { isHoliday, label: holidayLabel } = getHolidayInfo(dateKey);
+
+  const todayEntryByCol = new Map<string, CarryForwardEntry>();
+  for (const e of params.entries) {
+    if (e.dateKey === dateKey) {
+      todayEntryByCol.set(e.columnId, e);
+    }
+  }
+
+  let teamActual = 0;
+  let teamTarget = 0;
+  let fullDay = 0;
+  let halfDay = 0;
+  let leave = 0;
+  let logged = 0;
+  let pending = 0;
+  let met = 0;
+
+  const rows: LiveTodayRecruiterRow[] = params.visibleColumns.map((item) => {
+    const col = item.column;
+    const entry = todayEntryByCol.get(col.columnId) || null;
+    const colStart = col.trackingStartDate || config.trackingStartDate;
+    const schedule = resolveDayTarget({
+      dateKey,
+      member: col,
+      entry,
+      config,
+      isHoliday,
+    });
+
+    if (isHoliday) {
+      return {
+        columnId: col.columnId,
+        displayName: col.displayName,
+        resolvedAccountId: item.resolvedAccountId,
+        isAccountJoined: item.isAccountJoined,
+        status: 'holiday',
+        schedule,
+        doneCount: 0,
+        effectiveTarget: 0,
+        remaining: 0,
+        isMet: true,
+        highlighted: false,
+        source: null,
+        note: '',
+      };
+    }
+
+    if (dateKey < colStart && !entry) {
+      return {
+        columnId: col.columnId,
+        displayName: col.displayName,
+        resolvedAccountId: item.resolvedAccountId,
+        isAccountJoined: item.isAccountJoined,
+        status: 'untracked',
+        schedule,
+        doneCount: 0,
+        effectiveTarget: 0,
+        remaining: 0,
+        isMet: true,
+        highlighted: false,
+        source: null,
+        note: '',
+      };
+    }
+
+    if (entry?.status === 'leave') {
+      leave += 1;
+      teamTarget += schedule.target;
+      return {
+        columnId: col.columnId,
+        displayName: col.displayName,
+        resolvedAccountId: item.resolvedAccountId,
+        isAccountJoined: item.isAccountJoined,
+        status: 'leave',
+        schedule,
+        doneCount: 0,
+        effectiveTarget: schedule.target,
+        remaining: Math.max(0, schedule.target),
+        isMet: schedule.target === 0,
+        highlighted: Boolean(entry.highlighted),
+        source: entry.source,
+        note: entry.note,
+      };
+    }
+
+    if (schedule.isHalfDay) {
+      halfDay += 1;
+    } else {
+      fullDay += 1;
+    }
+
+    const doneCount = entry?.status === 'logged' ? Math.max(0, entry.doneCount) : 0;
+    const remaining = Math.max(0, schedule.target - doneCount);
+    const isMet = doneCount >= schedule.target && schedule.target > 0;
+
+    teamActual += doneCount;
+    teamTarget += schedule.target;
+
+    if (entry?.status === 'logged') {
+      logged += 1;
+      if (isMet || schedule.target === 0) met += 1;
+    } else {
+      pending += 1;
+    }
+
+    return {
+      columnId: col.columnId,
+      displayName: col.displayName,
+      resolvedAccountId: item.resolvedAccountId,
+      isAccountJoined: item.isAccountJoined,
+      status: entry?.status === 'logged' ? 'logged' : 'pending',
+      schedule,
+      doneCount,
+      effectiveTarget: schedule.target,
+      remaining,
+      isMet,
+      highlighted: Boolean(entry?.highlighted || schedule.isTempHalfDay),
+      source: entry?.source || null,
+      note: entry?.note || '',
+    };
+  });
+
+  const remaining = Math.max(0, teamTarget - teamActual);
+  const completionPct =
+    teamTarget > 0 ? Math.min(100, Math.round((teamActual / teamTarget) * 100)) : 0;
+
+  return {
+    dateKey,
+    dateLabel: formatReadableDate(dateKey),
+    isHoliday,
+    holidayLabel,
+    teamActual,
+    teamTarget,
+    remaining,
+    completionPct,
+    counts: {
+      total: params.visibleColumns.length,
+      fullDay,
+      halfDay,
+      leave,
+      logged,
+      pending,
+      met,
+    },
+    rows,
+  };
+}
+
+export interface MissedWorkingDay {
+  dateKey: string;
+  dateLabel: string;
+  defaultTarget: number;
+  isTempHalfDay: boolean;
+  defaultMode: 'full' | 'half';
+}
+
+/**
+ * Detects blank past working days (excluding Sundays & 2nd/4th Saturdays)
+ * strictly before todayDateKey for a returning recruiter's own column.
+ */
+export function detectMissedWorkingDays(params: {
+  member: CarryForwardMember;
+  entries: CarryForwardEntry[];
+  settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  todayDateKey?: string;
+  maxDays?: number;
+}): MissedWorkingDay[] {
+  const todayKey = params.todayDateKey || toLocalDateKey(new Date());
+  const config = resolveConfig(params.settings);
+  const startKey =
+    params.member.trackingStartDate && params.member.trackingStartDate > config.trackingStartDate
+      ? params.member.trackingStartDate
+      : config.trackingStartDate;
+
+  const yesterdayDate = parseDateKeyLocal(todayKey);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterdayKey = toLocalDateKey(yesterdayDate);
+
+  if (startKey > yesterdayKey) return [];
+
+  const loggedDates = new Set(
+    params.entries
+      .filter((e) => e.columnId === params.member.columnId)
+      .map((e) => e.dateKey)
+  );
+
+  const missed: MissedWorkingDay[] = [];
+  for (const dateKey of eachDateKeyInRange(startKey, yesterdayKey)) {
+    const { isHoliday } = getHolidayInfo(dateKey);
+    if (isHoliday) continue;
+    if (loggedDates.has(dateKey)) continue;
+
+    const schedule = resolveDayTarget({
+      dateKey,
+      member: params.member,
+      entry: null,
+      config,
+      isHoliday: false,
+    });
+
+    missed.push({
+      dateKey,
+      dateLabel: formatReadableDate(dateKey),
+      defaultTarget: schedule.target,
+      isTempHalfDay: schedule.isTempHalfDay,
+      defaultMode: schedule.isHalfDay ? 'half' : 'full',
+    });
+  }
+
+  const max = params.maxDays ?? 14;
+  if (missed.length > max) {
+    return missed.slice(missed.length - max);
+  }
+  return missed;
+}
+
+function escapeCsvCell(raw: string): string {
+  const needsFormulaGuard = /^[=+\-@\t\r]/.test(raw);
+  const safe = needsFormulaGuard ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function buildCarryForwardCsv(params: {
+  columns: CarryForwardMember[];
+  rows: ComputedSheetRow[];
+}): string {
+  const header: string[] = ['Date'];
+  for (const col of params.columns) {
+    header.push(col.displayName);
+    header.push(`Carry forward ${col.displayName}`);
+  }
+
+  const lines: string[] = [header.map(escapeCsvCell).join(',')];
+
+  for (const row of params.rows) {
+    if (row.isHoliday) {
+      const cells = [row.dateLabel, row.holidayLabel || 'Holiday'];
+      while (cells.length < header.length) cells.push('');
+      lines.push(cells.map(escapeCsvCell).join(','));
+      continue;
+    }
+
+    const cells: string[] = [row.dateLabel];
+    for (const col of params.columns) {
+      const cell = row.cellsByColumnId[col.columnId];
+      cells.push(cell?.doneDisplay ?? '');
+      cells.push(cell?.carryForwardDisplay ?? '');
+    }
+    lines.push(cells.map(escapeCsvCell).join(','));
+  }
+
+  return lines.join('\n');
+}

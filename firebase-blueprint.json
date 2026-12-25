@@ -417,6 +417,276 @@
         }
       },
       "required": ["requestId", "accountId", "requesterName", "note", "status", "resolvedByAccountId", "isShared", "createdAt", "updatedAt"]
+    },
+    "CarryForwardSettings": {
+      "title": "CarryForwardSettings",
+      "description": "Board-wide target rules and preload flag for the Yearly CV Tracker & Carry Forward sheet.",
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullDayTarget": {
+          "type": "number",
+          "description": "Default CV target for a full working day (0 to 1000, defaults to 6)."
+        },
+        "halfDayTarget": {
+          "type": "number",
+          "description": "Default CV target for a permanent or temporary half day (0 to 1000, defaults to 3)."
+        },
+        "leaveTarget": {
+          "type": "number",
+          "description": "Default CV target for a Leave (L) day (0 to 1000, defaults to 0)."
+        },
+        "trackingStartDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "seededDec2026": {
+          "type": "boolean"
+        },
+        "updatedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["boardId", "fullDayTarget", "halfDayTarget", "leaveTarget", "trackingStartDate", "seededDec2026", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
+    },
+    "CarryForwardMember": {
+      "title": "CarryForwardMember",
+      "description": "A recruiter column on the Carry Forward sheet with schedule mode and temporary half-day date ranges.",
+      "type": "object",
+      "properties": {
+        "columnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "matchKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "linkedAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "trackingStartDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "scheduleMode": {
+          "type": "string",
+          "enum": ["full", "half"]
+        },
+        "customDailyTarget": {
+          "type": "number",
+          "description": "Optional per-recruiter daily target override (-1 when using scheduleMode default)."
+        },
+        "tempHalfDayRanges": {
+          "type": "array",
+          "description": "Bounded list (max 30) of temporary half-day {startDate, endDate, note} ranges."
+        },
+        "updatedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["columnId", "boardId", "displayName", "matchKey", "linkedAccountId", "sortOrder", "trackingStartDate", "scheduleMode", "customDailyTarget", "tempHalfDayRanges", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
+    },
+    "CarryForwardEntry": {
+      "title": "CarryForwardEntry",
+      "description": "A single day's CV entry or Leave record for a recruiter column on the Carry Forward sheet.",
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "columnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["logged", "leave"]
+        },
+        "dayMode": {
+          "type": "string",
+          "enum": ["auto", "full", "half"]
+        },
+        "doneCount": {
+          "type": "number"
+        },
+        "targetOverride": {
+          "type": "number"
+        },
+        "highlighted": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "checkin", "seed", "admin"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "updatedByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["entryId", "boardId", "dateKey", "columnId", "status", "dayMode", "doneCount", "targetOverride", "highlighted", "source", "note", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
+    },
+    "CarryForwardAlert": {
+      "title": "CarryForwardAlert",
+      "description": "Admin notification created when a recruiter self-reports Leave or catch-up CVs via the return-from-leave check-in.",
+      "type": "object",
+      "properties": {
+        "alertId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "columnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "reportedStatus": {
+          "type": "string",
+          "enum": ["leave", "half", "full"]
+        },
+        "doneCount": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unread", "read"]
+        },
+        "createdByAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["alertId", "boardId", "columnId", "memberName", "dateKey", "reportedStatus", "doneCount", "note", "status", "createdByAccountId", "isShared", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -447,6 +717,22 @@
     "/boards/{boardId}/entries/{entryId}": {
       "schema": { "$ref": "#/entities/ScoreEntry" },
       "description": "Real-time score log entries for a board."
+    },
+    "/boards/{boardId}/carryForwardSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/CarryForwardSettings" },
+      "description": "Admin-managed target rules (6/3/0) and December 2026 preload sentinel."
+    },
+    "/boards/{boardId}/carryForwardMembers/{columnId}": {
+      "schema": { "$ref": "#/entities/CarryForwardMember" },
+      "description": "Recruiter columns with permanent and temporary half-day schedules."
+    },
+    "/boards/{boardId}/carryForwardEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CarryForwardEntry" },
+      "description": "Daily CV submissions, leave flags, and single-day overrides."
+    },
+    "/boards/{boardId}/carryForwardAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/CarryForwardAlert" },
+      "description": "Self-reported return-from-leave notifications for admins."
     }
   }
 }
