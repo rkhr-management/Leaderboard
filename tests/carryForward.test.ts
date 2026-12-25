@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Timestamp } from 'firebase/firestore';
 import type {
+  BoardMember,
   CarryForwardEntry,
   CarryForwardHoliday,
   CarryForwardMember,
@@ -9,12 +10,15 @@ import type {
 } from '../src/types';
 import {
   buildCarryForwardCsv,
+  buildWhatsAppDailySummary,
+  buildWhatsAppMissingDatesSummary,
   computeCarryForwardSheet,
   computeLiveTodaySummary,
   DEC_2026_SEED_COLUMNS,
   DEC_2026_SEED_ROWS,
   detectMissedWorkingDays,
   findMissingTeamMembersForCarryForward,
+  findOrphanedCarryForwardColumns,
   getMissingPastWorkingDatesSummary,
   resolveConfig,
   resolveVisibleCarryForwardMembers,
@@ -35,6 +39,28 @@ function makeMember(overrides: Partial<CarryForwardMember> & { columnId: string;
     customDailyTarget: overrides.customDailyTarget ?? -1,
     tempHalfDayRanges: overrides.tempHalfDayRanges ?? [],
     updatedByAccountId: 'acct-admin',
+    isShared: true,
+    createdAt: mockTs,
+    updatedAt: mockTs,
+  };
+}
+
+function makeBoardMember(overrides: {
+  id?: string;
+  name: string;
+  linkedAccountId?: string;
+  isAdmin?: boolean;
+}): BoardMember {
+  const aid = overrides.linkedAccountId ?? '';
+  return {
+    id: overrides.id ?? (aid ? `member-${aid}` : `member-${overrides.name.toLowerCase()}`),
+    boardId: 'team-main',
+    name: overrides.name,
+    role: 'Recruiter',
+    avatarColor: '#0F2942',
+    addedByAccountId: 'acct-admin',
+    linkedAccountId: aid,
+    isAdmin: overrides.isAdmin,
     isShared: true,
     createdAt: mockTs,
     updatedAt: mockTs,
@@ -255,38 +281,59 @@ test('detectMissedWorkingDays skips Sundays and 2nd/4th Saturdays and already lo
   );
 });
 
-test('resolveVisibleCarryForwardMembers blocks logged-out viewers and restricts teammates to their own column only', () => {
+test('resolveVisibleCarryForwardMembers blocks logged-out viewers, hides off-board/deleted accounts, keeps unjoined for admins, and restricts teammates to their own column', () => {
   const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
   const jeel = makeMember({ columnId: 'cf-jeel', displayName: 'Jeel', linkedAccountId: 'acct-j' });
   const unjoined = makeMember({ columnId: 'cf-darshana', displayName: 'Darshana', linkedAccountId: '' });
+  const removedGopal = makeMember({ columnId: 'cf-acct-gopal', displayName: 'gopal tiwari', linkedAccountId: 'acct-gopal' });
+  const deletedDemo = makeMember({ columnId: 'cf-acct-demo', displayName: 'rohan-demo', linkedAccountId: 'acct-demo' });
+
+  const activeBoardMembers = [
+    makeBoardMember({ name: 'Brijal Shah', linkedAccountId: 'acct-b' }),
+    makeBoardMember({ name: 'Jeel Bosamiya', linkedAccountId: 'acct-j' }),
+  ];
+
+  const allCols = [brijal, jeel, unjoined, removedGopal, deletedDemo];
 
   const loggedOutView = resolveVisibleCarryForwardMembers({
-    members: [brijal, jeel, unjoined],
+    members: allCols,
     workspaceProfiles: [],
-    boardMembers: [],
+    boardMembers: activeBoardMembers,
     isAdmin: false,
     currentAccountId: null,
   });
   assert.equal(loggedOutView.length, 0);
 
   const adminView = resolveVisibleCarryForwardMembers({
-    members: [brijal, jeel, unjoined],
+    members: allCols,
     workspaceProfiles: [],
-    boardMembers: [],
+    boardMembers: activeBoardMembers,
     isAdmin: true,
     currentAccountId: 'acct-admin',
   });
-  assert.equal(adminView.length, 3);
+  assert.deepEqual(
+    adminView.map((v) => v.column.columnId),
+    ['cf-brijal', 'cf-darshana', 'cf-jeel']
+  );
 
   const teammateView = resolveVisibleCarryForwardMembers({
-    members: [brijal, jeel, unjoined],
+    members: allCols,
     workspaceProfiles: [],
-    boardMembers: [],
+    boardMembers: activeBoardMembers,
     isAdmin: false,
     currentAccountId: 'acct-b',
   });
   assert.equal(teammateView.length, 1);
   assert.equal(teammateView[0].column.columnId, 'cf-brijal');
+
+  const removedTeammateView = resolveVisibleCarryForwardMembers({
+    members: allCols,
+    workspaceProfiles: [],
+    boardMembers: activeBoardMembers,
+    isAdmin: false,
+    currentAccountId: 'acct-gopal',
+  });
+  assert.equal(removedTeammateView.length, 0);
 });
 
 test('custom holidays zero out targets, show custom label, and skip missed-day check-in prompts', () => {
@@ -347,7 +394,7 @@ test('custom holidays zero out targets, show custom label, and skip missed-day c
   assert.deepEqual(gaps, ['2026-12-23', '2026-12-24']);
 });
 
-test('findMissingTeamMembersForCarryForward detects Gopal and skips admin accounts', () => {
+test('findMissingTeamMembersForCarryForward only scans active boardMembers, ignores off-board profiles, and skips admins', () => {
   const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
   const profiles: WorkspaceProfile[] = [
     {
@@ -361,7 +408,7 @@ test('findMissingTeamMembersForCarryForward detects Gopal and skips admin accoun
       updatedAt: mockTs,
     },
     {
-      accountId: 'acct-gopal',
+      accountId: 'acct-gopal-offboard',
       name: 'Gopal',
       department: 'Recruitment',
       hasPassword: true,
@@ -381,14 +428,37 @@ test('findMissingTeamMembersForCarryForward detects Gopal and skips admin accoun
       updatedAt: mockTs,
     },
   ];
+  const boardMembers = [
+    makeBoardMember({ name: 'Brijal', linkedAccountId: 'acct-b' }),
+    makeBoardMember({ name: 'New Hire', linkedAccountId: 'acct-new' }),
+    makeBoardMember({ name: 'HR Admin', linkedAccountId: 'acct-co-admin' }),
+  ];
   const missing = findMissingTeamMembersForCarryForward({
     cfMembers: [brijal],
     workspaceProfiles: profiles,
-    boardMembers: [],
+    boardMembers,
   });
   assert.deepEqual(
     missing.map((m) => m.displayName),
-    ['Gopal']
+    ['New Hire']
+  );
+});
+
+test('findOrphanedCarryForwardColumns flags only linked off-board/deleted columns and never unjoined preloaded teammates', () => {
+  const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
+  const unjoinedDarshana = makeMember({ columnId: 'cf-darshana', displayName: 'Darshana', linkedAccountId: '' });
+  const offBoardGopal = makeMember({ columnId: 'cf-acct-gopal', displayName: 'gopal tiwari', linkedAccountId: 'acct-gopal' });
+  const deletedDemo = makeMember({ columnId: 'cf-acct-demo', displayName: 'rohan-demo', linkedAccountId: 'acct-demo' });
+
+  const boardMembers = [makeBoardMember({ name: 'Brijal Shah', linkedAccountId: 'acct-b' })];
+
+  const orphaned = findOrphanedCarryForwardColumns({
+    cfMembers: [brijal, unjoinedDarshana, offBoardGopal, deletedDemo],
+    boardMembers,
+  });
+  assert.deepEqual(
+    orphaned.map((c) => c.columnId),
+    ['cf-acct-gopal', 'cf-acct-demo']
   );
 });
 
@@ -435,9 +505,60 @@ test('DEC_2026_SEED_ROWS covers all 9 teammates, 18 working rows, and exports cl
   assert.match(csv, /1-Dec-26,0,6/);
 });
 
-test('resolveConfig defaults leaveCheckInEnabled to true and respects saved boolean values', () => {
+test('resolveConfig defaults leaveCheckInEnabled to true, fixes legacy leaveTarget 6 to 0, and respects saved values', () => {
   assert.equal(resolveConfig(null).leaveCheckInEnabled, true);
   assert.equal(resolveConfig({}).leaveCheckInEnabled, true);
   assert.equal(resolveConfig({ leaveCheckInEnabled: false }).leaveCheckInEnabled, false);
   assert.equal(resolveConfig({ leaveCheckInEnabled: true }).leaveCheckInEnabled, true);
+
+  // Legacy doc carrying carryOverYearEnd with old default leaveTarget: 6 -> 0
+  const legacyResolved = resolveConfig({
+    fullDayTarget: 6,
+    leaveTarget: 6,
+    carryOverYearEnd: true,
+  });
+  assert.equal(legacyResolved.leaveTarget, 0);
+  assert.equal(legacyResolved.halfDayTarget, 3);
+
+  // Intentional non-legacy admin setting -> preserved
+  assert.equal(resolveConfig({ fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 6 }).leaveTarget, 6);
+  assert.equal(resolveConfig({ fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0 }).leaveTarget, 0);
+});
+
+test('buildWhatsAppDailySummary and buildWhatsAppMissingDatesSummary format crisp messages', () => {
+  const brijal = makeMember({ columnId: 'cf-brijal', displayName: 'Brijal', linkedAccountId: 'acct-b' });
+  const zarna = makeMember({ columnId: 'cf-zarna', displayName: 'Zarna', scheduleMode: 'half', linkedAccountId: 'acct-z' });
+  const jeel = makeMember({ columnId: 'cf-jeel', displayName: 'Jeel', linkedAccountId: 'acct-j' });
+  const shiv = makeMember({ columnId: 'cf-shiv', displayName: 'Shiv', linkedAccountId: 'acct-s' });
+
+  const visible = [brijal, zarna, jeel, shiv].map((c) => ({
+    column: c,
+    resolvedAccountId: c.linkedAccountId,
+    isAccountJoined: true,
+  }));
+
+  const live = computeLiveTodaySummary({
+    todayDateKey: '2026-12-22',
+    visibleColumns: visible,
+    entries: [
+      makeEntry({ dateKey: '2026-12-22', columnId: 'cf-brijal', doneCount: 6 }),
+      makeEntry({ dateKey: '2026-12-22', columnId: 'cf-zarna', doneCount: 2 }),
+      makeEntry({ dateKey: '2026-12-22', columnId: 'cf-jeel', status: 'leave' }),
+    ],
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' },
+  });
+
+  const dailyText = buildWhatsAppDailySummary(live);
+  assert.match(dailyText, /\*RK HR Daily CV Update/);
+  assert.match(dailyText, /\*8 \/ 15 CVs\*/);
+  assert.match(dailyText, /\*Pending update \(1\):\*/);
+  assert.match(dailyText, /- Shiv: 0\/6 CVs/);
+  assert.match(dailyText, /\*In progress \(1\):\*/);
+  assert.match(dailyText, /- Zarna: 2\/3 CVs \(1 left\)/);
+  assert.match(dailyText, /\*Target met \(1\):\* Brijal \(6\/6\)/);
+  assert.match(dailyText, /\*On Leave \(1\):\* Jeel/);
+
+  const missingText = buildWhatsAppMissingDatesSummary(['2026-12-23', '2026-12-24']);
+  assert.match(missingText, /23-Dec-26, 24-Dec-26/);
+  assert.equal(buildWhatsAppMissingDatesSummary([]), '');
 });

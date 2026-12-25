@@ -4,22 +4,27 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  Bell,
   BookOpen,
+  CalendarOff,
   CheckCircle2,
   Crown,
   Flame,
+  Lock,
   MessageSquare,
   Pencil,
   ShieldCheck,
   SlidersHorizontal,
   Star,
   Swords,
+  Table2,
   Trash2,
   TrendingUp,
   Trophy,
   Zap,
 } from 'lucide-react';
-import { BoardMember, BoardMetric, ScoreEntry } from '../types';
+import { BoardMember, BoardMetric, CarryForwardSettings, ScoreEntry } from '../types';
+import { resolveConfig } from '../utils/carryForward';
 import {
   BADGE_CATALOG,
   computeNextBadgeHints,
@@ -33,9 +38,10 @@ interface HowToUseViewProps {
   entries: ScoreEntry[];
   selectedMonth: string;
   dailyTarget: number;
+  cfSettings?: CarryForwardSettings | null;
   currentAccountId: string | null;
   isAdmin: boolean;
-  onNavigate: (tab: 'leaderboard' | 'badges' | 'activity' | 'manage') => void;
+  onNavigate: (tab: 'leaderboard' | 'sheet' | 'badges' | 'activity' | 'manage') => void;
   onRequireLogin?: (reason: string) => void;
 }
 
@@ -45,11 +51,13 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
   entries,
   selectedMonth,
   dailyTarget,
+  cfSettings = null,
   currentAccountId,
   isAdmin,
   onNavigate,
   onRequireLogin,
 }) => {
+  const cfConfig = useMemo(() => resolveConfig(cfSettings), [cfSettings]);
   const currentMember = useMemo(() => {
     if (!currentAccountId) return null;
     return (
@@ -294,6 +302,115 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
         </section>
       </div>
 
+      {/* Carry Forward (CV Tracker) Guide */}
+      <section
+        aria-label="How to use Carry Forward CV Tracker"
+        className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-[#0F2942] font-display flex items-center gap-2">
+              <Table2 className="w-4 h-4 text-[#0F2942] shrink-0" />
+              <span>Carry Forward (Daily CV Tracker)</span>
+            </h2>
+            <p className="text-xs text-slate-600 mt-1 max-w-2xl">
+              Track daily CVs against each recruiter&apos;s target and see the daily shortfall automatically:{' '}
+              <strong className="text-slate-900">Shortfall = max(0, Target − CVs Done)</strong>. It tracks each working day individually without compounding across days.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('sheet')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>Open Carry Forward</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Live Target & Privacy Summary */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <p className="text-[11px] text-slate-500">Full Day Target</p>
+            <p className="font-mono tabular-nums text-sm font-bold text-[#0F2942] mt-0.5">
+              {cfConfig.fullDayTarget} CVs
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <p className="text-[11px] text-slate-500">Half Day Target</p>
+            <p className="font-mono tabular-nums text-sm font-bold text-[#0F2942] mt-0.5">
+              {cfConfig.halfDayTarget} CVs
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <p className="text-[11px] text-slate-500">Leave Day Target</p>
+            <p className="font-mono tabular-nums text-sm font-bold text-[#0F2942] mt-0.5">
+              {cfConfig.leaveTarget} {cfConfig.leaveTarget === 0 ? '(L | L)' : 'CVs'}
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <p className="text-[11px] text-slate-500">Leave Check-In Popup</p>
+            <p
+              className={`font-mono tabular-nums text-sm font-bold mt-0.5 ${
+                cfConfig.leaveCheckInEnabled ? 'text-emerald-700' : 'text-slate-600'
+              }`}
+            >
+              {cfConfig.leaveCheckInEnabled ? 'ON (Default)' : 'OFF'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+          <div className="space-y-2">
+            <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-[#0F2942]" />
+              <span>For Recruiters (Privacy &amp; Daily Entry)</span>
+            </h3>
+            <ol className="space-y-2 text-xs text-slate-600 list-decimal list-inside leading-relaxed">
+              <li>
+                <strong className="text-slate-900">Sign in first</strong>: Carry Forward is hidden when logged out. Once signed in, recruiters see{' '}
+                <strong className="text-slate-900">only their own column</strong> (admins see everyone).
+              </li>
+              <li>
+                <strong className="text-slate-900">Automatic column setup</strong>: New signups automatically get their own full-day column starting from their signup date.
+              </li>
+              <li>
+                <strong className="text-slate-900">Log CVs or Leave</strong>: Tap any cell in your column to enter your CV count, mark <strong className="text-slate-900">Leave (L)</strong>, or switch a single day to Half Day or Full Day.
+              </li>
+              <li>
+                <strong className="text-slate-900">Blank past days</strong>: If you return with unlogged working days (and the popup is enabled), the{' '}
+                <strong className="text-slate-900">Welcome Back Check-In</strong> popup asks if you were on leave or lets you log your CVs—applying immediately and alerting admins.
+              </li>
+            </ol>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+              <span>For Admins (Schedules, Holidays &amp; Controls)</span>
+            </h3>
+            <ol className="space-y-2 text-xs text-slate-600 list-decimal list-inside leading-relaxed">
+              <li>
+                <strong className="text-slate-900">Live Today Pulse &amp; Alerts</strong>: See real-time CVs submitted today vs the team&apos;s effective target, plus{' '}
+                <Bell className="w-3 h-3 inline text-amber-600 mx-0.5" /> alerts when returning recruiters self-report leave.
+              </li>
+              <li>
+                <strong className="text-slate-900">Columns &amp; Schedules</strong>: Set anyone as permanent Full Day or Half Day, add temporary half-day date ranges, set custom targets, or click{' '}
+                <strong className="text-slate-900">Add Missing Team</strong> to sync existing teammates.
+              </li>
+              <li>
+                <strong className="text-slate-900">Holidays</strong>: Sundays and 2nd &amp; 4th Saturdays are automatic holidays. Use the{' '}
+                <CalendarOff className="w-3 h-3 inline text-amber-700 mx-0.5" /> <strong className="text-slate-900">Holidays</strong> button (or click any date cell) to mark custom holidays like Christmas—rows turn yellow, target drops to <strong className="text-slate-900">0</strong>, and leave prompts skip them.
+              </li>
+              <li>
+                <strong className="text-slate-900">Target Rules &amp; Optional Popup</strong>: Edit Full/Half/Leave targets and toggle the{' '}
+                <strong className="text-slate-900">Welcome Back Leave Check-In Popup</strong> ON or OFF anytime. The setting saves in Firebase until changed.
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
       {/* Every Feature & Tab Reference */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <h2 className="text-sm font-bold text-slate-900 font-display">
@@ -385,6 +502,16 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
 
           <div className="space-y-1">
             <p className="font-bold text-slate-900 flex items-center gap-1.5">
+              <Table2 className="w-3.5 h-3.5 text-[#0F2942]" />
+              <span>Carry Forward &amp; Insights</span>
+            </p>
+            <p className="text-slate-600 leading-relaxed">
+              Log daily CVs and leave privately in <strong className="text-slate-800">Carry Forward</strong>. Admins see team-wide CV pulse, shortfall charts, and leave alerts inside <strong className="text-slate-800">Insights</strong>.
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <p className="font-bold text-slate-900 flex items-center gap-1.5">
               {isAdmin ? (
                 <BarChart3 className="w-3.5 h-3.5 text-[#0F2942]" />
               ) : (
@@ -394,7 +521,7 @@ export const HowToUseView: React.FC<HowToUseViewProps> = ({
             </p>
             <p className="text-slate-600 leading-relaxed">
               {isAdmin
-                ? 'View team trend charts in Insights, edit scoring rules & daily targets in Score Rules, manage roster/admin access, and create separate boards for different desks.'
+                ? 'View team trend charts and Carry Forward analytics in Insights, edit scoring rules & daily targets in Score Rules, manage roster/admin access, and create separate boards for different desks.'
                 : 'Check active point values and teammates on the board. Share the board link with new joiners or create a separate board for another desk.'}
             </p>
           </div>

@@ -42,6 +42,7 @@ import {
   authenticateOrCreateAccount,
   changeAccountPassword,
   clearCarryForwardCell,
+  cleanupOrphanedCarryForwardColumns,
   createNewBoard,
   deleteAccountAndAllData,
   deleteBoard,
@@ -58,8 +59,10 @@ import {
   logScoreEntry,
   markAllCarryForwardAlertsRead,
   markCarryForwardAlertRead,
+  migrateLegacyCarryForwardSettings,
   removeWorkspaceAccount,
   sanitizeId,
+  saveCarryForwardDateBatch,
   saveStoredSession,
   seedDecember2026CarryForwardSheet,
   setAccountPassword,
@@ -115,6 +118,8 @@ import {
   detectMissedWorkingDays,
   findMatchingAccountIdForColumn,
   findMissingTeamMembersForCarryForward,
+  findOrphanedCarryForwardColumns,
+  getBoardMemberAccountId,
   resolveConfig,
 } from './utils/carryForward';
 import { getCurrentMonthKey, toMonthKey } from './utils/dateUtils';
@@ -172,6 +177,8 @@ function MainApp() {
   const cfSeedTriggeredRef = useRef<Set<string>>(new Set());
   const cfLinkAttemptedRef = useRef<Set<string>>(new Set());
   const cfMissingSyncAttemptedRef = useRef<Set<string>>(new Set());
+  const cfOrphanCleanupAttemptedRef = useRef<Set<string>>(new Set());
+  const cfLegacyMigrationRef = useRef<Set<string>>(new Set());
   const checkInSnoozedKeysRef = useRef<Set<string>>(new Set());
   const cfLoaded = cfSettingsLoaded && cfMembersLoaded && cfEntriesLoaded;
 
@@ -589,7 +596,7 @@ function MainApp() {
         const matched = findMatchingAccountIdForColumn({
           matchKey: c.matchKey,
           displayName: c.displayName,
-          workspaceProfiles,
+          workspaceProfiles: [],
           boardMembers: members,
         });
         return matched ? `${c.columnId}:${matched}` : '';
@@ -647,6 +654,62 @@ function MainApp() {
       // Non-fatal — admin can also click Sync Team Members manually
     });
   }, [activeTab, isAdmin, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, workspaceProfiles, members]);
+
+  // Remove orphaned Carry Forward columns for deleted accounts or users no longer on the leaderboard.
+  // Preserves unjoined preloaded teammates (linkedAccountId === '').
+  useEffect(() => {
+    if (
+      activeTab !== 'sheet' ||
+      !isAdmin ||
+      !session ||
+      boardInitializing ||
+      members.length === 0 ||
+      !cfLoaded ||
+      (boardId === DEFAULT_BOARD_ID && cfSettings?.seededDec2026 !== true)
+    ) {
+      return;
+    }
+    const orphaned = findOrphanedCarryForwardColumns({
+      cfMembers,
+      boardMembers: members,
+    });
+    if (orphaned.length === 0) return;
+    const signature = orphaned.map((c) => c.columnId).sort().join('|');
+    const guardKey = `${boardId}::${signature}`;
+    if (cfOrphanCleanupAttemptedRef.current.has(guardKey)) return;
+    cfOrphanCleanupAttemptedRef.current.add(guardKey);
+
+    cleanupOrphanedCarryForwardColumns({
+      boardId,
+      cfMembers,
+      boardMembers: members,
+    }).catch(() => {
+      // Non-fatal; never retry-loop
+    });
+  }, [activeTab, isAdmin, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, members]);
+
+  // One-time cleanup for legacy carryOverYearEnd settings doc (resets old leaveTarget: 6 to 0).
+  useEffect(() => {
+    if (
+      !isAdmin ||
+      !session ||
+      boardInitializing ||
+      !cfSettingsLoaded ||
+      !cfSettings ||
+      cfSettings.carryOverYearEnd === undefined
+    ) {
+      return;
+    }
+    if (cfLegacyMigrationRef.current.has(boardId)) return;
+    cfLegacyMigrationRef.current.add(boardId);
+
+    migrateLegacyCarryForwardSettings({
+      boardId,
+      adminAccountId: session.accountId,
+    }).catch(() => {
+      // Non-fatal; never retry-loop
+    });
+  }, [isAdmin, session, boardId, boardInitializing, cfSettingsLoaded, cfSettings]);
 
   const requireLogin = (reason: string, afterLogin?: () => void) => {
     setLoginPromptReason(reason);
@@ -916,7 +979,11 @@ function MainApp() {
   );
 
   const ownCfColumn = useMemo(() => {
-    if (!session || cfMembers.length === 0) return null;
+    if (!session || cfMembers.length === 0 || members.length === 0) return null;
+    const isOnBoard = members.some(
+      (m) => getBoardMemberAccountId(m) === session.accountId
+    );
+    if (!isOnBoard) return null;
     return (
       cfMembers.find((col) => {
         if (col.linkedAccountId === session.accountId) return true;
@@ -924,7 +991,7 @@ function MainApp() {
           const matched = findMatchingAccountIdForColumn({
             matchKey: col.matchKey,
             displayName: col.displayName,
-            workspaceProfiles,
+            workspaceProfiles: [],
             boardMembers: members,
           });
           return matched === session.accountId;
@@ -932,7 +999,7 @@ function MainApp() {
         return false;
       }) || null
     );
-  }, [session, cfMembers, workspaceProfiles, members]);
+  }, [session, cfMembers, members]);
 
   const cfConfig = useMemo(() => resolveConfig(cfSettings), [cfSettings]);
 
@@ -1402,6 +1469,14 @@ function MainApp() {
                   ...params,
                 });
               }}
+              onSaveDateBatch={async (params) => {
+                if (!session) return 0;
+                return saveCarryForwardDateBatch({
+                  boardId,
+                  adminAccountId: session.accountId,
+                  ...params,
+                });
+              }}
               onClearCell={async (params) => {
                 await clearCarryForwardCell({ boardId, ...params });
               }}
@@ -1459,6 +1534,7 @@ function MainApp() {
               entries={entries}
               selectedMonth={selectedMonth}
               dailyTarget={board?.dailyTarget ?? VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
+              cfSettings={cfSettings}
               currentAccountId={session?.accountId || null}
               isAdmin={isAdmin}
               onNavigate={(tab) => setActiveTab(tab)}
@@ -1476,6 +1552,15 @@ function MainApp() {
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
               loading={boardInitializing}
+              cfSettings={cfSettings}
+              cfMembers={cfMembers}
+              cfEntries={cfEntries}
+              cfAlerts={cfAlerts}
+              cfHolidays={cfHolidays}
+              cfLoaded={cfLoaded}
+              workspaceProfiles={workspaceProfiles}
+              currentAccountId={session?.accountId || null}
+              onOpenSheet={() => setActiveTab('sheet')}
             />
           </div>
         )}

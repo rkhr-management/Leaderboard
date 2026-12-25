@@ -460,11 +460,20 @@ export interface VisibleCarryForwardColumn {
   isAccountJoined: boolean;
 }
 
+export function getBoardMemberAccountId(member: BoardMember): string {
+  return (
+    member.linkedAccountId ||
+    (member.id.startsWith('member-acct-') ? member.id.slice('member-'.length) : '')
+  );
+}
+
 /**
  * Strict visibility rules:
  * - Logged out (!currentAccountId): sees NOTHING ([]).
- * - Admin: sees ALL columns (including unjoined preloaded recruiters).
- * - Signed-in teammate: sees ONLY their own column.
+ * - Off-board / deleted accounts: hidden even for admins (only active leaderboard members
+ *   plus preloaded unjoined teammates who have not logged in yet are shown).
+ * - Admin: sees all active leaderboard columns + unjoined preloaded recruiters.
+ * - Signed-in teammate: sees ONLY their own column (if they are on the leaderboard).
  */
 export function resolveVisibleCarryForwardMembers(params: {
   members: CarryForwardMember[];
@@ -475,30 +484,64 @@ export function resolveVisibleCarryForwardMembers(params: {
 }): VisibleCarryForwardColumn[] {
   if (!params.currentAccountId) return [];
 
+  const boardAccountIds = new Set<string>();
+  for (const m of params.boardMembers) {
+    const aid = getBoardMemberAccountId(m);
+    if (aid) boardAccountIds.add(aid);
+  }
+
   const sorted = [...params.members].sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.displayName.localeCompare(b.displayName);
   });
 
-  const resolved: VisibleCarryForwardColumn[] = sorted.map((col) => {
-    const directAccountId = col.linkedAccountId || '';
-    const matchedAccountId =
-      directAccountId ||
-      findMatchingAccountIdForColumn({
-        matchKey: col.matchKey,
-        displayName: col.displayName,
-        workspaceProfiles: params.workspaceProfiles,
-        boardMembers: params.boardMembers,
-      });
-    return {
-      column: col,
-      resolvedAccountId: matchedAccountId,
-      isAccountJoined: Boolean(matchedAccountId),
-    };
-  });
+  const resolved: VisibleCarryForwardColumn[] = sorted
+    .map((col) => {
+      const directAccountId = (col.linkedAccountId || '').trim();
+      const matchedAccountId =
+        directAccountId ||
+        findMatchingAccountIdForColumn({
+          matchKey: col.matchKey,
+          displayName: col.displayName,
+          workspaceProfiles: [],
+          boardMembers: params.boardMembers,
+        });
+      return {
+        column: col,
+        resolvedAccountId: matchedAccountId,
+        isAccountJoined: Boolean(matchedAccountId),
+      };
+    })
+    .filter((item) => {
+      // Keep unjoined preloaded teammates who have not logged in yet.
+      if (!item.resolvedAccountId) return true;
+      // Hide anyone linked to an account that is removed from the leaderboard or deleted.
+      return boardAccountIds.has(item.resolvedAccountId);
+    });
 
   if (params.isAdmin) return resolved;
   return resolved.filter((item) => item.resolvedAccountId === params.currentAccountId);
+}
+
+/**
+ * Returns Carry Forward columns linked to an account that is no longer on the leaderboard
+ * (e.g. removed from board or account deleted). Never flags unjoined preloaded columns.
+ */
+export function findOrphanedCarryForwardColumns(params: {
+  cfMembers: CarryForwardMember[];
+  boardMembers: BoardMember[];
+}): CarryForwardMember[] {
+  const boardAccountIds = new Set<string>();
+  for (const m of params.boardMembers) {
+    const aid = getBoardMemberAccountId(m);
+    if (aid) boardAccountIds.add(aid);
+  }
+
+  return params.cfMembers.filter((col) => {
+    const aid = (col.linkedAccountId || '').trim();
+    if (!aid) return false;
+    return !boardAccountIds.has(aid);
+  });
 }
 
 export interface MissingTeamMemberCandidate {
@@ -507,8 +550,8 @@ export interface MissingTeamMemberCandidate {
 }
 
 /**
- * Finds non-admin workspace accounts or board members (e.g. Gopal or new hires)
- * that do not yet have a Carry Forward column.
+ * Finds non-admin active leaderboard members who do not yet have a Carry Forward column.
+ * Does NOT scan off-board workspaceProfiles so removed users are never re-added.
  */
 export function findMissingTeamMembersForCarryForward(params: {
   cfMembers: CarryForwardMember[];
@@ -532,9 +575,7 @@ export function findMissingTeamMembersForCarryForward(params: {
   }
   for (const m of params.boardMembers) {
     if (m.isAdmin === true) {
-      const aid =
-        m.linkedAccountId ||
-        (m.id.startsWith('member-acct-') ? m.id.slice('member-'.length) : '');
+      const aid = getBoardMemberAccountId(m);
       if (aid) adminAccountIds.add(aid);
     }
   }
@@ -555,13 +596,8 @@ export function findMissingTeamMembersForCarryForward(params: {
     missing.push({ accountId, displayName: cleanName });
   };
 
-  for (const p of params.workspaceProfiles) {
-    consider(p.accountId, p.name);
-  }
   for (const m of params.boardMembers) {
-    const aid =
-      m.linkedAccountId ||
-      (m.id.startsWith('member-acct-') ? m.id.slice('member-'.length) : '');
+    const aid = getBoardMemberAccountId(m);
     if (aid) consider(aid, m.name);
   }
 
@@ -600,6 +636,20 @@ export interface ResolvedDayTarget {
 export function resolveConfig(
   settings: Partial<CarryForwardSettings> | CarryForwardConfigLite | null
 ): CarryForwardConfigLite {
+  const isLegacySettings = Boolean(
+    settings &&
+      'carryOverYearEnd' in settings &&
+      settings.carryOverYearEnd !== undefined
+  );
+  const rawLeaveTarget =
+    typeof settings?.leaveTarget === 'number' && settings.leaveTarget >= 0
+      ? settings.leaveTarget
+      : DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget;
+  const leaveTarget =
+    isLegacySettings && rawLeaveTarget === 6
+      ? DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget
+      : rawLeaveTarget;
+
   return {
     fullDayTarget:
       typeof settings?.fullDayTarget === 'number' && settings.fullDayTarget >= 0
@@ -609,10 +659,7 @@ export function resolveConfig(
       typeof settings?.halfDayTarget === 'number' && settings.halfDayTarget >= 0
         ? settings.halfDayTarget
         : DEFAULT_CARRY_FORWARD_CONFIG.halfDayTarget,
-    leaveTarget:
-      typeof settings?.leaveTarget === 'number' && settings.leaveTarget >= 0
-        ? settings.leaveTarget
-        : DEFAULT_CARRY_FORWARD_CONFIG.leaveTarget,
+    leaveTarget,
     trackingStartDate:
       settings?.trackingStartDate || DEFAULT_CARRY_FORWARD_CONFIG.trackingStartDate,
     leaveCheckInEnabled:
@@ -1339,4 +1386,78 @@ export function buildCarryForwardCsv(params: {
   }
 
   return lines.join('\n');
+}
+
+/**
+ * Generates a clean, WhatsApp-ready daily CV status summary from LiveTodaySummary.
+ */
+export function buildWhatsAppDailySummary(liveToday: LiveTodaySummary): string {
+  const header = `*RK HR Daily CV Update — ${liveToday.dateLabel}*`;
+
+  if (liveToday.isHoliday) {
+    return `${header}\nToday is a holiday (${liveToday.holidayLabel || 'Holiday'}). No CV target today.`;
+  }
+
+  const lines: string[] = [
+    header,
+    `Team Progress: *${liveToday.teamActual} / ${liveToday.teamTarget} CVs* (${liveToday.completionPct}% complete · ${liveToday.remaining} left)`,
+  ];
+
+  const pendingRows = liveToday.rows.filter((r) => r.status === 'pending');
+  const inProgressRows = liveToday.rows.filter(
+    (r) => r.status === 'logged' && !r.isMet && r.effectiveTarget > 0
+  );
+  const completedRows = liveToday.rows.filter(
+    (r) => r.status === 'logged' && (r.isMet || r.effectiveTarget === 0)
+  );
+  const leaveRows = liveToday.rows.filter((r) => r.status === 'leave');
+
+  if (pendingRows.length > 0) {
+    lines.push('');
+    lines.push(`*Pending update (${pendingRows.length}):*`);
+    for (const r of pendingRows) {
+      const modeTag = r.schedule.isHalfDay ? ' (Half Day)' : '';
+      lines.push(`- ${r.displayName}${modeTag}: 0/${r.effectiveTarget} CVs`);
+    }
+  }
+
+  if (inProgressRows.length > 0) {
+    lines.push('');
+    lines.push(`*In progress (${inProgressRows.length}):*`);
+    for (const r of inProgressRows) {
+      lines.push(`- ${r.displayName}: ${r.doneCount}/${r.effectiveTarget} CVs (${r.remaining} left)`);
+    }
+  }
+
+  if (completedRows.length > 0) {
+    lines.push('');
+    lines.push(
+      `*Target met (${completedRows.length}):* ${completedRows
+        .map((r) => `${r.displayName} (${r.doneCount}/${r.effectiveTarget})`)
+        .join(', ')}`
+    );
+  }
+
+  if (leaveRows.length > 0) {
+    lines.push('');
+    lines.push(
+      `*On Leave (${leaveRows.length}):* ${leaveRows.map((r) => r.displayName).join(', ')}`
+    );
+  }
+
+  if (pendingRows.length > 0) {
+    lines.push('');
+    lines.push('Please update your CVs in the Carry Forward sheet before end of day.');
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Generates a short WhatsApp reminder listing unlogged past working dates.
+ */
+export function buildWhatsAppMissingDatesSummary(missingDateKeys: string[]): string {
+  if (missingDateKeys.length === 0) return '';
+  const labels = missingDateKeys.map(formatShortSheetDate).join(', ');
+  return `*RK HR Carry Forward Reminder*\nUnlogged working ${missingDateKeys.length === 1 ? 'date' : 'dates'}: *${labels}*\nPlease open the Carry Forward tab and log your CVs or mark Leave (L).`;
 }

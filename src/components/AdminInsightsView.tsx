@@ -23,7 +23,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BoardMember, BoardMetric, ScoreEntry } from '../types';
+import {
+  BoardMember,
+  BoardMetric,
+  CarryForwardAlert,
+  CarryForwardEntry,
+  CarryForwardHoliday,
+  CarryForwardMember,
+  CarryForwardSettings,
+  ScoreEntry,
+  WorkspaceProfile,
+} from '../types';
+import { CarryForwardInsightsSection } from './CarryForwardInsightsSection';
 import {
   formatMonthLabel,
   formatShortMonthLabel,
@@ -51,6 +62,15 @@ interface AdminInsightsViewProps {
   selectedMonth: string;
   onChangeMonth: (nextMonth: string) => void;
   loading: boolean;
+  cfSettings: CarryForwardSettings | null;
+  cfMembers: CarryForwardMember[];
+  cfEntries: CarryForwardEntry[];
+  cfAlerts: CarryForwardAlert[];
+  cfHolidays: CarryForwardHoliday[];
+  cfLoaded: boolean;
+  workspaceProfiles: WorkspaceProfile[];
+  currentAccountId: string | null;
+  onOpenSheet: () => void;
 }
 
 type TrendMode = 'daily' | 'monthly';
@@ -272,6 +292,15 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
   selectedMonth,
   onChangeMonth,
   loading,
+  cfSettings,
+  cfMembers,
+  cfEntries,
+  cfAlerts,
+  cfHolidays,
+  cfLoaded,
+  workspaceProfiles,
+  currentAccountId,
+  onOpenSheet,
 }) => {
   const [trendMode, setTrendMode] = useState<TrendMode>('daily');
   const [compareSort, setCompareSort] = useState<CompareSort>('net_desc');
@@ -1644,6 +1673,20 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
           </>
         )}
       </section>
+
+      <CarryForwardInsightsSection
+        selectedMonth={selectedMonth}
+        settings={cfSettings}
+        cfMembers={cfMembers}
+        cfEntries={cfEntries}
+        cfAlerts={cfAlerts}
+        cfHolidays={cfHolidays}
+        cfLoaded={cfLoaded}
+        workspaceProfiles={workspaceProfiles}
+        boardMembers={members}
+        currentAccountId={currentAccountId}
+        onOpenSheet={onOpenSheet}
+      />
     </div>
   );
 };

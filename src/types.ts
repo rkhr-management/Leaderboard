@@ -384,6 +384,8 @@ export interface CarryForwardSettings {
   trackingStartDate: string; // YYYY-MM-DD
   seededDec2026: boolean;
   leaveCheckInEnabled?: boolean;
+  /** @deprecated Legacy field kept only to detect and migrate old default leaveTarget: 6 to 0. */
+  carryOverYearEnd?: boolean;
   updatedByAccountId: string;
   isShared: boolean;
   createdAt: Timestamp;

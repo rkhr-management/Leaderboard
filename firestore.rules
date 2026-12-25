@@ -460,7 +460,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
           && isBoardAdminAccount(boardId, incoming().updatedByAccountId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'leaveCheckInEnabled', 'updatedByAccountId', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'leaveCheckInEnabled', 'carryOverYearEnd', 'updatedByAccountId', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidId(settingId);
       }
 
