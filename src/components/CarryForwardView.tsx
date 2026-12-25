@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
-  Calendar,
   CalendarOff,
   Check,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   EyeOff,
@@ -47,6 +48,7 @@ import {
   formatShortSheetDate,
   getHolidayInfo,
   getMissingPastWorkingDatesSummary,
+  parseDateKeyLocal,
   resolveConfig,
   resolveDayTarget,
   resolveVisibleCarryForwardMembers,
@@ -252,10 +254,57 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   >({});
   const [savingFillDate, setSavingFillDate] = useState(false);
 
-  const yearOptions = useMemo(() => {
-    const base = new Set<number>([2026, defaultYear, selectedYear, defaultYear + 1]);
-    return Array.from(base).sort((a, b) => a - b);
-  }, [defaultYear, selectedYear]);
+  // Leaderboard-style Month & Year picker popover state
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const monthPickerRef = useRef<HTMLDivElement | null>(null);
+
+  // Date-steppable Daily CV Pulse (defaults to today)
+  const [pulseDateKey, setPulseDateKey] = useState<string>(todayDateKey);
+
+  useEffect(() => {
+    if (!monthPickerOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (monthPickerRef.current && !monthPickerRef.current.contains(e.target as Node)) {
+        setMonthPickerOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMonthPickerOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [monthPickerOpen]);
+
+  const shiftSelectedPeriod = (delta: number) => {
+    if (selectedMonth === 'all') {
+      setSelectedYear((y) => Math.max(2020, Math.min(2099, y + delta)));
+      return;
+    }
+    const nextMonthIdx = selectedMonth - 1 + delta;
+    const targetDate = new Date(selectedYear, nextMonthIdx, 1, 12, 0, 0, 0);
+    setSelectedYear(targetDate.getFullYear());
+    setSelectedMonth(targetDate.getMonth() + 1);
+  };
+
+  const shiftPulseDate = (deltaDays: number) => {
+    const d = parseDateKeyLocal(pulseDateKey);
+    d.setDate(d.getDate() + deltaDays);
+    setPulseDateKey(toLocalDateKey(d));
+  };
+
+  const selectedPeriodLabel = useMemo(() => {
+    if (selectedMonth === 'all') return `All ${selectedYear}`;
+    const label = MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label || '';
+    return `${label} ${selectedYear}`;
+  }, [selectedMonth, selectedYear]);
+
+  const isViewingCurrentMonth =
+    selectedMonth === defaultMonth && selectedYear === defaultYear;
+  const isPulseToday = pulseDateKey === todayDateKey;
 
   const visibleColumns: VisibleCarryForwardColumn[] = useMemo(
     () =>
@@ -342,6 +391,20 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         customHolidays: holidays,
       }),
     [todayDateKey, visibleColumns, entries, settings, holidays]
+  );
+
+  const pulseSummary = useMemo(
+    () =>
+      pulseDateKey === todayDateKey
+        ? liveToday
+        : computeLiveTodaySummary({
+            todayDateKey: pulseDateKey,
+            visibleColumns,
+            entries,
+            settings,
+            customHolidays: holidays,
+          }),
+    [pulseDateKey, todayDateKey, liveToday, visibleColumns, entries, settings, holidays]
   );
 
   const unreadAlerts = useMemo(
@@ -733,7 +796,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   };
 
   const handleCopyDailyWhatsApp = async () => {
-    const text = buildWhatsAppDailySummary(liveToday);
+    const text = buildWhatsAppDailySummary(pulseSummary);
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedDailyWa(true);
@@ -1031,7 +1094,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         </div>
       )}
 
-      {/* Admin Real-Time Today's Live CV Pulse */}
+      {/* Admin Real-Time Daily CV Pulse (defaults to Today, steppable to any date) */}
       {isAdmin && (
         <section
           aria-label="Today's Live CV Pulse"
@@ -1039,40 +1102,80 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         >
           <div className="h-1 bg-[#0F2942]" />
           <div className="p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
-                  <h2 className="text-base font-bold tracking-tight text-[#0F2942]">
-                    Today&apos;s Live CV Pulse
-                  </h2>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
-                  {liveToday.dateLabel} · Real-time actual vs effective daily target
-                  {selectedMonth !== nowDate.getMonth() + 1 || selectedYear !== nowDate.getFullYear()
-                    ? ' (pinned to today)'
-                    : ''}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                {liveToday.isHoliday ? (
-                  <span className="text-xs font-semibold text-amber-900 bg-amber-100 px-2.5 py-1 rounded">
-                    Holiday · {liveToday.holidayLabel}
-                  </span>
-                ) : (
-                  <div className="text-xs text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span>{liveToday.counts.fullDay} Full Day</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{liveToday.counts.halfDay} Half Day</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{liveToday.counts.leave} Leave</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{liveToday.counts.pending} Pending</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-emerald-700">
-                      {liveToday.counts.met} Met Target
-                    </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        isPulseToday ? 'bg-emerald-500' : 'bg-slate-400'
+                      }`}
+                    />
+                    <h2 className="text-base font-bold tracking-tight text-[#0F2942]">
+                      {isPulseToday ? "Today's Live CV Pulse" : 'Daily CV Pulse'}
+                    </h2>
                   </div>
+
+                  {/* Leaderboard-style Day Stepper */}
+                  <div className="inline-flex items-center bg-[#0F2942] border border-[#163A5F] rounded-lg p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label="Previous day"
+                      onClick={() => shiftPulseDate(-1)}
+                      className="p-1 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-2.5 text-xs font-semibold text-white whitespace-nowrap tabular-nums">
+                      {pulseSummary.dateLabel}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Next day"
+                      onClick={() => shiftPulseDate(1)}
+                      className="p-1 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {!isPulseToday && (
+                    <button
+                      type="button"
+                      onClick={() => setPulseDateKey(todayDateKey)}
+                      className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#0F2942] hover:bg-slate-100 rk-press"
+                    >
+                      Back to Today
+                    </button>
+                  )}
+                </div>
+
+                {!pulseSummary.isHoliday && (
+                  <p className="text-xs text-slate-600 tabular-nums">
+                    Day total: <span className="font-bold text-[#0F2942]">{pulseSummary.teamActual} CVs</span> done out of{' '}
+                    <span className="font-bold text-[#0F2942]">{pulseSummary.teamTarget} target</span> ·{' '}
+                    {pulseSummary.counts.fullDay} Full · {pulseSummary.counts.halfDay} Half · {pulseSummary.counts.leave} Leave ·{' '}
+                    {pulseSummary.counts.pending} Pending ·{' '}
+                    <span className="font-semibold text-emerald-700">{pulseSummary.counts.met} Met</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {pulseSummary.isHoliday && (
+                  <span className="text-xs font-semibold text-amber-900 bg-amber-100 px-2.5 py-1 rounded">
+                    Holiday · {pulseSummary.holidayLabel}
+                  </span>
+                )}
+                {!pulseSummary.isHoliday && (
+                  <button
+                    type="button"
+                    onClick={() => openFillDateModal(pulseDateKey)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-slate-50 rk-press"
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    <span>Fill Day</span>
+                  </button>
                 )}
                 <button
                   type="button"
@@ -1089,37 +1192,38 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
               </div>
             </div>
 
-            {!liveToday.isHoliday && (
+            {!pulseSummary.isHoliday && (
               <>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Actual CVs Today
+                  <div className="rounded-lg border border-[#0F2942]/20 bg-[#0F2942] px-3.5 py-2.5 text-white">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+                      Total CVs {isPulseToday ? 'Today' : formatShortSheetDate(pulseDateKey)}
                     </div>
-                    <div className="mt-1 text-2xl font-bold text-[#0F2942] tabular-nums">
-                      {liveToday.teamActual}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Today&apos;s Team Target
-                    </div>
-                    <div className="mt-1 text-2xl font-bold text-[#0F2942] tabular-nums">
-                      {liveToday.teamTarget}
+                    <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
+                      <span className="text-2xl font-bold">{pulseSummary.teamActual}</span>
+                      <span className="text-sm font-medium text-slate-300">/ {pulseSummary.teamTarget}</span>
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Remaining Today
+                      Team Target
+                    </div>
+                    <div className="mt-1 text-2xl font-bold text-[#0F2942] tabular-nums">
+                      {pulseSummary.teamTarget}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Remaining
                     </div>
                     <div
                       className={`mt-1 text-2xl font-bold tabular-nums ${
-                        liveToday.remaining === 0 && liveToday.teamTarget > 0
+                        pulseSummary.remaining === 0 && pulseSummary.teamTarget > 0
                           ? 'text-emerald-700'
                           : 'text-[#C81E1E]'
                       }`}
                     >
-                      {liveToday.remaining}
+                      {pulseSummary.remaining}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col justify-between">
@@ -1128,15 +1232,15 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                         Progress
                       </span>
                       <span className="text-lg font-bold text-[#0F2942] tabular-nums">
-                        {liveToday.completionPct}%
+                        {pulseSummary.completionPct}%
                       </span>
                     </div>
                     <div className="mt-2 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
                       <div
                         className={`h-full transition-all duration-300 ${
-                          liveToday.completionPct >= 100 ? 'bg-emerald-600' : 'bg-[#0F2942]'
+                          pulseSummary.completionPct >= 100 ? 'bg-emerald-600' : 'bg-[#0F2942]'
                         }`}
-                        style={{ width: `${liveToday.completionPct}%` }}
+                        style={{ width: `${pulseSummary.completionPct}%` }}
                       />
                     </div>
                   </div>
@@ -1144,11 +1248,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
                 {/* Live recruiter roster */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {liveToday.rows.map((row) => (
+                  {pulseSummary.rows.map((row) => (
                     <button
                       key={row.columnId}
                       type="button"
-                      onClick={() => openCellEditor(row.columnId, todayDateKey)}
+                      onClick={() => openCellEditor(row.columnId, pulseDateKey)}
                       className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors rk-press ${
                         row.status === 'leave'
                           ? 'border-slate-200 bg-slate-50 hover:border-slate-300'
@@ -1307,52 +1411,131 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
           </div>
         </div>
 
-        {/* Date Filter Controls */}
+        {/* Leaderboard-Style Month & Year Stepper */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-              <Calendar className="h-3.5 w-3.5 text-slate-400" />
-              <span>Year</span>
-              <select
-                value={selectedYear}
-                onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F2942] focus:outline-none"
-              >
-                {yearOptions.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div ref={monthPickerRef} className="relative">
+              <div className="inline-flex items-center bg-[#0F2942] border border-[#163A5F] rounded-lg p-0.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label={selectedMonth === 'all' ? 'Previous year' : 'Previous month'}
+                  onClick={() => shiftSelectedPeriod(-1)}
+                  className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonthPickerOpen((open) => !open)}
+                  aria-expanded={monthPickerOpen}
+                  title="Click to jump to any month or year"
+                  className="px-2.5 py-1 text-xs font-semibold text-white font-display min-w-[118px] text-center whitespace-nowrap hover:bg-white/10 rounded-md transition-colors"
+                >
+                  {selectedPeriodLabel}
+                </button>
+                <button
+                  type="button"
+                  aria-label={selectedMonth === 'all' ? 'Next year' : 'Next month'}
+                  onClick={() => shiftSelectedPeriod(1)}
+                  className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
 
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-              <span>Month</span>
-              <select
-                value={selectedMonth}
-                onChange={(e) =>
-                  setSelectedMonth(e.target.value === 'all' ? 'all' : Number(e.target.value))
-                }
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F2942] focus:outline-none"
-              >
-                {MONTH_OPTIONS.map((m) => (
-                  <option key={String(m.value)} value={String(m.value)}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              {monthPickerOpen && (
+                <div className="absolute left-0 top-full mt-2 z-40 w-64 rounded-xl border border-slate-200 bg-white shadow-xl p-3 space-y-2.5 rk-collapse-in">
+                  {/* Year switcher */}
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <button
+                      type="button"
+                      aria-label="Previous year"
+                      onClick={() => setSelectedYear((y) => Math.max(2020, y - 1))}
+                      className="rounded-md p-1 text-slate-600 hover:bg-slate-100 hover:text-[#0F2942]"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="text-sm font-bold text-[#0F2942] tabular-nums">
+                      {selectedYear}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Next year"
+                      onClick={() => setSelectedYear((y) => Math.min(2099, y + 1))}
+                      className="rounded-md p-1 text-slate-600 hover:bg-slate-100 hover:text-[#0F2942]"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedYear(defaultYear);
-                setSelectedMonth(defaultMonth);
-              }}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rk-press"
-            >
-              Current Month
-            </button>
+                  {/* 12-Month Grid */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {MONTH_OPTIONS.filter((m) => m.value !== 'all').map((m) => {
+                      const isActive = selectedMonth === m.value;
+                      return (
+                        <button
+                          key={String(m.value)}
+                          type="button"
+                          onClick={() => {
+                            setSelectedMonth(m.value);
+                            setMonthPickerOpen(false);
+                          }}
+                          className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ${
+                            isActive
+                              ? 'bg-[#0F2942] text-white'
+                              : 'text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {m.label.slice(0, 3)}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Footer shortcuts */}
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMonth('all');
+                        setMonthPickerOpen(false);
+                      }}
+                      className={`flex-1 rounded-md px-2 py-1 text-[11px] font-semibold border transition-colors ${
+                        selectedMonth === 'all'
+                          ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      All {selectedYear}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedYear(defaultYear);
+                        setSelectedMonth(defaultMonth);
+                        setMonthPickerOpen(false);
+                      }}
+                      className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#0F2942] hover:bg-slate-50"
+                    >
+                      Current Month
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {!isViewingCurrentMonth && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedYear(defaultYear);
+                  setSelectedMonth(defaultMonth);
+                }}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-slate-100 rk-press"
+              >
+                Current Month
+              </button>
+            )}
           </div>
 
           <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -2308,6 +2491,12 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                         </React.Fragment>
                       );
                     })}
+                    {isAdmin && (
+                      <th className="border-b border-slate-400 bg-[#0F2942] text-white px-2.5 py-2 text-center font-bold leading-tight min-w-[82px]">
+                        <div>Total</div>
+                        <div className="text-[10px] font-medium text-slate-300">Done / Tgt</div>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -2325,7 +2514,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                             {row.dateLabel}
                           </td>
                           <td
-                            colSpan={visibleColumns.length * 2}
+                            colSpan={visibleColumns.length * 2 + (isAdmin ? 1 : 0)}
                             className="border-b border-slate-400 px-3 py-1 text-left font-bold text-slate-900"
                           >
                             {row.holidayLabel}
@@ -2437,6 +2626,44 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                             </React.Fragment>
                           );
                         })}
+                        {isAdmin && (() => {
+                          let rowDone = 0;
+                          let rowTarget = 0;
+                          let hasAny = false;
+                          for (const item of visibleColumns) {
+                            const c = row.cellsByColumnId[item.column.columnId];
+                            if (!c || c.status === 'holiday' || c.status === 'untracked') continue;
+                            if (c.status === 'leave') {
+                              rowTarget += c.effectiveTarget;
+                              hasAny = true;
+                              continue;
+                            }
+                            rowTarget += c.effectiveTarget;
+                            if (c.doneValue !== null) {
+                              rowDone += c.doneValue;
+                              hasAny = true;
+                            }
+                          }
+                          const isDayMet = rowTarget > 0 && rowDone >= rowTarget;
+                          return (
+                            <td
+                              onClick={() => setPulseDateKey(row.dateKey)}
+                              title={`Click to inspect ${row.dateLabel} in Daily CV Pulse`}
+                              className={`border-b border-slate-300 px-2.5 py-1.5 text-center font-bold cursor-pointer whitespace-nowrap hover:bg-blue-100/70 ${
+                                isToday ? 'bg-blue-100/70 text-[#0F2942]' : 'bg-slate-50 text-[#0F2942]'
+                              }`}
+                            >
+                              {hasAny ? (
+                                <span className={isDayMet ? 'text-emerald-700' : 'text-[#0F2942]'}>
+                                  {rowDone}
+                                  <span className="font-medium text-slate-400"> / {rowTarget}</span>
+                                </span>
+                              ) : (
+                                <span className="font-normal text-slate-400">—</span>
+                              )}
+                            </td>
+                          );
+                        })()}
                       </tr>
                     );
                   })}
