@@ -4,6 +4,7 @@ import {
   type AccountSession,
   ADMIN_ACCOUNT_ID,
   ADMIN_EMAIL,
+  type AdminPermissions,
   ALL_STARTER_METRICS,
   type BoardMember,
   type BoardMetric,
@@ -964,25 +965,36 @@ export async function setMemberAdminStatus(params: {
   memberId: string;
   isAdmin: boolean;
   linkedAccountId?: string;
+  adminPermissions?: AdminPermissions;
 }): Promise<void> {
   const ds = loadDataset();
   const nowTs = createDemoTimestamp(Date.now());
-  if (ds.members[params.boardId]?.[params.memberId]) {
-    ds.members[params.boardId][params.memberId] = {
-      ...ds.members[params.boardId][params.memberId],
+  const cleanPerms = params.adminPermissions ? { ...params.adminPermissions } : undefined;
+  const applyUpdate = <T extends { isAdmin?: boolean; adminPermissions?: AdminPermissions; updatedAt: typeof nowTs }>(
+    record: T
+  ): T => {
+    const next: T = {
+      ...record,
       isAdmin: params.isAdmin,
       updatedAt: nowTs,
     };
+    if (!params.isAdmin) {
+      delete next.adminPermissions;
+    } else if (cleanPerms) {
+      next.adminPermissions = cleanPerms;
+    }
+    return next;
+  };
+  if (ds.members[params.boardId]?.[params.memberId]) {
+    ds.members[params.boardId][params.memberId] = applyUpdate(
+      ds.members[params.boardId][params.memberId]
+    );
   }
   const accountId =
     params.linkedAccountId ||
     (params.memberId.startsWith('member-acct-') ? params.memberId.slice('member-'.length) : '');
   if (accountId && ds.workspaceProfiles[accountId]) {
-    ds.workspaceProfiles[accountId] = {
-      ...ds.workspaceProfiles[accountId],
-      isAdmin: params.isAdmin,
-      updatedAt: nowTs,
-    };
+    ds.workspaceProfiles[accountId] = applyUpdate(ds.workspaceProfiles[accountId]);
   }
   notifyChannels(`members:${params.boardId}`, 'workspaceProfiles');
 }
@@ -991,24 +1003,33 @@ export async function setWorkspaceProfileAdminStatus(params: {
   boardId: string;
   accountId: string;
   isAdmin: boolean;
+  adminPermissions?: AdminPermissions;
 }): Promise<void> {
   const ds = loadDataset();
   const cleanId = sanitizeDemoId(params.accountId);
   const nowTs = createDemoTimestamp(Date.now());
-  if (ds.workspaceProfiles[cleanId]) {
-    ds.workspaceProfiles[cleanId] = {
-      ...ds.workspaceProfiles[cleanId],
+  const cleanPerms = params.adminPermissions ? { ...params.adminPermissions } : undefined;
+  const applyUpdate = <T extends { isAdmin?: boolean; adminPermissions?: AdminPermissions; updatedAt: typeof nowTs }>(
+    record: T
+  ): T => {
+    const next: T = {
+      ...record,
       isAdmin: params.isAdmin,
       updatedAt: nowTs,
     };
+    if (!params.isAdmin) {
+      delete next.adminPermissions;
+    } else if (cleanPerms) {
+      next.adminPermissions = cleanPerms;
+    }
+    return next;
+  };
+  if (ds.workspaceProfiles[cleanId]) {
+    ds.workspaceProfiles[cleanId] = applyUpdate(ds.workspaceProfiles[cleanId]);
   }
   const memberId = sanitizeDemoId(`member-${cleanId}`);
   if (ds.members[params.boardId]?.[memberId]) {
-    ds.members[params.boardId][memberId] = {
-      ...ds.members[params.boardId][memberId],
-      isAdmin: params.isAdmin,
-      updatedAt: nowTs,
-    };
+    ds.members[params.boardId][memberId] = applyUpdate(ds.members[params.boardId][memberId]);
   }
   notifyChannels('workspaceProfiles', `members:${params.boardId}`);
 }

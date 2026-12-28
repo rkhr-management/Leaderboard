@@ -74,6 +74,8 @@ interface LeaderboardViewProps {
   onChangeMonth: (nextMonth: string) => void;
   currentAccountId: string | null;
   isAdmin: boolean;
+  canDeleteEntries?: boolean;
+  canManageTeam?: boolean;
   isCurrentUserOnBoard: boolean;
   onJoinBoard: () => Promise<void>;
   onQuickAddScore: (memberId?: string) => void;
@@ -113,6 +115,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onChangeMonth,
   currentAccountId,
   isAdmin,
+  canDeleteEntries,
+  canManageTeam,
   isCurrentUserOnBoard,
   onJoinBoard,
   onQuickAddScore,
@@ -696,8 +700,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     setSelectedMemberId(memberId);
   };
 
+  const allowManageTeam = canManageTeam ?? isAdmin;
+  const allowDeleteAnyEntry = canDeleteEntries ?? isAdmin;
+
   const handleRemoveMemberById = async (memberId: string) => {
-    if (!isAdmin) return;
+    if (!allowManageTeam) return;
     setRemovingMember(true);
     setRemoveError(null);
     try {
@@ -715,7 +722,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   };
 
   const handleRemoveInspectedMember = async () => {
-    if (!inspectedMember || !isAdmin) return;
+    if (!inspectedMember || !allowManageTeam) return;
     await handleRemoveMemberById(inspectedMember.member.id);
   };
 
@@ -725,13 +732,24 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     return member.linkedAccountId === currentAccountId || member.id === `member-${currentAccountId}`;
   };
 
-  const canEditEntry = (entry: ScoreEntry): boolean => {
+  const isOwnEntry = (entry: ScoreEntry): boolean => {
     if (!currentAccountId) return false;
-    if (isAdmin) return true;
     return (
       entry.memberId === `member-${currentAccountId}` &&
       entry.submittedByAccountId === currentAccountId
     );
+  };
+
+  const canEditEntry = (entry: ScoreEntry): boolean => {
+    if (!currentAccountId) return false;
+    if (isAdmin) return true;
+    return isOwnEntry(entry);
+  };
+
+  const canDeleteEntry = (entry: ScoreEntry): boolean => {
+    if (!currentAccountId) return false;
+    if (allowDeleteAnyEntry) return true;
+    return isOwnEntry(entry);
   };
 
   const monthLabel = formatMonthLabel(selectedMonth);
@@ -1882,7 +1900,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </select>
           </div>
 
-          {isAdmin && (
+          {allowManageTeam && (
             <button
               type="button"
               onClick={onOpenAddMember}
@@ -2239,7 +2257,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         )}
                       </div>
 
-                      {isAdmin &&
+                      {allowManageTeam &&
                         (confirmRemoveRowId === row.member.id ? (
                           <div className="inline-flex items-center gap-1.5">
                             <button
@@ -2509,7 +2527,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               <span>Score</span>
                             </motion.button>
                           )}
-                          {isAdmin && (
+                          {allowManageTeam && (
                             confirmRemoveRowId === row.member.id ? (
                               <div className="inline-flex items-center gap-1 shrink-0">
                                 <button
@@ -3178,6 +3196,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     {inspectedEntries.map((entry) => {
                       const ms = entry.createdAt?.toMillis?.() ?? 0;
                       const editable = canEditEntry(entry);
+                      const deletable = canDeleteEntry(entry);
                       return (
                         <li key={entry.id} className="py-2.5 text-xs space-y-1">
                           <div className="flex items-center justify-between gap-2">
@@ -3194,24 +3213,28 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   ? `+${formatPoints(entry.totalPoints)}`
                                   : formatPoints(entry.totalPoints)}
                               </span>
-                              {editable && (
+                              {(editable || deletable) && (
                                 <>
-                                  <button
-                                    type="button"
-                                    aria-label="Edit score entry"
-                                    onClick={() => onEditEntry(entry)}
-                                    className="p-2 text-slate-400 hover:text-[#0F2942] rounded-md"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label="Delete score entry"
-                                    onClick={() => onDeleteEntry(entry.id)}
-                                    className="p-2 text-slate-400 hover:text-red-700 rounded-md"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {editable && (
+                                    <button
+                                      type="button"
+                                      aria-label="Edit score entry"
+                                      onClick={() => onEditEntry(entry)}
+                                      className="p-2 text-slate-400 hover:text-[#0F2942] rounded-md"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {deletable && (
+                                    <button
+                                      type="button"
+                                      aria-label="Delete score entry"
+                                      onClick={() => onDeleteEntry(entry.id)}
+                                      className="p-2 text-slate-400 hover:text-red-700 rounded-md"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </>
                               )}
                             </div>

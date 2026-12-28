@@ -10,13 +10,13 @@ import {
   Plus,
   Shield,
   ShieldCheck,
-  ShieldOff,
   Trash2,
   UserPlus,
 } from 'lucide-react';
 import {
   ADMIN_ACCOUNT_ID,
   ADMIN_EMAIL,
+  AdminPermissions,
   BoardMember,
   DEFAULT_BOARD_ID,
   PasswordResetRequest,
@@ -24,6 +24,13 @@ import {
   VALIDATION_LIMITS,
   WorkspaceProfile,
 } from '../types';
+import {
+  DEFAULT_ADMIN_PERMISSIONS,
+  hasLegacyFullAdminAccess,
+  resolveAccountAdminPermissions,
+  summarizeAdminPermissions,
+} from '../utils/adminPermissions';
+import { AdminAccessModal, AdminAccessModalTarget } from './AdminAccessModal';
 
 interface TeamMembersViewProps {
   members: BoardMember[];
@@ -41,11 +48,19 @@ interface TeamMembersViewProps {
   onDismissResetRequest?: (request: PasswordResetRequest) => Promise<void>;
   onJoinBoard?: () => Promise<void>;
   onRestoreProfile?: (profile: WorkspaceProfile) => Promise<void>;
-  onToggleProfileAdmin?: (profile: WorkspaceProfile, nextIsAdmin: boolean) => Promise<void>;
+  onToggleProfileAdmin?: (
+    profile: WorkspaceProfile,
+    nextIsAdmin: boolean,
+    adminPermissions?: AdminPermissions
+  ) => Promise<void>;
   onRemoveProfile?: (profile: WorkspaceProfile) => Promise<void>;
   onAddMember: (name: string, role: string, email?: string) => Promise<BoardMember>;
   onDeleteMember: (memberId: string) => Promise<void>;
-  onToggleMemberAdmin: (memberId: string, nextIsAdmin: boolean) => Promise<void>;
+  onToggleMemberAdmin: (
+    memberId: string,
+    nextIsAdmin: boolean,
+    adminPermissions?: AdminPermissions
+  ) => Promise<void>;
   onSwitchBoard: (boardId: string) => void;
   onDeleteBoard: (boardId: string) => Promise<void>;
 }
@@ -94,6 +109,11 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [togglingAdminId, setTogglingAdminId] = useState<string | null>(null);
+  const [adminEditor, setAdminEditor] = useState<
+    | { kind: 'member'; member: BoardMember }
+    | { kind: 'profile'; profile: WorkspaceProfile }
+    | null
+  >(null);
   const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null);
   const [deletingBoardId, setDeletingBoardId] = useState<string | null>(null);
   const [boardErrorMsg, setBoardErrorMsg] = useState<string | null>(null);
@@ -207,17 +227,10 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     }
   };
 
-  const handleToggleProfileAdmin = async (profile: WorkspaceProfile) => {
+  const openProfileAdminEditor = (profile: WorkspaceProfile) => {
     if (!isPrimaryAdmin || !onToggleProfileAdmin) return;
-    setTogglingProfileAdminId(profile.accountId);
     setErrorMsg(null);
-    try {
-      await onToggleProfileAdmin(profile, !profile.isAdmin);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to update admin access.');
-    } finally {
-      setTogglingProfileAdminId(null);
-    }
+    setAdminEditor({ kind: 'profile', profile });
   };
 
   const handleConfirmRemoveProfile = async (profile: WorkspaceProfile) => {
@@ -289,16 +302,123 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     }
   };
 
-  const handleToggleAdmin = async (member: BoardMember) => {
+  const openMemberAdminEditor = (member: BoardMember) => {
     if (!isPrimaryAdmin) return;
-    setTogglingAdminId(member.id);
     setErrorMsg(null);
-    try {
-      await onToggleMemberAdmin(member.id, !member.isAdmin);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to update admin access.');
-    } finally {
-      setTogglingAdminId(null);
+    setAdminEditor({ kind: 'member', member });
+  };
+
+  const getMemberPermissionSummary = (member: BoardMember): string => {
+    const accountId =
+      member.linkedAccountId ||
+      (member.id.startsWith('member-acct-') ? member.id.slice('member-'.length) : '');
+    const profile = accountId
+      ? workspaceProfiles.find((p) => p.accountId === accountId)
+      : undefined;
+    const rawMap = profile?.adminPermissions ?? member.adminPermissions;
+    const resolved = resolveAccountAdminPermissions({
+      isPrimary: false,
+      isAdmin: true,
+      adminPermissions: rawMap,
+    });
+    return summarizeAdminPermissions(resolved, {
+      isLegacy: hasLegacyFullAdminAccess(true, rawMap),
+    });
+  };
+
+  const getProfilePermissionSummary = (profile: WorkspaceProfile): string => {
+    const resolved = resolveAccountAdminPermissions({
+      isPrimary: false,
+      isAdmin: true,
+      adminPermissions: profile.adminPermissions,
+    });
+    return summarizeAdminPermissions(resolved, {
+      isLegacy: hasLegacyFullAdminAccess(true, profile.adminPermissions),
+    });
+  };
+
+  const adminModalTarget: AdminAccessModalTarget | null = adminEditor
+    ? adminEditor.kind === 'member'
+      ? (() => {
+          const m = adminEditor.member;
+          const accountId =
+            m.linkedAccountId ||
+            (m.id.startsWith('member-acct-') ? m.id.slice('member-'.length) : '');
+          const profile = accountId
+            ? workspaceProfiles.find((p) => p.accountId === accountId)
+            : undefined;
+          const rawMap = profile?.adminPermissions ?? m.adminPermissions;
+          const isLegacy = hasLegacyFullAdminAccess(m.isAdmin === true, rawMap);
+          return {
+            name: m.name,
+            subtitle: m.role || 'Teammate',
+            isCurrentlyAdmin: m.isAdmin === true,
+            isLegacyFullAccess: isLegacy,
+            initialPermissions:
+              m.isAdmin === true
+                ? resolveAccountAdminPermissions({
+                    isPrimary: false,
+                    isAdmin: true,
+                    adminPermissions: rawMap,
+                  })
+                : { ...DEFAULT_ADMIN_PERMISSIONS },
+          };
+        })()
+      : (() => {
+          const p = adminEditor.profile;
+          const isLegacy = hasLegacyFullAdminAccess(p.isAdmin === true, p.adminPermissions);
+          return {
+            name: p.name,
+            subtitle: `${p.department || 'Teammate'} · Off leaderboard`,
+            isCurrentlyAdmin: p.isAdmin === true,
+            isLegacyFullAccess: isLegacy,
+            initialPermissions:
+              p.isAdmin === true
+                ? resolveAccountAdminPermissions({
+                    isPrimary: false,
+                    isAdmin: true,
+                    adminPermissions: p.adminPermissions,
+                  })
+                : { ...DEFAULT_ADMIN_PERMISSIONS },
+          };
+        })()
+    : null;
+
+  const handleSaveAdminPermissions = async (permissions: AdminPermissions) => {
+    if (!adminEditor) return;
+    if (adminEditor.kind === 'member') {
+      setTogglingAdminId(adminEditor.member.id);
+      try {
+        await onToggleMemberAdmin(adminEditor.member.id, true, permissions);
+      } finally {
+        setTogglingAdminId(null);
+      }
+    } else if (onToggleProfileAdmin) {
+      setTogglingProfileAdminId(adminEditor.profile.accountId);
+      try {
+        await onToggleProfileAdmin(adminEditor.profile, true, permissions);
+      } finally {
+        setTogglingProfileAdminId(null);
+      }
+    }
+  };
+
+  const handleRevokeAdminAccess = async () => {
+    if (!adminEditor) return;
+    if (adminEditor.kind === 'member') {
+      setTogglingAdminId(adminEditor.member.id);
+      try {
+        await onToggleMemberAdmin(adminEditor.member.id, false);
+      } finally {
+        setTogglingAdminId(null);
+      }
+    } else if (onToggleProfileAdmin) {
+      setTogglingProfileAdminId(adminEditor.profile.accountId);
+      try {
+        await onToggleProfileAdmin(adminEditor.profile, false);
+      } finally {
+        setTogglingProfileAdminId(null);
+      }
     }
   };
 
@@ -371,16 +491,25 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 key={`adm-${admin.id}`}
                 className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <p className="text-sm font-semibold text-slate-900 truncate">{admin.name}</p>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-full">
-                      <ShieldCheck className="w-2.5 h-2.5" />
-                      <span>Admin</span>
-                    </span>
+                    <span className="text-xs font-medium text-[#0f2942]">· Admin</span>
                   </div>
-                  <p className="text-xs text-slate-500 truncate">{admin.role || 'Teammate'}</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {admin.role || 'Teammate'} · {getMemberPermissionSummary(admin)}
+                  </p>
                 </div>
+                {isPrimaryAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => openMemberAdminEditor(admin)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0f2942] bg-[#eef3f8] border border-slate-200 hover:bg-[#0f2942] hover:text-white hover:border-[#0f2942] rounded-lg transition-colors shrink-0"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Edit Access</span>
+                  </button>
+                )}
               </div>
             ))}
 
@@ -389,18 +518,25 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 key={`off-adm-${admin.accountId}`}
                 className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <p className="text-sm font-semibold text-slate-900 truncate">{admin.name}</p>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-full">
-                      <ShieldCheck className="w-2.5 h-2.5" />
-                      <span>Admin</span>
-                    </span>
+                    <span className="text-xs font-medium text-[#0f2942]">· Admin</span>
                   </div>
                   <p className="text-xs text-slate-500 truncate">
-                    {admin.department || 'Teammate'} · Off leaderboard
+                    {admin.department || 'Teammate'} · Off leaderboard · {getProfilePermissionSummary(admin)}
                   </p>
                 </div>
+                {isPrimaryAdmin && onToggleProfileAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => openProfileAdminEditor(admin)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0f2942] bg-[#eef3f8] border border-slate-200 hover:bg-[#0f2942] hover:text-white hover:border-[#0f2942] rounded-lg transition-colors shrink-0"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Edit Access</span>
+                  </button>
+                )}
               </div>
             ))}
 
@@ -494,6 +630,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                       </div>
                       <p className="text-xs text-slate-500 truncate">
                         {member.role || 'Teammate'}
+                        {isDelegatedAdmin ? ` · ${getMemberPermissionSummary(member)}` : ''}
                         {isPrimaryAdmin && !isRowPrimaryAdmin && !hasSignedInAccount
                           ? ' · Must sign in before getting Admin'
                           : ''}
@@ -505,24 +642,21 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                       <button
                         type="button"
                         disabled={isTogglingAdmin}
-                        onClick={() => handleToggleAdmin(member)}
+                        onClick={() => openMemberAdminEditor(member)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-60 ${
                           isDelegatedAdmin
-                            ? 'text-slate-700 bg-white border-slate-300 hover:bg-slate-100'
+                            ? 'text-[#0F2942] bg-[#eef3f8] border-slate-200 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942]'
                             : 'text-[#0F2942] bg-slate-50 border-slate-300 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942]'
                         }`}
                       >
-                        {isDelegatedAdmin ? (
-                          <>
-                            <ShieldOff className="w-3.5 h-3.5" />
-                            <span>{isTogglingAdmin ? 'Updating...' : 'Remove Admin'}</span>
-                          </>
-                        ) : (
-                          <>
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>{isTogglingAdmin ? 'Updating...' : 'Make Admin'}</span>
-                          </>
-                        )}
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {isTogglingAdmin
+                            ? 'Updating...'
+                            : isDelegatedAdmin
+                              ? 'Edit Access'
+                              : 'Make Admin'}
+                        </span>
                       </button>
                     )}
 
@@ -628,6 +762,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                         </div>
                         <p className="text-xs text-slate-500 truncate">
                           {profile.department || 'Teammate'}
+                          {isProfileAdmin ? ` · ${getProfilePermissionSummary(profile)}` : ''}
                           {profile.hasPassword === false ? ' · No password yet' : ''}
                         </p>
                       </div>
@@ -637,24 +772,17 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                         <button
                           type="button"
                           disabled={isTogglingAdmin}
-                          onClick={() => handleToggleProfileAdmin(profile)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-60 ${
-                            isProfileAdmin
-                              ? 'text-slate-700 bg-white border-slate-200 hover:bg-slate-100'
-                              : 'text-[#0f2942] bg-[#eef3f8] border-slate-200 hover:bg-[#0f2942] hover:text-white hover:border-[#0f2942]'
-                          }`}
+                          onClick={() => openProfileAdminEditor(profile)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border text-[#0f2942] bg-[#eef3f8] border-slate-200 hover:bg-[#0f2942] hover:text-white hover:border-[#0f2942] transition-colors disabled:opacity-60"
                         >
-                          {isProfileAdmin ? (
-                            <>
-                              <ShieldOff className="w-3.5 h-3.5" />
-                              <span>{isTogglingAdmin ? 'Updating...' : 'Remove Admin'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>{isTogglingAdmin ? 'Updating...' : 'Make Admin'}</span>
-                            </>
-                          )}
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {isTogglingAdmin
+                              ? 'Updating...'
+                              : isProfileAdmin
+                                ? 'Edit Access'
+                                : 'Make Admin'}
+                          </span>
                         </button>
                       )}
 
@@ -835,7 +963,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
       </div>
 
       <div className="lg:col-span-5 space-y-5">
-        {isPrimaryAdmin && (
+        {(isPrimaryAdmin || isAdmin) && (
           <div className="ea-card rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 bg-[#f9fafc] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1101,6 +1229,13 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           </div>
         </div>
       </div>
+
+      <AdminAccessModal
+        target={adminModalTarget}
+        onClose={() => setAdminEditor(null)}
+        onSave={handleSaveAdminPermissions}
+        onRevoke={handleRevokeAdminAccess}
+      />
     </div>
   );
 };

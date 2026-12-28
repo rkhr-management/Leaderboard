@@ -94,6 +94,19 @@
           "type": "boolean",
           "description": "True when Primary Admin (hello@rkhrm.com) grants workspace-level admin access, including for accounts kept off the leaderboard."
         },
+        "adminPermissions": {
+          "type": "object",
+          "description": "Optional granular capability flags for delegated admins (carryForward, leaderboardScoring, insights, teamManagement, rulesAndSettings, deleteEntries). Missing map means legacy full access.",
+          "properties": {
+            "carryForward": { "type": "boolean" },
+            "leaderboardScoring": { "type": "boolean" },
+            "insights": { "type": "boolean" },
+            "teamManagement": { "type": "boolean" },
+            "rulesAndSettings": { "type": "boolean" },
+            "deleteEntries": { "type": "boolean" }
+          },
+          "required": ["carryForward", "leaderboardScoring", "insights", "teamManagement", "rulesAndSettings", "deleteEntries"]
+        },
         "isShared": {
           "type": "boolean"
         },
@@ -259,6 +272,19 @@
         "isAdmin": {
           "type": "boolean",
           "description": "True when Primary Admin (hello@rkhrm.com) grants delegated admin access to this teammate on the board."
+        },
+        "adminPermissions": {
+          "type": "object",
+          "description": "Optional granular capability flags for delegated admins (carryForward, leaderboardScoring, insights, teamManagement, rulesAndSettings, deleteEntries). Missing map means legacy full access.",
+          "properties": {
+            "carryForward": { "type": "boolean" },
+            "leaderboardScoring": { "type": "boolean" },
+            "insights": { "type": "boolean" },
+            "teamManagement": { "type": "boolean" },
+            "rulesAndSettings": { "type": "boolean" },
+            "deleteEntries": { "type": "boolean" }
+          },
+          "required": ["carryForward", "leaderboardScoring", "insights", "teamManagement", "rulesAndSettings", "deleteEntries"]
         },
         "isShared": {
           "type": "boolean"

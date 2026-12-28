@@ -91,6 +91,7 @@ import {
   AccountSession,
   ActiveTab,
   ADMIN_ACCOUNT_ID,
+  AdminPermissions,
   BoardMember,
   BoardMetric,
   CarryForwardAlert,
@@ -107,6 +108,10 @@ import {
   VALIDATION_LIMITS,
   WorkspaceProfile,
 } from './types';
+import {
+  resolveEffectiveAdminPermissions,
+  summarizeAdminPermissions,
+} from './utils/adminPermissions';
 import {
   detectMissedWorkingDays,
   findMatchingAccountIdForColumn,
@@ -206,6 +211,16 @@ function MainApp() {
     () => isScoreAdmin(session, members, workspaceProfiles),
     [session, members, workspaceProfiles]
   );
+  const adminPermissions = useMemo(
+    () => resolveEffectiveAdminPermissions(session, members, workspaceProfiles),
+    [session, members, workspaceProfiles]
+  );
+  const canManageCarryForward = adminPermissions.carryForward;
+  const canScoreAll = adminPermissions.leaderboardScoring;
+  const canViewInsights = adminPermissions.insights;
+  const canManageTeam = adminPermissions.teamManagement;
+  const canManageRules = adminPermissions.rulesAndSettings;
+  const canDeleteEntries = adminPermissions.deleteEntries;
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('leaderboard');
   const [manageSection, setManageSection] = useState<ManageSection>('rules');
@@ -569,7 +584,7 @@ function MainApp() {
   }, [boardId, boardRefreshKey, session?.accountId, boardInitializing]);
 
   const runDec2026Seed = useCallback(async () => {
-    if (!isAdmin || !session || boardId !== DEFAULT_BOARD_ID) return;
+    if (!canManageCarryForward || !session || boardId !== DEFAULT_BOARD_ID) return;
     setCfSeeding(true);
     setCfSeedError(null);
     try {
@@ -584,14 +599,14 @@ function MainApp() {
     } finally {
       setCfSeeding(false);
     }
-  }, [isAdmin, session, boardId, workspaceProfiles, members]);
+  }, [canManageCarryForward, session, boardId, workspaceProfiles, members]);
 
-  // One-time safe seeding: ONLY triggers when an admin opens Carry Forward tab.
+  // One-time safe seeding: ONLY triggers when an admin with Carry Forward opens the tab.
   // Never deletes cfSeedTriggeredRef on catch to prevent retry loops.
   useEffect(() => {
     if (
       activeTab !== 'sheet' ||
-      !isAdmin ||
+      !canManageCarryForward ||
       !session ||
       boardId !== DEFAULT_BOARD_ID ||
       boardInitializing ||
@@ -603,7 +618,7 @@ function MainApp() {
     }
     cfSeedTriggeredRef.current.add(boardId);
     runDec2026Seed();
-  }, [activeTab, isAdmin, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, runDec2026Seed]);
+  }, [activeTab, canManageCarryForward, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, runDec2026Seed]);
 
   // Signature-based auto-linking for preloaded columns when teammates sign up
   useEffect(() => {
@@ -634,17 +649,17 @@ function MainApp() {
       workspaceProfiles,
       boardMembers: members,
       actorAccountId: session.accountId,
-      isAdmin,
+      isAdmin: canManageCarryForward,
     }).catch(() => {
       // Non-fatal
     });
-  }, [session, cfLoaded, cfMembers, workspaceProfiles, members, boardId, isAdmin]);
+  }, [session, cfLoaded, cfMembers, workspaceProfiles, members, boardId, canManageCarryForward]);
 
   // Auto-create Carry Forward columns for missing non-admin teammates (e.g. Gopal or new signups)
   useEffect(() => {
     if (
       activeTab !== 'sheet' ||
-      !isAdmin ||
+      !canManageCarryForward ||
       !session ||
       boardInitializing ||
       !cfLoaded ||
@@ -672,14 +687,14 @@ function MainApp() {
     }).catch(() => {
       // Non-fatal — admin can also click Sync Team Members manually
     });
-  }, [activeTab, isAdmin, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, workspaceProfiles, members]);
+  }, [activeTab, canManageCarryForward, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, workspaceProfiles, members]);
 
   // Remove orphaned Carry Forward columns for deleted accounts or users no longer on the leaderboard.
   // Preserves unjoined preloaded teammates (linkedAccountId === '').
   useEffect(() => {
     if (
       activeTab !== 'sheet' ||
-      !isAdmin ||
+      !canManageCarryForward ||
       !session ||
       boardInitializing ||
       members.length === 0 ||
@@ -705,12 +720,12 @@ function MainApp() {
     }).catch(() => {
       // Non-fatal; never retry-loop
     });
-  }, [activeTab, isAdmin, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, members]);
+  }, [activeTab, canManageCarryForward, session, boardId, boardInitializing, cfLoaded, cfSettings?.seededDec2026, cfMembers, members]);
 
   // One-time cleanup for legacy carryOverYearEnd settings doc (resets old leaveTarget: 6 to 0).
   useEffect(() => {
     if (
-      !isAdmin ||
+      !canManageCarryForward ||
       !session ||
       boardInitializing ||
       !cfSettingsLoaded ||
@@ -728,7 +743,7 @@ function MainApp() {
     }).catch(() => {
       // Non-fatal; never retry-loop
     });
-  }, [isAdmin, session, boardId, boardInitializing, cfSettingsLoaded, cfSettings]);
+  }, [canManageCarryForward, session, boardId, boardInitializing, cfSettingsLoaded, cfSettings]);
 
   const requireLogin = (reason: string, afterLogin?: () => void) => {
     setLoginPromptReason(reason);
@@ -864,7 +879,7 @@ function MainApp() {
       return;
     }
     setEditingEntry(null);
-    setScoreModalMemberId(isAdmin ? memberId : `member-${session.accountId}`);
+    setScoreModalMemberId(canScoreAll ? memberId : `member-${session.accountId}`);
     setShowScoreModal(true);
   };
 
@@ -876,7 +891,7 @@ function MainApp() {
     const isOwn =
       entry.memberId === `member-${session.accountId}` &&
       entry.submittedByAccountId === session.accountId;
-    if (!isAdmin && !isOwn) {
+    if (!canScoreAll && !isOwn) {
       return;
     }
     setEditingEntry(entry);
@@ -889,7 +904,7 @@ function MainApp() {
       requireLogin('Enter your name and email to continue.');
       return;
     }
-    if (!isAdmin) return;
+    if (!canManageTeam) return;
     setShowAddMemberModal(true);
   };
 
@@ -905,7 +920,7 @@ function MainApp() {
 
   const handleAddMemberModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session || !isAdmin || !newMemberName.trim()) return;
+    if (!session || !canManageTeam || !newMemberName.trim()) return;
     setAddingMemberModal(true);
     try {
       await addBoardMember({
@@ -958,7 +973,11 @@ function MainApp() {
     }
   };
 
-  const handleToggleMemberAdmin = async (memberId: string, nextIsAdmin: boolean) => {
+  const handleToggleMemberAdmin = async (
+    memberId: string,
+    nextIsAdmin: boolean,
+    nextPermissions?: AdminPermissions
+  ) => {
     if (!isPrimary) return;
     const target = members.find((m) => m.id === memberId);
     await setMemberAdminStatus({
@@ -966,11 +985,17 @@ function MainApp() {
       memberId,
       isAdmin: nextIsAdmin,
       linkedAccountId: target?.linkedAccountId,
+      adminPermissions: nextIsAdmin ? nextPermissions : undefined,
     });
+    showToast(
+      nextIsAdmin
+        ? `Updated admin access for ${target?.name || 'teammate'}.`
+        : `Removed admin access for ${target?.name || 'teammate'}.`
+    );
   };
 
   const handleDeleteMemberSafe = async (memberId: string) => {
-    if (!isAdmin) return;
+    if (!canManageTeam) return;
     const target = members.find((m) => m.id === memberId);
     const isTargetPrimary =
       memberId === `member-${ADMIN_ACCOUNT_ID}` ||
@@ -1010,19 +1035,19 @@ function MainApp() {
   };
 
   useEffect(() => {
-    if (activeTab === 'insights' && !isAdmin) {
+    if (activeTab === 'insights' && !canViewInsights) {
       setActiveTab('leaderboard');
     }
-  }, [activeTab, isAdmin]);
+  }, [activeTab, canViewInsights]);
 
   const pendingResetCount = useMemo(
-    () => (isPrimary ? passwordResetRequests.filter((r) => r.status === 'pending').length : 0),
-    [isPrimary, passwordResetRequests]
+    () => (canManageTeam ? passwordResetRequests.filter((r) => r.status === 'pending').length : 0),
+    [canManageTeam, passwordResetRequests]
   );
 
   const unreadCfAlertsCount = useMemo(
-    () => (isAdmin ? cfAlerts.filter((a) => a.status === 'unread').length : 0),
-    [isAdmin, cfAlerts]
+    () => (canManageCarryForward ? cfAlerts.filter((a) => a.status === 'unread').length : 0),
+    [canManageCarryForward, cfAlerts]
   );
 
   const ownCfColumn = useMemo(() => {
@@ -1074,17 +1099,20 @@ function MainApp() {
 
   const shellUser = useMemo<AppShellUser | null>(() => {
     if (!session) return null;
+    const subtitle = isDemoMode
+      ? getDemoRoleSubtitle(demoRole)
+      : isPrimary
+        ? 'Primary Admin'
+        : isAdmin
+          ? summarizeAdminPermissions(adminPermissions)
+          : session.department || 'Member';
     return {
       name: session.name,
-      subtitle: isDemoMode
-        ? getDemoRoleSubtitle(demoRole)
-        : isAdmin
-          ? 'Admin'
-          : session.department || 'Member',
+      subtitle,
       initials: getInitials(session.name),
       isAdmin,
     };
-  }, [session, demoRole, isAdmin]);
+  }, [session, demoRole, isPrimary, isAdmin, adminPermissions]);
 
   const handleOpenProfile = () => {
     if (!session) {
@@ -1117,7 +1145,7 @@ function MainApp() {
     <AppShell
       activeTab={activeTab}
       onSelectTab={handleNavigateTab}
-      isAdmin={isAdmin}
+      isAdmin={canViewInsights}
       badges={{
         alerts: unreadCfAlertsCount,
         resets: pendingResetCount,
@@ -1225,7 +1253,9 @@ function MainApp() {
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
               currentAccountId={session?.accountId || null}
-              isAdmin={isAdmin}
+              isAdmin={canScoreAll}
+              canDeleteEntries={canDeleteEntries}
+              canManageTeam={canManageTeam}
               isCurrentUserOnBoard={isCurrentUserOnBoard}
               onJoinBoard={handleJoinBoard}
               onQuickAddScore={(memberId) => openLogScoreFlow(memberId)}
@@ -1248,7 +1278,7 @@ function MainApp() {
                   scoringPolicy={board?.scoringPolicy || 'cumulative'}
                   currentAccountId={session?.accountId || null}
                   currentUserName={session?.name || null}
-                  isAdmin={isAdmin}
+                  isAdmin={canScoreAll}
                   soundEnabled={soundEnabled}
                   onToggleSound={handleToggleSound}
                   onRequireLogin={(reason) => requireLogin(reason)}
@@ -1266,7 +1296,7 @@ function MainApp() {
             <CarryForwardView
               boardId={boardId}
               session={session}
-              isAdmin={isAdmin}
+              isAdmin={canManageCarryForward}
               workspaceProfiles={workspaceProfiles}
               boardMembers={members}
               settings={cfSettings}
@@ -1404,7 +1434,7 @@ function MainApp() {
           </div>
         )}
 
-        {activeTab === 'insights' && isAdmin && (
+        {activeTab === 'insights' && canViewInsights && (
           <div key="tab-insights">
             <AdminInsightsView
               members={members}
@@ -1434,7 +1464,8 @@ function MainApp() {
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
               currentAccountId={session?.accountId || null}
-              isAdmin={isAdmin}
+              isAdmin={canScoreAll}
+              canDeleteEntries={canDeleteEntries}
               onEditEntry={openEditEntryFlow}
               onDeleteEntry={(entryId) => deleteScoreEntry(boardId, entryId)}
               onRequireLogin={(reason) => requireLogin(reason)}
@@ -1510,7 +1541,7 @@ function MainApp() {
                 board={board}
                 metrics={metrics}
                 currentAccountId={session?.accountId || null}
-                isAdmin={isAdmin}
+                isAdmin={canManageRules}
                 onRequireLogin={(reason) => requireLogin(reason)}
                 onAddMetric={async (payload) => {
                   await addBoardMetric({
@@ -1549,12 +1580,12 @@ function MainApp() {
                 currentAccountId={session?.accountId || null}
                 currentUserName={session?.name || null}
                 isCurrentUserOnBoard={isCurrentUserOnBoard}
-                isAdmin={isAdmin}
+                isAdmin={canManageTeam}
                 isPrimaryAdmin={isPrimary}
                 shareUrl={shareUrl}
                 passwordResetRequests={passwordResetRequests}
                 onApproveResetRequest={async (req) => {
-                  if (!session || !isPrimary) return;
+                  if (!session || !canManageTeam) return;
                   await approvePasswordResetRequest({
                     requestId: req.requestId,
                     accountId: req.accountId,
@@ -1562,7 +1593,7 @@ function MainApp() {
                   });
                 }}
                 onDismissResetRequest={async (req) => {
-                  if (!session || !isPrimary) return;
+                  if (!session || !canManageTeam) return;
                   await dismissPasswordResetRequest({
                     requestId: req.requestId,
                     adminAccountId: session.accountId,
@@ -1570,7 +1601,7 @@ function MainApp() {
                 }}
                 onJoinBoard={handleJoinBoard}
                 onRestoreProfile={async (profile) => {
-                  if (!session || !isAdmin) return;
+                  if (!session || !canManageTeam) return;
                   await addBoardMember({
                     boardId,
                     name: profile.name,
@@ -1579,16 +1610,22 @@ function MainApp() {
                     addedByAccountId: session.accountId,
                   });
                 }}
-                onToggleProfileAdmin={async (profile, nextIsAdmin) => {
+                onToggleProfileAdmin={async (profile, nextIsAdmin, nextPermissions) => {
                   if (!isPrimary) return;
                   await setWorkspaceProfileAdminStatus({
                     boardId,
                     accountId: profile.accountId,
                     isAdmin: nextIsAdmin,
+                    adminPermissions: nextIsAdmin ? nextPermissions : undefined,
                   });
+                  showToast(
+                    nextIsAdmin
+                      ? `Updated admin access for ${profile.name}.`
+                      : `Removed admin access for ${profile.name}.`
+                  );
                 }}
                 onRemoveProfile={async (profile) => {
-                  if (!isAdmin || profile.accountId === ADMIN_ACCOUNT_ID) return;
+                  if (!canManageTeam || profile.accountId === ADMIN_ACCOUNT_ID) return;
                   await removeWorkspaceAccount({
                     accountId: profile.accountId,
                     currentBoardId: boardId,
@@ -1656,7 +1693,7 @@ function MainApp() {
                 scoringPolicy={board?.scoringPolicy || 'cumulative'}
                 currentAccountId={session.accountId}
                 currentUserEmail={session.email}
-                isAdmin={isAdmin}
+                isAdmin={canScoreAll}
                 soundEnabled={soundEnabled}
                 initialMemberId={scoreModalMemberId}
                 editingEntry={editingEntry}
@@ -1767,7 +1804,7 @@ function MainApp() {
 
       {/* Add Teammate Modal (Admin only) */}
       <AnimatePresence>
-        {showAddMemberModal && session && isAdmin && (
+        {showAddMemberModal && session && canManageTeam && (
           <motion.div
             key="add-member-modal-backdrop"
             role="dialog"

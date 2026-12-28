@@ -17,6 +17,7 @@ interface ActivityFeedProps {
   onChangeMonth: (nextMonth: string) => void;
   currentAccountId: string | null;
   isAdmin: boolean;
+  canDeleteEntries?: boolean;
   onEditEntry: (entry: ScoreEntry) => void;
   onDeleteEntry: (entryId: string) => Promise<void>;
   onRequireLogin?: (reason: string) => void;
@@ -69,6 +70,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
   onChangeMonth,
   currentAccountId,
   isAdmin,
+  canDeleteEntries,
   onEditEntry,
   onDeleteEntry,
   onRequireLogin,
@@ -250,13 +252,26 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
     }
   };
 
-  const canModifyEntry = (entry: ScoreEntry): boolean => {
+  const canDeleteAny = canDeleteEntries ?? isAdmin;
+
+  const isOwnEntry = (entry: ScoreEntry): boolean => {
     if (!currentAccountId) return false;
-    if (isAdmin) return true;
     return (
       entry.memberId === `member-${currentAccountId}` &&
       entry.submittedByAccountId === currentAccountId
     );
+  };
+
+  const canModifyEntry = (entry: ScoreEntry): boolean => {
+    if (!currentAccountId) return false;
+    if (isAdmin) return true;
+    return isOwnEntry(entry);
+  };
+
+  const canDeleteEntry = (entry: ScoreEntry): boolean => {
+    if (!currentAccountId) return false;
+    if (canDeleteAny) return true;
+    return isOwnEntry(entry);
   };
 
   return (
@@ -492,6 +507,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                       {group.items.map((entry, idx) => {
                         const { exactTime } = formatDateTime(entry);
                         const canEdit = canModifyEntry(entry);
+                        const canDelete = canDeleteEntry(entry);
                         const isExiting = exitingIds.has(entry.id);
                         const isEntering = enteringIds.has(entry.id);
                         const avatarColor = memberColorMap.get(entry.memberId) ?? '#0F2942';
@@ -541,28 +557,32 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                                     {entry.basePoints} × {entry.multiplier}x · {exactTime} · by{' '}
                                     {entry.submittedByName}
                                   </span>
-                                  {canEdit && (
+                                  {(canEdit || canDelete) && (
                                     <div className="inline-flex items-center gap-1 shrink-0">
-                                      <motion.button
-                                        type="button"
-                                        whileTap={{ scale: 0.9 }}
-                                        aria-label="Edit score entry"
-                                        disabled={isExiting}
-                                        onClick={() => onEditEntry(entry)}
-                                        className="p-2 text-slate-500 hover:text-[var(--color-ea-navy)] bg-[var(--color-ea-surface)] border border-[var(--color-ea-border)] rounded-lg disabled:opacity-50"
-                                      >
-                                        <Pencil className="w-3.5 h-3.5" />
-                                      </motion.button>
-                                      <motion.button
-                                        type="button"
-                                        whileTap={{ scale: 0.9 }}
-                                        aria-label="Delete score entry"
-                                        disabled={deletingId === entry.id || isExiting}
-                                        onClick={() => handleDelete(entry.id)}
-                                        className="p-2 text-slate-500 hover:text-[var(--color-ea-crimson)] bg-[var(--color-ea-surface)] border border-[var(--color-ea-border)] rounded-lg disabled:opacity-50"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </motion.button>
+                                      {canEdit && (
+                                        <motion.button
+                                          type="button"
+                                          whileTap={{ scale: 0.9 }}
+                                          aria-label="Edit score entry"
+                                          disabled={isExiting}
+                                          onClick={() => onEditEntry(entry)}
+                                          className="p-2 text-slate-500 hover:text-[var(--color-ea-navy)] bg-[var(--color-ea-surface)] border border-[var(--color-ea-border)] rounded-lg disabled:opacity-50"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </motion.button>
+                                      )}
+                                      {canDelete && (
+                                        <motion.button
+                                          type="button"
+                                          whileTap={{ scale: 0.9 }}
+                                          aria-label="Delete score entry"
+                                          disabled={deletingId === entry.id || isExiting}
+                                          onClick={() => handleDelete(entry.id)}
+                                          className="p-2 text-slate-500 hover:text-[var(--color-ea-crimson)] bg-[var(--color-ea-surface)] border border-[var(--color-ea-border)] rounded-lg disabled:opacity-50"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </motion.button>
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -589,6 +609,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                           {group.items.map((entry, idx) => {
                             const { exactTime } = formatDateTime(entry);
                             const canEdit = canModifyEntry(entry);
+                            const canDelete = canDeleteEntry(entry);
                             const isExiting = exitingIds.has(entry.id);
                             const isEntering = enteringIds.has(entry.id);
                             const avatarColor = memberColorMap.get(entry.memberId) ?? '#0F2942';
@@ -651,28 +672,32 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                                         <span className="text-xs font-mono tabular-nums text-slate-500 mr-1">
                                           {exactTime}
                                         </span>
-                                        {canEdit && (
+                                        {(canEdit || canDelete) && (
                                           <>
-                                            <motion.button
-                                              type="button"
-                                              whileTap={{ scale: 0.9 }}
-                                              aria-label="Edit score entry"
-                                              disabled={isExiting}
-                                              onClick={() => onEditEntry(entry)}
-                                              className="p-1.5 text-slate-400 hover:text-[var(--color-ea-navy)] hover:bg-[var(--color-ea-navy-soft)] rounded-lg transition-colors disabled:opacity-50"
-                                            >
-                                              <Pencil className="w-3.5 h-3.5" />
-                                            </motion.button>
-                                            <motion.button
-                                              type="button"
-                                              whileTap={{ scale: 0.9 }}
-                                              aria-label="Delete score entry"
-                                              disabled={deletingId === entry.id || isExiting}
-                                              onClick={() => handleDelete(entry.id)}
-                                              className="p-1.5 text-slate-400 hover:text-[var(--color-ea-crimson)] hover:bg-[var(--color-ea-crimson-soft)] rounded-lg transition-colors disabled:opacity-50"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </motion.button>
+                                            {canEdit && (
+                                              <motion.button
+                                                type="button"
+                                                whileTap={{ scale: 0.9 }}
+                                                aria-label="Edit score entry"
+                                                disabled={isExiting}
+                                                onClick={() => onEditEntry(entry)}
+                                                className="p-1.5 text-slate-400 hover:text-[var(--color-ea-navy)] hover:bg-[var(--color-ea-navy-soft)] rounded-lg transition-colors disabled:opacity-50"
+                                              >
+                                                <Pencil className="w-3.5 h-3.5" />
+                                              </motion.button>
+                                            )}
+                                            {canDelete && (
+                                              <motion.button
+                                                type="button"
+                                                whileTap={{ scale: 0.9 }}
+                                                aria-label="Delete score entry"
+                                                disabled={deletingId === entry.id || isExiting}
+                                                onClick={() => handleDelete(entry.id)}
+                                                className="p-1.5 text-slate-400 hover:text-[var(--color-ea-crimson)] hover:bg-[var(--color-ea-crimson-soft)] rounded-lg transition-colors disabled:opacity-50"
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </motion.button>
+                                            )}
                                           </>
                                         )}
                                       </div>

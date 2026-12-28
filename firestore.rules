@@ -29,6 +29,55 @@ service cloud.firestore {
       return accountId == 'acct-03e7a334817970f5dbb6893ef12e665e';
     }
 
+    // Strict schema check for granular delegated admin permission checkboxes
+    function isValidAdminPermissions(perms) {
+      return perms is map
+        && perms.keys().hasAll(['carryForward', 'leaderboardScoring', 'insights', 'teamManagement', 'rulesAndSettings', 'deleteEntries'])
+        && perms.keys().hasOnly(['carryForward', 'leaderboardScoring', 'insights', 'teamManagement', 'rulesAndSettings', 'deleteEntries'])
+        && perms.carryForward is bool
+        && perms.leaderboardScoring is bool
+        && perms.insights is bool
+        && perms.teamManagement is bool
+        && perms.rulesAndSettings is bool
+        && perms.deleteEntries is bool;
+    }
+
+    // Legacy delegated admins (isAdmin: true with no adminPermissions map) retain full access until edited
+    function hasDocAdminPermission(docData, perm) {
+      return docData.get('isAdmin', false) == true
+        && (
+          !('adminPermissions' in docData)
+          || (docData.adminPermissions is map && docData.adminPermissions.get(perm, false) == true)
+        );
+    }
+
+    // Workspace-scoped permission check (used where no boardId applies, e.g., password reset requests)
+    function hasWorkspaceAdminPermission(accountId, perm) {
+      return isScoreAdminAccountId(accountId)
+        || (
+          exists(/databases/$(database)/documents/workspaceProfiles/$(accountId))
+          && hasDocAdminPermission(get(/databases/$(database)/documents/workspaceProfiles/$(accountId)).data, perm)
+        );
+    }
+
+    // True for Primary Admin OR a delegated admin holding the requested capability (legacy admins without map = full access)
+    function hasBoardAdminPermission(boardId, accountId, perm) {
+      return isScoreAdminAccountId(accountId)
+        || (
+          exists(/databases/$(database)/documents/workspaceProfiles/$(accountId))
+          && hasDocAdminPermission(get(/databases/$(database)/documents/workspaceProfiles/$(accountId)).data, perm)
+        )
+        || (
+          exists(/databases/$(database)/documents/boards/$(boardId)/members/$(('member-' + accountId)))
+          && hasDocAdminPermission(get(/databases/$(database)/documents/boards/$(boardId)/members/$(('member-' + accountId))).data, perm)
+          && !(
+            exists(/databases/$(database)/documents/workspaceProfiles/$(accountId))
+            && get(/databases/$(database)/documents/workspaceProfiles/$(accountId)).data.get('isAdmin', false) == true
+            && 'adminPermissions' in get(/databases/$(database)/documents/workspaceProfiles/$(accountId)).data
+          )
+        );
+    }
+
     // True for Primary Admin (hello@rkhrm.com) OR a teammate granted isAdmin: true on this board or workspace directory
     function isBoardAdminAccount(boardId, accountId) {
       return isScoreAdminAccountId(accountId)
@@ -68,12 +117,13 @@ service cloud.firestore {
 
     function isValidWorkspaceProfile(data) {
       return data.keys().hasAll(['accountId', 'name', 'department', 'isShared', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['accountId', 'name', 'department', 'hasPassword', 'isAdmin', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['accountId', 'name', 'department', 'hasPassword', 'isAdmin', 'adminPermissions', 'isShared', 'createdAt', 'updatedAt'])
         && isValidId(data.accountId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.department is string && data.department.size() <= 60
         && (!('hasPassword' in data) || data.hasPassword is bool)
         && (!('isAdmin' in data) || data.isAdmin is bool)
+        && (!('adminPermissions' in data) || isValidAdminPermissions(data.adminPermissions))
         && data.isShared is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -126,7 +176,7 @@ service cloud.firestore {
 
     function isValidBoardMember(data) {
       return data.keys().hasAll(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isShared', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isAdmin', 'isShared', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'name', 'role', 'avatarColor', 'addedByAccountId', 'linkedAccountId', 'isAdmin', 'adminPermissions', 'isShared', 'createdAt', 'updatedAt'])
         && isValidId(data.boardId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.role is string && data.role.size() <= 60
@@ -134,6 +184,7 @@ service cloud.firestore {
         && isValidId(data.addedByAccountId)
         && data.linkedAccountId is string && data.linkedAccountId.size() <= 128
         && (!('isAdmin' in data) || data.isAdmin is bool)
+        && (!('adminPermissions' in data) || isValidAdminPermissions(data.adminPermissions))
         && data.isShared is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -290,6 +341,7 @@ service cloud.firestore {
         && incoming().accountId == accountId
         && incoming().isShared == true
         && (!('isAdmin' in incoming()) || incoming().isAdmin == false)
+        && !('adminPermissions' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(accountId)
@@ -298,7 +350,7 @@ service cloud.firestore {
         && incoming().isShared == existing().isShared
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'hasPassword', 'isAdmin', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'hasPassword', 'isAdmin', 'adminPermissions', 'updatedAt']);
       allow delete: if isValidId(accountId);
     }
 
@@ -324,7 +376,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['requesterName', 'note', 'status', 'resolvedByAccountId', 'updatedAt'])
         && (
-          (incoming().status in ['approved', 'dismissed'] && isScoreAdminAccountId(incoming().resolvedByAccountId))
+          (incoming().status in ['approved', 'dismissed'] && hasWorkspaceAdminPermission(incoming().resolvedByAccountId, 'teamManagement'))
           || (incoming().status == 'pending' && incoming().resolvedByAccountId == '')
         );
       allow delete: if isValidId(requestId);
@@ -385,6 +437,7 @@ service cloud.firestore {
           && incoming().boardId == boardId
           && incoming().isShared == true
           && (!('isAdmin' in incoming()) || incoming().isAdmin == false || isScoreAdminAccountId(incoming().addedByAccountId))
+          && (!('adminPermissions' in incoming()) || isScoreAdminAccountId(incoming().addedByAccountId))
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isBoardActive(boardId);
@@ -396,7 +449,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'avatarColor', 'linkedAccountId', 'isAdmin', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'avatarColor', 'linkedAccountId', 'isAdmin', 'adminPermissions', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidId(memberId) && isBoardActive(boardId);
       }
 
@@ -412,7 +465,7 @@ service cloud.firestore {
           && incoming().isShared == true
           && incoming().lastEditedByAccountId == incoming().submittedByAccountId
           && (
-            isBoardAdminAccount(boardId, incoming().submittedByAccountId)
+            hasBoardAdminPermission(boardId, incoming().submittedByAccountId, 'leaderboardScoring')
             || incoming().memberId == ('member-' + incoming().submittedByAccountId)
           )
           && incoming().createdAt == request.time
@@ -429,7 +482,7 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['basePoints', 'multiplier', 'totalPoints', 'note', 'metricId', 'metricName', 'lastEditedByAccountId', 'updatedAt'])
           && (
-            isBoardAdminAccount(boardId, incoming().lastEditedByAccountId)
+            hasBoardAdminPermission(boardId, incoming().lastEditedByAccountId, 'leaderboardScoring')
             || (
               incoming().lastEditedByAccountId == existing().submittedByAccountId
               && existing().memberId == ('member-' + existing().submittedByAccountId)
@@ -450,7 +503,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && isBoardAdminAccount(boardId, incoming().updatedByAccountId);
+          && hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward');
         allow update: if isValidId(boardId)
           && settingId == 'default'
           && isValidCarryForwardSettings(incoming())
@@ -459,7 +512,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+          && hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward')
           && incoming().diff(existing()).affectedKeys().hasOnly(['fullDayTarget', 'halfDayTarget', 'leaveTarget', 'trackingStartDate', 'seededDec2026', 'leaveCheckInEnabled', 'carryOverYearEnd', 'updatedByAccountId', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidId(settingId);
       }
@@ -478,7 +531,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
           && (
-            isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+            hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward')
             || (
               incoming().linkedAccountId == incoming().updatedByAccountId
               && incoming().scheduleMode == 'full'
@@ -498,7 +551,7 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && (
             (
-              isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+              hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward')
               && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'matchKey', 'linkedAccountId', 'sortOrder', 'trackingStartDate', 'scheduleMode', 'customDailyTarget', 'tempHalfDayRanges', 'updatedByAccountId', 'updatedAt'])
             )
             || (
@@ -526,7 +579,7 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && exists(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId))
           && (
-            isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+            hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward')
             || get(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId)).data.linkedAccountId == incoming().updatedByAccountId
           );
         allow update: if isValidId(boardId)
@@ -542,7 +595,7 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && (
             (
-              isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+              hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward')
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dayMode', 'doneCount', 'targetOverride', 'highlighted', 'source', 'note', 'updatedByAccountId', 'updatedAt'])
             )
             || (
@@ -571,7 +624,7 @@ service cloud.firestore {
           && isBoardActive(boardId)
           && exists(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId))
           && (
-            isBoardAdminAccount(boardId, incoming().createdByAccountId)
+            hasBoardAdminPermission(boardId, incoming().createdByAccountId, 'carryForward')
             || get(/databases/$(database)/documents/boards/$(boardId)/carryForwardMembers/$(incoming().columnId)).data.linkedAccountId == incoming().createdByAccountId
           );
         allow update: if isValidId(boardId)
@@ -603,7 +656,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && isBoardAdminAccount(boardId, incoming().updatedByAccountId);
+          && hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward');
         allow update: if isValidId(boardId)
           && isValidDateKey(dateKey)
           && isValidCarryForwardHoliday(incoming())
@@ -613,7 +666,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && isBoardActive(boardId)
-          && isBoardAdminAccount(boardId, incoming().updatedByAccountId)
+          && hasBoardAdminPermission(boardId, incoming().updatedByAccountId, 'carryForward')
           && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'updatedByAccountId', 'updatedAt']);
         allow delete: if isValidId(boardId) && isValidDateKey(dateKey) && isBoardActive(boardId);
       }

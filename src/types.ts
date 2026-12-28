@@ -1,4 +1,7 @@
 import { Timestamp } from 'firebase/firestore';
+import type { AdminPermissions } from './utils/adminPermissions';
+
+export type { AdminPermissionKey, AdminPermissions } from './utils/adminPermissions';
 
 export const VALIDATION_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_\-]+$/,
@@ -111,6 +114,7 @@ export interface WorkspaceProfile {
   department: string;
   hasPassword?: boolean;
   isAdmin?: boolean;
+  adminPermissions?: AdminPermissions;
   isShared: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -327,6 +331,7 @@ export interface BoardMember {
   addedByAccountId: string;
   linkedAccountId: string;
   isAdmin?: boolean;
+  adminPermissions?: AdminPermissions;
   isShared: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;

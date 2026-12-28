@@ -22,6 +22,7 @@ import {
   ADMIN_ACCOUNT_ID,
   ADMIN_EMAIL,
   ALL_STARTER_METRICS,
+  AdminPermissions,
   BoardMember,
   BoardMetric,
   CarryForwardAlert,
@@ -1561,14 +1562,27 @@ export async function setMemberAdminStatus(params: {
   memberId: string;
   isAdmin: boolean;
   linkedAccountId?: string;
+  adminPermissions?: AdminPermissions;
 }): Promise<void> {
   if (isDemoMode) return demoStore.setMemberAdminStatus(params);
   const path = `boards/${params.boardId}/members/${params.memberId}`;
+  const cleanPerms = params.adminPermissions
+    ? {
+        carryForward: Boolean(params.adminPermissions.carryForward),
+        leaderboardScoring: Boolean(params.adminPermissions.leaderboardScoring),
+        insights: Boolean(params.adminPermissions.insights),
+        teamManagement: Boolean(params.adminPermissions.teamManagement),
+        rulesAndSettings: Boolean(params.adminPermissions.rulesAndSettings),
+        deleteEntries: Boolean(params.adminPermissions.deleteEntries),
+      }
+    : undefined;
+  const payload: Record<string, unknown> = params.isAdmin
+    ? cleanPerms
+      ? { isAdmin: true, adminPermissions: cleanPerms, updatedAt: serverTimestamp() }
+      : { isAdmin: true, updatedAt: serverTimestamp() }
+    : { isAdmin: false, adminPermissions: deleteField(), updatedAt: serverTimestamp() };
   try {
-    await updateDoc(doc(db, 'boards', params.boardId, 'members', params.memberId), {
-      isAdmin: params.isAdmin,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'boards', params.boardId, 'members', params.memberId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1581,10 +1595,7 @@ export async function setMemberAdminStatus(params: {
       const pRef = doc(db, 'workspaceProfiles', accountId);
       const pSnap = await getDoc(pRef);
       if (pSnap.exists()) {
-        await updateDoc(pRef, {
-          isAdmin: params.isAdmin,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(pRef, payload);
       }
     } catch {
       // Non-critical if directory record isn't present yet
@@ -1596,15 +1607,28 @@ export async function setWorkspaceProfileAdminStatus(params: {
   boardId: string;
   accountId: string;
   isAdmin: boolean;
+  adminPermissions?: AdminPermissions;
 }): Promise<void> {
   if (isDemoMode) return demoStore.setWorkspaceProfileAdminStatus(params);
   const cleanId = sanitizeId(params.accountId);
   const path = `workspaceProfiles/${cleanId}`;
+  const cleanPerms = params.adminPermissions
+    ? {
+        carryForward: Boolean(params.adminPermissions.carryForward),
+        leaderboardScoring: Boolean(params.adminPermissions.leaderboardScoring),
+        insights: Boolean(params.adminPermissions.insights),
+        teamManagement: Boolean(params.adminPermissions.teamManagement),
+        rulesAndSettings: Boolean(params.adminPermissions.rulesAndSettings),
+        deleteEntries: Boolean(params.adminPermissions.deleteEntries),
+      }
+    : undefined;
+  const payload: Record<string, unknown> = params.isAdmin
+    ? cleanPerms
+      ? { isAdmin: true, adminPermissions: cleanPerms, updatedAt: serverTimestamp() }
+      : { isAdmin: true, updatedAt: serverTimestamp() }
+    : { isAdmin: false, adminPermissions: deleteField(), updatedAt: serverTimestamp() };
   try {
-    await updateDoc(doc(db, 'workspaceProfiles', cleanId), {
-      isAdmin: params.isAdmin,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'workspaceProfiles', cleanId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1614,10 +1638,7 @@ export async function setWorkspaceProfileAdminStatus(params: {
     const mRef = doc(db, 'boards', params.boardId, 'members', memberId);
     const mSnap = await getDoc(mRef);
     if (mSnap.exists()) {
-      await updateDoc(mRef, {
-        isAdmin: params.isAdmin,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(mRef, payload);
     }
   } catch {
     // Member may intentionally be off this board
