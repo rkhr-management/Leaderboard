@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarCheck2, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { CarryForwardReportedStatus, VALIDATION_LIMITS } from '../types';
 import { MissedWorkingDay } from '../utils/carryForward';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import { LeaveCheckInSubmissionItem } from '../services/boardService';
 
 interface LeaveCheckInModalProps {
@@ -43,6 +45,16 @@ export const LeaveCheckInModal: React.FC<LeaveCheckInModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        onSnooze();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onSnooze, submitting]);
+
   const updateDraft = (dateKey: string, patch: Partial<DayDraft>) => {
     setDrafts((prev) => ({
       ...prev,
@@ -79,13 +91,23 @@ export const LeaveCheckInModal: React.FC<LeaveCheckInModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 rk-backdrop-in"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="leave-checkin-title"
     >
-      <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden rk-modal-in">
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: EA_DURATION.micro, ease: EA_EASE } }}
+        transition={EA_SPRING.drawer}
+        className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+      >
         <div className="flex items-start justify-between gap-3 bg-[#0F2942] px-5 py-4 text-white">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 rounded-lg bg-white/10 p-2">
@@ -224,7 +246,7 @@ export const LeaveCheckInModal: React.FC<LeaveCheckInModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

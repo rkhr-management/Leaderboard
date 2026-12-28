@@ -1,25 +1,25 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Award, Sparkles, TrendingUp } from 'lucide-react';
 import { CelebrationEvent } from '../utils/engagement';
+import {
+  EA_SPRING,
+  computeConfettiStep,
+  createConfettiParticles,
+} from '../utils/motion';
 
 interface CelebrationOverlayProps {
   event: CelebrationEvent | null;
   onComplete: (id: string) => void;
 }
 
-const CONFETTI_COLORS = ['#0F2942', '#059669', '#F59E0B', '#C81E1E', '#2563EB'];
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  color: string;
-  rotation: number;
-  vr: number;
-  opacity: number;
-  shape: 'rect' | 'dot';
+function readPrefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.(REDUCED_MOTION_QUERY).matches)
+  );
 }
 
 export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
@@ -27,20 +27,32 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
   onComplete,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(readPrefersReducedMotion);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia(REDUCED_MOTION_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    setReducedMotion(mql.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener?.(onChange);
+    return () => mql.removeListener?.(onChange);
+  }, []);
+
+  const shouldRenderCanvas = Boolean(event?.confetti && !reducedMotion);
 
   useEffect(() => {
     if (!event) return;
-
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     const timeoutMs = event.confetti ? 2300 : 1550;
     const clearTimer = window.setTimeout(() => {
       onComplete(event.id);
     }, timeoutMs);
 
-    if (!event.confetti || prefersReduced) {
+    if (!shouldRenderCanvas) {
       return () => window.clearTimeout(clearTimer);
     }
 
@@ -66,42 +78,22 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
     // Subtle, restrained burst from upper-center so office dashboards feel clean
     const originX = width * 0.5;
     const originY = Math.min(height * 0.28, 220);
-    const particleCount = 54;
-    const particles: Particle[] = Array.from({ length: particleCount }, (_, i) => {
-      const spread = (Math.random() - 0.5) * Math.PI * 1.15;
-      const speed = 3.2 + Math.random() * 5.2;
-      return {
-        x: originX + (Math.random() - 0.5) * 40,
-        y: originY + (Math.random() - 0.5) * 14,
-        vx: Math.sin(spread) * speed * 1.25,
-        vy: -Math.cos(spread) * speed * 0.85 - 1.2,
-        size: 4 + Math.random() * 4.5,
-        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-        rotation: Math.random() * Math.PI * 2,
-        vr: (Math.random() - 0.5) * 0.2,
-        opacity: 1,
-        shape: i % 3 === 0 ? 'dot' : 'rect',
-      };
-    });
+    let particles = createConfettiParticles(originX, originY);
 
     let rafId = 0;
     const startTime = performance.now();
+    let lastTime = startTime;
     const duration = 1750;
 
     const frame = (now: number) => {
       const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / duration);
+      const dtSeconds = (now - lastTime) / 1000;
+      lastTime = now;
+      particles = computeConfettiStep(particles, dtSeconds, elapsed, duration);
 
       ctx.clearRect(0, 0, width, height);
 
       for (const p of particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vx *= 0.985;
-        p.vy += 0.16; // gentle gravity
-        p.rotation += p.vr;
-        p.opacity = progress > 0.62 ? Math.max(0, 1 - (progress - 0.62) / 0.38) : 1;
-
         ctx.save();
         ctx.globalAlpha = p.opacity;
         ctx.translate(p.x, p.y);
@@ -117,7 +109,7 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
         ctx.restore();
       }
 
-      if (progress < 1) {
+      if (elapsed < duration) {
         rafId = window.requestAnimationFrame(frame);
       } else {
         ctx.clearRect(0, 0, width, height);
@@ -131,12 +123,10 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
       window.cancelAnimationFrame(rafId);
       ctx.clearRect(0, 0, width, height);
     };
-  }, [event, onComplete]);
+  }, [event, onComplete, shouldRenderCanvas]);
 
-  if (!event) return null;
-
-  const isMajor = event.kind === 'major';
-  const Icon = isMajor
+  const isMajor = event?.kind === 'major';
+  const Icon = event && isMajor
     ? event.sublabel.toLowerCase().includes('rank up')
       ? TrendingUp
       : event.sublabel.toLowerCase().includes('milestone')
@@ -149,45 +139,60 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({
       aria-live="polite"
       className="fixed inset-0 z-[70] pointer-events-none flex items-start justify-center pt-20 sm:pt-24 px-4"
     >
-      {event.confetti && (
+      {shouldRenderCanvas && (
         <canvas
           ref={canvasRef}
           className="fixed inset-0 w-full h-full pointer-events-none"
         />
       )}
 
-      {!event.confettiOnly && (
-        <div
-          key={event.id}
-          className={`relative pointer-events-none flex items-center gap-2.5 rounded-xl border shadow-lg px-4 py-2.5 rk-float-pop ${
-            isMajor
-              ? 'bg-[#0F2942] border-[#1E3A5F] text-white'
-              : 'bg-white border-emerald-200 text-slate-900'
-          }`}
-        >
-          <Icon
-            className={`w-4 h-4 shrink-0 ${
-              isMajor ? 'text-amber-400' : 'text-emerald-600'
-            }`}
-          />
-          <span
-            className={`text-base font-bold font-mono tabular-nums ${
-              isMajor ? 'text-emerald-300' : 'text-emerald-700'
+      <AnimatePresence>
+        {event && !event.confettiOnly && (
+          <motion.div
+            key={event.id}
+            initial={{ opacity: 0, y: 14, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -16, scale: 0.96 }}
+            transition={EA_SPRING.snap}
+            className={`relative overflow-hidden pointer-events-none flex items-center gap-3 rounded-2xl border px-4 py-2.5 ${
+              isMajor
+                ? 'bg-[var(--color-ea-navy)] border-amber-400/40 text-white ea-shadow-podium-gold'
+                : 'bg-white border-emerald-200 text-slate-900 ea-shadow-float'
             }`}
           >
-            {event.headline}
-          </span>
-          {event.sublabel && (
+            {isMajor && (
+              <div aria-hidden="true" className="rk-sheen-overlay">
+                <div className="rk-sheen-beam" />
+              </div>
+            )}
             <span
-              className={`text-xs font-medium ${
-                isMajor ? 'text-slate-200' : 'text-slate-600'
+              className={`relative w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                isMajor
+                  ? 'bg-amber-400/15 border border-amber-400/30 text-amber-300'
+                  : 'bg-[var(--color-ea-emerald-soft)] border border-emerald-200 text-[var(--color-ea-emerald)]'
               }`}
             >
-              {event.sublabel}
+              <Icon className="w-4 h-4" />
             </span>
-          )}
-        </div>
-      )}
+            <span
+              className={`relative text-base font-bold font-mono tabular-nums ${
+                isMajor ? 'text-emerald-300' : 'text-[var(--color-ea-emerald)]'
+              }`}
+            >
+              {event.headline}
+            </span>
+            {event.sublabel && (
+              <span
+                className={`relative text-xs font-medium ${
+                  isMajor ? 'text-slate-200' : 'text-slate-600'
+                }`}
+              >
+                {event.sublabel}
+              </span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

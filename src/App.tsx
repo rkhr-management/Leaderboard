@@ -1,23 +1,16 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
-  Activity,
-  Award,
-  BarChart3,
-  BookOpen,
   Check,
   Copy,
   FolderPlus,
   KeyRound,
-  LogIn,
-  Menu,
-  Plus,
   SlidersHorizontal,
-  Table2,
-  Trophy,
-  UserCog,
   Users,
   X,
 } from 'lucide-react';
+import { isDemoMode } from './firebase';
+import { AppShell, type AppShellUser } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginModal } from './components/LoginModal';
 import { AccountModal } from './components/AccountModal';
@@ -133,6 +126,21 @@ import {
   playScoreFeedback,
   saveSoundEnabled,
 } from './utils/feedback';
+import { EA_DURATION, EA_EASE, EA_SPRING } from './utils/motion';
+import {
+  getDemoAccounts,
+  resetDemoData,
+  switchDemoRole,
+} from './services/demoStore';
+import {
+  getDemoRoleSubtitle,
+  getInitials,
+  readStoredDemoRole,
+  resolveInitialDemoRole,
+  resolveTabAfterRoleSwitch,
+  writeStoredDemoRole,
+} from './utils/demoRoleState';
+import type { DemoRole } from './utils/navConfig';
 
 function readBoardIdFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
@@ -143,7 +151,18 @@ function readBoardIdFromUrl(): string {
 type ManageSection = 'rules' | 'team';
 
 function MainApp() {
-  const [session, setSession] = useState<AccountSession | null>(() => loadStoredSession());
+  const [demoRole, setDemoRole] = useState<DemoRole>(() => resolveInitialDemoRole());
+  const [session, setSession] = useState<AccountSession | null>(() => {
+    if (isDemoMode) {
+      const storedRole = readStoredDemoRole();
+      const targetRole = storedRole ?? 'admin';
+      if (!storedRole) {
+        writeStoredDemoRole(targetRole);
+      }
+      return switchDemoRole(targetRole);
+    }
+    return loadStoredSession();
+  });
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginPromptReason, setLoginPromptReason] = useState<string | undefined>(undefined);
@@ -191,7 +210,8 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('leaderboard');
   const [manageSection, setManageSection] = useState<ManageSection>('rules');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [scoreModalMemberId, setScoreModalMemberId] = useState<string | undefined>(undefined);
   const [editingEntry, setEditingEntry] = useState<ScoreEntry | null>(null);
@@ -209,55 +229,30 @@ function MainApp() {
 
   const [linkCopied, setLinkCopied] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
   const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
   const [activeReplay, setActiveReplay] = useState<ScoreReplayPayload | null>(null);
   const confettiTimerRef = useRef<number | null>(null);
-  const desktopNavRef = useRef<HTMLElement | null>(null);
-  const navButtonRefs = useRef<Map<ActiveTab, HTMLButtonElement>>(new Map());
-  const [navIndicator, setNavIndicator] = useState<{ x: number; width: number; ready: boolean }>({
-    x: 0,
-    width: 0,
-    ready: false,
-  });
 
-  const measureNavIndicator = useCallback(() => {
-    const navEl = desktopNavRef.current;
-    const btnEl = navButtonRefs.current.get(activeTab);
-    if (!navEl || !btnEl || navEl.offsetParent === null) return;
-    const navRect = navEl.getBoundingClientRect();
-    const btnRect = btnEl.getBoundingClientRect();
-    const x = Math.round(btnRect.left - navRect.left);
-    const width = Math.round(btnRect.width);
-    setNavIndicator((prev) =>
-      prev.x === x && prev.width === width && prev.ready
-        ? prev
-        : { x, width, ready: prev.width > 0 || prev.ready }
-    );
-  }, [activeTab]);
-
-  useLayoutEffect(() => {
-    measureNavIndicator();
-    // Enable transitions right after first paint measurement settles
-    const raf = window.requestAnimationFrame(() => {
-      setNavIndicator((prev) => (prev.ready || prev.width === 0 ? prev : { ...prev, ready: true }));
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [measureNavIndicator, isAdmin]);
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMessage(null);
+    }, 2600);
+  }, []);
 
   useEffect(() => {
-    const navEl = desktopNavRef.current;
-    const onResize = () => measureNavIndicator();
-    window.addEventListener('resize', onResize);
-    let ro: ResizeObserver | null = null;
-    if (navEl && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(onResize);
-      ro.observe(navEl);
-    }
     return () => {
-      window.removeEventListener('resize', onResize);
-      ro?.disconnect();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
     };
-  }, [measureNavIndicator]);
+  }, []);
 
   const handleCelebrationComplete = useCallback((id: string) => {
     setCelebrationEvent((prev) => (prev && prev.id === id ? null : prev));
@@ -282,7 +277,12 @@ function MainApp() {
       setActiveTab('leaderboard');
       setSelectedMonth(payload.monthKey);
 
-      if (payload.isDeduction || payload.deltaPoints === 0) {
+      if (payload.isDeduction) {
+        playScoreFeedback({ enabled: soundEnabledRef.current, kind: 'deduction' });
+        return;
+      }
+
+      if (payload.deltaPoints === 0) {
         return;
       }
 
@@ -290,40 +290,46 @@ function MainApp() {
         payload.rankDelta > 0 ||
         payload.newlyEarnedBadges.length > 0 ||
         payload.crossedMilestone !== null ||
-        payload.hasPlacement;
+        payload.hasPlacement ||
+        payload.claimedFirstPlace;
 
-      playScoreFeedback({
-        enabled: soundEnabled,
-        kind: isMajor ? 'major' : 'tap',
-      });
+      if (!isMajor) {
+        playScoreFeedback({ enabled: soundEnabledRef.current, kind: 'tap' });
+        return;
+      }
 
-      if (isMajor) {
-        const prefersReduced =
-          typeof window !== 'undefined' &&
-          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        const fire = () => {
-          setCelebrationEvent({
-            id: `replay-confetti-${payload.id}`,
-            memberName: payload.memberName,
-            deltaPoints: payload.deltaPoints,
-            headline: `+${payload.deltaPoints} pts`,
-            sublabel: '',
-            confetti: true,
-            kind: 'major',
-            confettiOnly: true,
-          });
-        };
-        if (prefersReduced) {
+      const climaxKind = payload.claimedFirstPlace
+        ? 'crown'
+        : payload.rankDelta > 0
+          ? 'rankUp'
+          : 'major';
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const fire = () => {
+        playScoreFeedback({ enabled: soundEnabledRef.current, kind: climaxKind });
+        setCelebrationEvent({
+          id: `replay-confetti-${payload.id}`,
+          memberName: payload.memberName,
+          deltaPoints: payload.deltaPoints,
+          headline: `+${payload.deltaPoints} pts`,
+          sublabel: '',
+          confetti: true,
+          kind: 'major',
+          confettiOnly: true,
+        });
+      };
+      if (prefersReduced) {
+        fire();
+      } else {
+        confettiTimerRef.current = window.setTimeout(() => {
+          confettiTimerRef.current = null;
           fire();
-        } else {
-          confettiTimerRef.current = window.setTimeout(() => {
-            confettiTimerRef.current = null;
-            fire();
-          }, 1140);
-        }
+        }, 1140);
       }
     },
-    [soundEnabled]
+    []
   );
 
   const handleClearReplay = useCallback(() => {
@@ -333,6 +339,8 @@ function MainApp() {
     }
     setActiveReplay(null);
   }, []);
+
+  const hasMountedTabRef = useRef(false);
 
   const handleNavigateTab = useCallback(
     (tab: ActiveTab) => {
@@ -345,9 +353,20 @@ function MainApp() {
     [handleClearReplay]
   );
 
+  useEffect(() => {
+    if (!hasMountedTabRef.current) {
+      hasMountedTabRef.current = true;
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [activeTab]);
+
   const handleToggleSound = () => {
     setSoundEnabled((prev) => {
       const next = !prev;
+      soundEnabledRef.current = next;
       saveSoundEnabled(next);
       if (next) {
         playScoreFeedback({ enabled: true, kind: 'toggle' });
@@ -373,9 +392,9 @@ function MainApp() {
           setSession(null);
           return;
         }
-        const nextHasPassword = Boolean(
-          record.hasPassword && record.passwordSalt && record.passwordHash
-        );
+        const nextHasPassword = isDemoMode
+          ? Boolean(record.hasPassword)
+          : Boolean(record.hasPassword && record.passwordSalt && record.passwordHash);
         if (session.hasPassword !== nextHasPassword) {
           const updated: AccountSession = { ...session, hasPassword: nextHasPassword };
           saveStoredSession(updated);
@@ -752,6 +771,35 @@ function MainApp() {
     setSession(null);
   };
 
+  const handleSwitchDemoRole = useCallback(
+    (nextRole: DemoRole) => {
+      if (!isDemoMode) return;
+      writeStoredDemoRole(nextRole);
+      setDemoRole(nextRole);
+      const nextSession = switchDemoRole(nextRole);
+      setSession(nextSession);
+      setActiveTab((prev) => resolveTabAfterRoleSwitch(prev, nextRole));
+      const matched = getDemoAccounts().find((a) => a.role === nextRole);
+      showToast(`Switched to ${matched?.label ?? nextRole}`);
+    },
+    [showToast]
+  );
+
+  const handleResetDemoData = useCallback(() => {
+    if (!isDemoMode) return;
+    resetDemoData();
+    const nextSession = switchDemoRole(demoRole);
+    setSession(nextSession);
+    cfSeedTriggeredRef.current.clear();
+    cfLinkAttemptedRef.current.clear();
+    cfMissingSyncAttemptedRef.current.clear();
+    cfOrphanCleanupAttemptedRef.current.clear();
+    cfLegacyMigrationRef.current.clear();
+    checkInSnoozedKeysRef.current.clear();
+    setBoardRefreshKey((k) => k + 1);
+    showToast('Demo data regenerated');
+  }, [demoRole, showToast]);
+
   const switchBoard = (nextId: string) => {
     if (nextId === '__new__') {
       openNewBoardFlow();
@@ -764,7 +812,6 @@ function MainApp() {
     handleClearReplay();
     setBoardId(clean);
     setActiveTab('leaderboard');
-    setMobileMenuOpen(false);
   };
 
   const shareUrl = useMemo(() => {
@@ -1025,20 +1072,30 @@ function MainApp() {
     checkInSnoozeTick,
   ]);
 
-  const navItems: {
-    id: ActiveTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: number;
-  }[] = [
-    { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
-    { id: 'sheet', label: 'Carry Forward', icon: Table2, badge: unreadCfAlertsCount },
-    { id: 'badges', label: 'Badges', icon: Award },
-    ...(isAdmin ? [{ id: 'insights' as ActiveTab, label: 'Insights', icon: BarChart3 }] : []),
-    { id: 'activity', label: 'Activity', icon: Activity },
-    { id: 'guide', label: 'How to Use', icon: BookOpen },
-    { id: 'manage', label: 'Rules & Team', icon: SlidersHorizontal, badge: pendingResetCount },
-  ];
+  const shellUser = useMemo<AppShellUser | null>(() => {
+    if (!session) return null;
+    return {
+      name: session.name,
+      subtitle: isDemoMode
+        ? getDemoRoleSubtitle(demoRole)
+        : isAdmin
+          ? 'Admin'
+          : session.department || 'Member',
+      initials: getInitials(session.name),
+      isAdmin,
+    };
+  }, [session, demoRole, isAdmin]);
+
+  const handleOpenProfile = () => {
+    if (!session) {
+      requireLogin('Enter your name and email to sign in.');
+      return;
+    }
+    setAccountFocusSection(session.hasPassword === false ? 'password' : 'profile');
+    setShowAccountModal(true);
+  };
+
+  const canLogScore = !(isDemoMode && demoRole === 'viewer');
 
   const availableBoards = useMemo(() => {
     const mapped = sharedBoards.map((b) => ({ id: b.id, label: b.name }));
@@ -1057,246 +1114,42 @@ function MainApp() {
   }, [board?.name, boardId, sharedBoards]);
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] flex flex-col">
-      {/* RK HR Management Executive Top Bar */}
-      <header className="md:sticky md:top-0 z-30 h-14 sm:h-16 bg-white border-b border-slate-200 px-3 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-2 sm:gap-6">
-          {/* Zone 1: RK HR Management Wordmark */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              aria-label="Open menu"
-              onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 -ml-1.5 text-slate-600 hover:text-slate-900 rounded-lg shrink-0"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('leaderboard')}
-              className="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left"
-            >
-              <span className="w-7 h-7 rounded-md bg-[#0F2942] text-white font-display text-xs font-bold flex items-center justify-center border-b-2 border-[#C81E1E] shrink-0">
-                RK
-              </span>
-              <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-[#0F2942] truncate">
-                RK HR Management
-              </span>
-            </button>
-          </div>
-
-          {/* Zone 2: Clean Single-Line Navigation */}
-          <nav
-            ref={desktopNavRef}
-            aria-label="Main navigation"
-            className="hidden md:flex relative items-center gap-3 lg:gap-4 shrink-0 h-full"
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  ref={(el) => {
-                    if (el) navButtonRefs.current.set(item.id, el);
-                    else navButtonRefs.current.delete(item.id);
-                  }}
-                  type="button"
-                  onClick={() => handleNavigateTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 h-full text-xs lg:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-[#0F2942]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0" />
-                  <span>{item.label}</span>
-                  {item.badge && item.badge > 0 ? (
-                    <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums">
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-px bg-[#C81E1E] rk-nav-indicator"
-              style={{
-                opacity: navIndicator.width > 0 ? 1 : 0,
-                transform: `translate3d(${navIndicator.x}px, 0, 0) scaleX(${navIndicator.width})`,
-                transition: navIndicator.ready
-                  ? 'transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease-out'
-                  : 'none',
-              }}
-            />
-          </nav>
-
-          {/* Zone 3: Share, Account, and Score CTA */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              aria-label="Copy share link"
-              onClick={handleCopyShareLink}
-              className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 rk-press whitespace-nowrap shrink-0"
-            >
-              {linkCopied ? (
-                <Check key="share-ok" className="w-3.5 h-3.5 text-emerald-700 rk-pop-tick" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden sm:inline">{linkCopied ? 'Copied' : 'Share'}</span>
-            </button>
-
-            {session ? (
-              <button
-                type="button"
-                aria-label="Account settings"
-                onClick={() => {
-                  setAccountFocusSection(session.hasPassword === false ? 'password' : 'profile');
-                  setShowAccountModal(true);
-                }}
-                className="inline-flex items-center justify-center gap-1.5 p-2 sm:px-3 sm:py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 rk-press whitespace-nowrap shrink-0 max-w-44 truncate"
-              >
-                <UserCog className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
-                <span className="hidden sm:inline truncate">
-                  {session.name}
-                  {isAdmin ? ' (Admin)' : ''}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => requireLogin('Enter your name and email to sign in.')}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 rk-press whitespace-nowrap shrink-0"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign In</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-900/40 rk-backdrop-in"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <div className="relative z-50 w-72 max-w-full bg-white h-full flex flex-col border-r border-slate-200 rk-drawer-left-in">
-            <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
-              <span className="font-display text-base font-bold text-[#0F2942]">
-                RK HR Management
-              </span>
-              <button
-                type="button"
-                aria-label="Close navigation"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="flex-1 p-4 space-y-5 overflow-y-auto">
-              <nav className="space-y-1">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        handleNavigateTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-semibold rounded-lg ${
-                        active ? 'bg-[#0F2942] text-white' : 'text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="flex-1 text-left">{item.label}</span>
-                      {item.badge && item.badge > 0 ? (
-                        <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 text-[11px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums">
-                          {item.badge}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </nav>
-
-              <div className="pt-4 border-t border-slate-200 space-y-2">
-                <div className="flex items-center justify-between px-2">
-                  <span className="text-xs font-semibold text-slate-500">Boards</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      openNewBoardFlow();
-                    }}
-                    className="text-xs font-semibold text-[#C81E1E]"
-                  >
-                    + New
-                  </button>
-                </div>
-                {availableBoards.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => switchBoard(b.id)}
-                    className={`w-full text-left px-3 py-1.5 text-xs font-medium rounded truncate ${
-                      boardId === b.id
-                        ? 'bg-slate-100 text-slate-900'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {b.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="p-4 border-t border-slate-200 space-y-2">
-              {session ? (
-                <>
-                  <p className="text-sm font-semibold text-slate-900 truncate">{session.name}</p>
-                  <p className="text-xs text-slate-500 truncate">
-                    {session.email}
-                    {isAdmin ? ' · Score Admin' : ''}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setAccountFocusSection(session.hasPassword === false ? 'password' : 'profile');
-                      setShowAccountModal(true);
-                    }}
-                    className="w-full mt-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg"
-                  >
-                    Account &amp; Delete
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    requireLogin('Sign in with your name and email to add scores.');
-                  }}
-                  className="w-full px-3 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg"
-                >
-                  Sign In (Email &amp; Name)
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-5 sm:space-y-6">
-        {session && !isPrimary && session.hasPassword === false && (
+    <AppShell
+      activeTab={activeTab}
+      onSelectTab={handleNavigateTab}
+      isAdmin={isAdmin}
+      badges={{
+        alerts: unreadCfAlertsCount,
+        resets: pendingResetCount,
+      }}
+      user={shellUser}
+      onOpenProfile={handleOpenProfile}
+      onQuickLogScore={() => openLogScoreFlow()}
+      canLogScore={canLogScore}
+      isDemoMode={isDemoMode}
+      demoRole={demoRole}
+      onSwitchDemoRole={isDemoMode ? handleSwitchDemoRole : undefined}
+      onRegenerateDemoData={isDemoMode ? handleResetDemoData : undefined}
+      brandTitle="PointLedger"
+      brandSubtitle={board?.name || (boardInitializing ? 'Loading board...' : 'RK HR Management')}
+      headerExtra={
+        <button
+          type="button"
+          aria-label="Copy share link"
+          onClick={handleCopyShareLink}
+          className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 rk-press whitespace-nowrap shrink-0"
+        >
+          {linkCopied ? (
+            <Check key="share-ok" className="w-3.5 h-3.5 text-emerald-700 rk-pop-tick" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
+          <span className="hidden sm:inline">{linkCopied ? 'Copied' : 'Share'}</span>
+        </button>
+      }
+    >
+      <div className="space-y-5 sm:space-y-6">
+        {session && !isPrimary && !isDemoMode && session.hasPassword === false && (
           <div
             role="region"
             aria-label="Account security reminder"
@@ -1331,8 +1184,14 @@ function MainApp() {
           </div>
         )}
 
+        <motion.div
+          key={activeTab}
+          initial={{ opacity: 0.82, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16, ease: EA_EASE }}
+        >
         {activeTab === 'leaderboard' && (
-          <div key="tab-leaderboard" className="rk-view-enter">
+          <div>
             <LeaderboardView
               boardName={board?.name || (boardInitializing ? 'Loading board...' : boardId)}
               boardDescription={board?.description}
@@ -1403,7 +1262,7 @@ function MainApp() {
         )}
 
         {activeTab === 'sheet' && (
-          <div key="tab-sheet" className="rk-view-enter">
+          <div key="tab-sheet">
             <CarryForwardView
               boardId={boardId}
               session={session}
@@ -1418,6 +1277,8 @@ function MainApp() {
               loaded={cfLoaded}
               seeding={cfSeeding}
               seedError={cfSeedError}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
               onRetrySeed={() => {
                 cfSeedTriggeredRef.current.add(boardId);
                 runDec2026Seed();
@@ -1513,7 +1374,7 @@ function MainApp() {
         )}
 
         {activeTab === 'badges' && (
-          <div key="tab-badges" className="rk-view-enter">
+          <div key="tab-badges">
             <BadgesShowcaseView
               members={members}
               entries={entries}
@@ -1527,7 +1388,7 @@ function MainApp() {
         )}
 
         {activeTab === 'guide' && (
-          <div key="tab-guide" className="rk-view-enter">
+          <div key="tab-guide">
             <HowToUseView
               metrics={metrics}
               members={members}
@@ -1544,7 +1405,7 @@ function MainApp() {
         )}
 
         {activeTab === 'insights' && isAdmin && (
-          <div key="tab-insights" className="rk-view-enter">
+          <div key="tab-insights">
             <AdminInsightsView
               members={members}
               metrics={metrics}
@@ -1566,7 +1427,7 @@ function MainApp() {
         )}
 
         {activeTab === 'activity' && (
-          <div key="tab-activity" className="rk-view-enter">
+          <div key="tab-activity">
             <ActivityFeed
               entries={entries}
               members={members}
@@ -1582,7 +1443,7 @@ function MainApp() {
         )}
 
         {activeTab === 'manage' && (
-          <div key="tab-manage" className="space-y-5 sm:space-y-6 rk-view-enter">
+          <div key="tab-manage" className="space-y-5 sm:space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div
                 role="group"
@@ -1592,28 +1453,42 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => setManageSection('rules')}
-                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`relative inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     manageSection === 'rules'
-                      ? 'bg-white text-[#0F2942] shadow-xs'
+                      ? 'text-[#0F2942]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Score Rules</span>
+                  {manageSection === 'rules' && (
+                    <motion.span
+                      layoutId="manage-section-pill"
+                      transition={EA_SPRING.snap}
+                      className="absolute inset-0 bg-white rounded-md shadow-xs"
+                    />
+                  )}
+                  <SlidersHorizontal className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                  <span className="relative z-10 truncate">Score Rules</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setManageSection('team')}
-                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`relative inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     manageSection === 'team'
-                      ? 'bg-white text-[#0F2942] shadow-xs'
+                      ? 'text-[#0F2942]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Teammates &amp; Boards</span>
+                  {manageSection === 'team' && (
+                    <motion.span
+                      layoutId="manage-section-pill"
+                      transition={EA_SPRING.snap}
+                      className="absolute inset-0 bg-white rounded-md shadow-xs"
+                    />
+                  )}
+                  <Users className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                  <span className="relative z-10 truncate">Teammates &amp; Boards</span>
                   {pendingResetCount > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums shrink-0">
+                    <span className="relative z-10 inline-flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums shrink-0">
                       {pendingResetCount}
                     </span>
                   )}
@@ -1736,11 +1611,10 @@ function MainApp() {
             )}
           </div>
         )}
-      </main>
+        </motion.div>
 
-      {/* Quiet RK HR Management Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-6 sm:mt-8 pb-16 md:pb-0">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
+        {/* Quiet RK HR Management Footer */}
+        <footer className="border-t border-slate-200/80 pt-5 mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-[#0F2942]">RK HR Management</span>
             <span aria-hidden="true">·</span>
@@ -1758,89 +1632,35 @@ function MainApp() {
               rkhrm.com
             </a>
           </div>
-        </div>
-      </footer>
-
-      {/* Mobile Fixed Bottom Thumb Navigation */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
-      >
-        <div className="grid grid-cols-5 h-14">
-          {navItems
-            .filter((item) => {
-              if (item.id === 'guide') return false;
-              if (isAdmin && item.id === 'badges') return false;
-              if (!isAdmin && item.id === 'activity') return false;
-              return true;
-            })
-            .map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              const shortLabel =
-                item.id === 'manage'
-                  ? 'Rules'
-                  : item.id === 'sheet'
-                  ? 'Carry Fwd'
-                  : item.label;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleNavigateTab(item.id)}
-                  className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                    active ? 'text-[#0F2942]' : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className={`w-5 h-5 ${active ? 'text-[#C81E1E]' : ''}`} />
-                  <span className="truncate max-w-full px-1">{shortLabel}</span>
-                  {item.badge && item.badge > 0 ? (
-                    <span className="absolute top-1 right-2 inline-flex items-center justify-center min-w-3.5 h-3.5 px-1 text-[9px] font-bold text-white bg-[#C81E1E] rounded-full tabular-nums">
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          {!isAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                if (!session) {
-                  requireLogin('Enter your name and email to add your points.');
-                  return;
-                }
-                handleNavigateTab('leaderboard');
-                setQuickScoreExpandSeq((n) => n + 1);
-              }}
-              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#C81E1E]"
-            >
-              <Plus className="w-5 h-5" />
-              <span>Add Score</span>
-            </button>
-          )}
-        </div>
-      </nav>
+        </footer>
+      </div>
 
       {/* Log / Edit Score Modal */}
-      {showScoreModal && session && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 rk-backdrop-in"
-        >
-          <div className="w-full max-w-2xl mx-auto max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-xl rk-modal-in">
-            <ScoreLoggerPanel
-              boardId={boardId}
-              members={members}
-              metrics={metrics}
-              scoringPolicy={board?.scoringPolicy || 'cumulative'}
-              currentAccountId={session.accountId}
-              currentUserEmail={session.email}
-              isAdmin={isAdmin}
-              initialMemberId={scoreModalMemberId}
-              editingEntry={editingEntry}
-              isModal
+      <AnimatePresence>
+        {showScoreModal && session && (
+          <motion.div
+            key="score-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
+          >
+            <div className="w-full max-w-2xl mx-auto max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-xl">
+              <ScoreLoggerPanel
+                boardId={boardId}
+                members={members}
+                metrics={metrics}
+                scoringPolicy={board?.scoringPolicy || 'cumulative'}
+                currentAccountId={session.accountId}
+                currentUserEmail={session.email}
+                isAdmin={isAdmin}
+                soundEnabled={soundEnabled}
+                initialMemberId={scoreModalMemberId}
+                editingEntry={editingEntry}
+                isModal
               onClose={() => {
                 setShowScoreModal(false);
                 setEditingEntry(null);
@@ -1939,22 +1759,38 @@ function MainApp() {
                   triggerReplayAfterSave(pendingReplay);
                 }
               }}
-            />
-          </div>
-        </div>
-      )}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Add Teammate Modal (Admin only) */}
-      {showAddMemberModal && session && isAdmin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
-        >
-          <form
-            onSubmit={handleAddMemberModalSubmit}
-            className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-4 shadow-xl"
+      <AnimatePresence>
+        {showAddMemberModal && session && isAdmin && (
+          <motion.div
+            key="add-member-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
           >
+            <motion.form
+              onSubmit={handleAddMemberModalSubmit}
+              initial={{ opacity: 0, y: 16, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{
+                opacity: 0,
+                y: 10,
+                scale: 0.98,
+                transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+              }}
+              transition={EA_SPRING.drawer}
+              className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-4 shadow-xl"
+            >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Add Teammate to Board</h2>
               <button
@@ -2011,21 +1847,37 @@ function MainApp() {
                 {addingMemberModal ? 'Adding...' : 'Add Teammate'}
               </button>
             </div>
-          </form>
-        </div>
-      )}
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Create New Board Modal */}
-      {showNewBoardModal && session && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
-        >
-          <form
-            onSubmit={handleCreateNewBoard}
-            className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-4 shadow-xl"
+      <AnimatePresence>
+        {showNewBoardModal && session && (
+          <motion.div
+            key="new-board-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
           >
+            <motion.form
+              onSubmit={handleCreateNewBoard}
+              initial={{ opacity: 0, y: 16, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{
+                opacity: 0,
+                y: 10,
+                scale: 0.98,
+                transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+              }}
+              transition={EA_SPRING.drawer}
+              className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-4 shadow-xl"
+            >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Create New Board</h2>
               <button
@@ -2082,92 +1934,121 @@ function MainApp() {
                 {creatingBoard ? 'Creating...' : 'Create Board'}
               </button>
             </div>
-          </form>
-        </div>
-      )}
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Email + Name Login Modal */}
-      {showLoginModal && (
-        <LoginModal
-          promptReason={loginPromptReason}
-          onClose={() => {
-            setShowLoginModal(false);
-            setPendingAction(null);
-          }}
-          onLogin={handleLogin}
-        />
-      )}
+      <AnimatePresence>
+        {showLoginModal && (
+          <LoginModal
+            key="login-modal"
+            promptReason={loginPromptReason}
+            onClose={() => {
+              setShowLoginModal(false);
+              setPendingAction(null);
+            }}
+            onLogin={handleLogin}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Account Settings & Delete Account Modal */}
-      {showAccountModal && session && (
-        <AccountModal
-          session={session}
-          initialFocusSection={accountFocusSection}
-          hasUnsavedDraft={hasQuickScoreDraft(boardId, session.accountId)}
-          onClose={() => {
-            setShowAccountModal(false);
-            setAccountFocusSection('profile');
-          }}
-          onUpdateProfile={async ({ name, department }) => {
-            const updated = await updateAccountProfile({
-              session,
-              name,
-              department,
-              currentBoardId: boardId,
-            });
-            setSession(updated);
-          }}
-          onSetPassword={async (newPassword) => {
-            const updated = await setAccountPassword({ session, newPassword });
-            setSession(updated);
-          }}
-          onChangePassword={async ({ currentPassword, newPassword }) => {
-            const updated = await changeAccountPassword({
-              session,
-              currentPassword,
-              newPassword,
-            });
-            setSession(updated);
-          }}
-          onSignOut={handleSignOut}
-          onDeleteAccount={handleDeleteAccount}
-        />
-      )}
-      {session && ownCfColumn && missedCheckInDays.length > 0 && (
-        <LeaveCheckInModal
-          memberName={ownCfColumn.displayName}
-          missedDays={missedCheckInDays}
-          fullDayTarget={cfConfig.fullDayTarget}
-          halfDayTarget={cfConfig.halfDayTarget}
-          onSubmit={async (items) => {
-            await submitLeaveCheckInBatch({
-              boardId,
-              columnId: ownCfColumn.columnId,
-              memberName: ownCfColumn.displayName,
-              actorAccountId: session.accountId,
-              items,
-            });
-            checkInSnoozedKeysRef.current.add(`${boardId}:${session.accountId}`);
-            setCheckInSnoozeTick((n) => n + 1);
-          }}
-          onSnooze={() => {
-            checkInSnoozedKeysRef.current.add(`${boardId}:${session.accountId}`);
-            setCheckInSnoozeTick((n) => n + 1);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {showAccountModal && session && (
+          <AccountModal
+            key="account-modal"
+            session={session}
+            initialFocusSection={accountFocusSection}
+            hasUnsavedDraft={hasQuickScoreDraft(boardId, session.accountId)}
+            onClose={() => {
+              setShowAccountModal(false);
+              setAccountFocusSection('profile');
+            }}
+            onUpdateProfile={async ({ name, department }) => {
+              const updated = await updateAccountProfile({
+                session,
+                name,
+                department,
+                currentBoardId: boardId,
+              });
+              setSession(updated);
+            }}
+            onSetPassword={async (newPassword) => {
+              const updated = await setAccountPassword({ session, newPassword });
+              setSession(updated);
+            }}
+            onChangePassword={async ({ currentPassword, newPassword }) => {
+              const updated = await changeAccountPassword({
+                session,
+                currentPassword,
+                newPassword,
+              });
+              setSession(updated);
+            }}
+            onSignOut={handleSignOut}
+            onDeleteAccount={handleDeleteAccount}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {session && ownCfColumn && missedCheckInDays.length > 0 && (
+          <LeaveCheckInModal
+            key="leave-checkin-modal"
+            memberName={ownCfColumn.displayName}
+            missedDays={missedCheckInDays}
+            fullDayTarget={cfConfig.fullDayTarget}
+            halfDayTarget={cfConfig.halfDayTarget}
+            onSubmit={async (items) => {
+              await submitLeaveCheckInBatch({
+                boardId,
+                columnId: ownCfColumn.columnId,
+                memberName: ownCfColumn.displayName,
+                actorAccountId: session.accountId,
+                items,
+              });
+              checkInSnoozedKeysRef.current.add(`${boardId}:${session.accountId}`);
+              setCheckInSnoozeTick((n) => n + 1);
+            }}
+            onSnooze={() => {
+              checkInSnoozedKeysRef.current.add(`${boardId}:${session.accountId}`);
+              setCheckInSnoozeTick((n) => n + 1);
+            }}
+          />
+        )}
+      </AnimatePresence>
       <CelebrationOverlay
         event={celebrationEvent}
         onComplete={handleCelebrationComplete}
       />
-    </div>
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            key="app-toast"
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: EA_DURATION.tab, ease: EA_EASE }}
+            className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-xs font-semibold ea-shadow-float border border-white/10"
+          >
+            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </AppShell>
   );
 }
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <MainApp />
-    </ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <MainApp />
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }

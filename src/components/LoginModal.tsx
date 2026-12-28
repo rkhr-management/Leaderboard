@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -235,12 +237,27 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const currentHeading = headingByStep[step];
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 rk-backdrop-in"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
     >
-      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-5 shadow-xl rk-modal-in">
+      <motion.div
+        initial={{ opacity: 0, y: 16, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{
+          opacity: 0,
+          y: 10,
+          scale: 0.98,
+          transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+        }}
+        transition={EA_SPRING.drawer}
+        className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-5 shadow-xl"
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -267,14 +284,30 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </button>
         </div>
 
-        {errorMsg && (
-          <div
-            role="alert"
-            className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+        <AnimatePresence>
+          {errorMsg && (
+            <motion.div
+              key="login-error"
+              role="alert"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+              className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+            >
+              {errorMsg}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={step}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15, ease: EA_EASE }}
           >
-            {errorMsg}
-          </div>
-        )}
 
         {step === 'email' && (
           <form onSubmit={handleEmailContinue} className="space-y-4">
@@ -545,7 +578,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
           </div>
         )}
-      </div>
-    </div>
+          </motion.div>
+        </AnimatePresence>
+      </motion.div>
+    </motion.div>
   );
 };

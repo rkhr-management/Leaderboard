@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, Check, CheckCircle2, KeyRound, LogOut, Trash2, X } from 'lucide-react';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import { AccountSession, ADMIN_ACCOUNT_ID, ADMIN_EMAIL, isPrimaryAdmin, VALIDATION_LIMITS } from '../types';
 import { getAdminPasswordStatus, submitPasswordResetRequest } from '../services/boardService';
 import {
@@ -253,12 +255,27 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   };
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 rk-backdrop-in"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45"
     >
-      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-5 shadow-xl rk-modal-in">
+      <motion.div
+        initial={{ opacity: 0, y: 16, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{
+          opacity: 0,
+          y: 10,
+          scale: 0.98,
+          transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+        }}
+        transition={EA_SPRING.drawer}
+        className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe space-y-5 shadow-xl"
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-slate-900">Your Account</h2>
@@ -297,14 +314,21 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           </div>
         )}
 
-        {errorMsg && (
-          <div
-            role="alert"
-            className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-          >
-            {errorMsg}
-          </div>
-        )}
+        <AnimatePresence>
+          {errorMsg && (
+            <motion.div
+              key="account-error"
+              role="alert"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+              className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+            >
+              {errorMsg}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>
@@ -377,24 +401,38 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 </p>
               )}
 
-              {passwordError && (
-                <div
-                  role="alert"
-                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-                >
-                  {passwordError}
-                </div>
-              )}
+              <AnimatePresence>
+                {passwordError && (
+                  <motion.div
+                    key="password-error"
+                    role="alert"
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                    className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                  >
+                    {passwordError}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-              {passwordSuccess && (
-                <div
-                  role="status"
-                  className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-1.5"
-                >
-                  <Check className="w-3.5 h-3.5 shrink-0" />
-                  <span>{passwordSuccess}</span>
-                </div>
-              )}
+              <AnimatePresence>
+                {passwordSuccess && (
+                  <motion.div
+                    key="password-success"
+                    role="status"
+                    initial={{ opacity: 0, y: -4, scale: 0.99 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                    transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                    className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>{passwordSuccess}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {effectiveHasPassword && (
                 <div>
@@ -489,21 +527,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 </button>
               </div>
 
-              {showForgotPanel && forgotPasswordMode === 'admin_server_hint' && (
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
-                  To reset the primary admin password on this server, update{' '}
-                  <span className="font-mono text-slate-900">ADMIN_PASSWORD</span> in{' '}
-                  <strong>Settings → Secrets</strong> (or remove{' '}
-                  <span className="font-mono text-slate-900">.runtime/admin-auth.json</span> to run
-                  first-time setup again).
-                </div>
-              )}
+              <AnimatePresence mode="wait">
+                {showForgotPanel && forgotPasswordMode === 'admin_server_hint' && (
+                  <motion.div
+                    key="forgot-admin-server"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.15, ease: EA_EASE }}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed"
+                  >
+                    To reset the primary admin password on this server, update{' '}
+                    <span className="font-mono text-slate-900">ADMIN_PASSWORD</span> in{' '}
+                    <strong>Settings → Secrets</strong> (or remove{' '}
+                    <span className="font-mono text-slate-900">.runtime/admin-auth.json</span> to run
+                    first-time setup again).
+                  </motion.div>
+                )}
 
-              {showForgotPanel && forgotPasswordMode === 'teammate_request' && (
-                <form
-                  onSubmit={handleTeammateResetRequest}
-                  className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
-                >
+                {showForgotPanel && forgotPasswordMode === 'teammate_request' && (
+                  <motion.form
+                    key="forgot-teammate"
+                    onSubmit={handleTeammateResetRequest}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.15, ease: EA_EASE }}
+                    className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
+                  >
                   <p className="text-xs text-slate-700 leading-relaxed">
                     Send a reset request to <strong>{ADMIN_EMAIL}</strong>. Once approved, you can
                     choose a new password on your next sign-in.
@@ -547,14 +598,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       </div>
                     </>
                   )}
-                </form>
-              )}
+                  </motion.form>
+                )}
 
-              {showForgotPanel && forgotPasswordMode === 'admin_firestore_reset' && (
-                <form
-                  onSubmit={handleAdminFirestoreReset}
-                  className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
-                >
+                {showForgotPanel && forgotPasswordMode === 'admin_firestore_reset' && (
+                  <motion.form
+                    key="forgot-admin-firestore"
+                    onSubmit={handleAdminFirestoreReset}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.15, ease: EA_EASE }}
+                    className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
+                  >
                   <p className="text-xs text-slate-700 leading-relaxed">
                     Since you are already signed in as <strong>{ADMIN_EMAIL}</strong>, you can set
                     a new admin password below without entering the old one.
@@ -623,126 +679,159 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       {resetSubmitting ? 'Resetting...' : 'Reset Admin Password'}
                     </button>
                   </div>
-                </form>
-              )}
+                  </motion.form>
+                )}
+              </AnimatePresence>
             </div>
           )}
         </div>
 
         {/* Sign Out Confirmation */}
         <div className="pt-5 border-t border-slate-200 space-y-3">
-          {!confirmSignOut ? (
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-900">Sign Out</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Stay signed in to keep quick access to your points and drafts.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDelete(false);
-                  setConfirmSignOut(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+          <AnimatePresence mode="wait">
+            {!confirmSignOut ? (
+              <motion.div
+                key="signout-idle"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15, ease: EA_EASE }}
+                className="flex items-center justify-between gap-3"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            </div>
-          ) : (
-            <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <div className="text-xs text-amber-950 space-y-1">
-                  <p className="font-semibold">Sign out of your account?</p>
-                  <p className="text-amber-900 leading-relaxed">
-                    {hasUnsavedDraft
-                      ? 'You have an unsaved Quick Score draft. Signing out hides your quick entry bar until you sign back in (your draft stays saved on this device).'
-                      : 'Your saved scores are safe, but you will need your password to sign back in and log new points.'}
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">Sign Out</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Stay signed in to keep quick access to your points and drafts.
                   </p>
                 </div>
-              </div>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmSignOut(false)}
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F]"
-                >
-                  Stay Signed In
-                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    onSignOut();
-                    onClose();
+                    setConfirmDelete(false);
+                    setConfirmSignOut(true);
                   }}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
-                  Sign Out Anyway
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
                 </button>
-              </div>
-            </div>
-          )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="signout-confirm"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15, ease: EA_EASE }}
+                className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 space-y-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="text-xs text-amber-950 space-y-1">
+                    <p className="font-semibold">Sign out of your account?</p>
+                    <p className="text-amber-900 leading-relaxed">
+                      {hasUnsavedDraft
+                        ? 'You have an unsaved Quick Score draft. Signing out hides your quick entry bar until you sign back in (your draft stays saved on this device).'
+                        : 'Your saved scores are safe, but you will need your password to sign back in and log new points.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSignOut(false)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F]"
+                  >
+                    Stay Signed In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSignOut();
+                      onClose();
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100"
+                  >
+                    Sign Out Anyway
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Delete Account */}
         <div className="pt-5 border-t border-slate-200 space-y-3">
-          {!confirmDelete ? (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-900">Delete Account</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Removes your profile, teammate record, and all your scores.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmSignOut(false);
-                  setConfirmDelete(true);
-                }}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
+          <AnimatePresence mode="wait">
+            {!confirmDelete ? (
+              <motion.div
+                key="delete-idle"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15, ease: EA_EASE }}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete Account</span>
-              </button>
-            </div>
-          ) : (
-            <div className="p-4 rounded-lg bg-red-50 border border-red-200 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                <div className="text-xs text-red-900 space-y-1">
-                  <p className="font-semibold">Permanently delete everything?</p>
-                  <p className="text-red-800 leading-relaxed">
-                    This will permanently delete your account, remove your name from the leaderboard,
-                    and erase all scores recorded for you or submitted by you.
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">Delete Account</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Removes your profile, teammate record, and all your scores.
                   </p>
                 </div>
-              </div>
-              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(false)}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                  onClick={() => {
+                    setConfirmSignOut(false);
+                    setConfirmDelete(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
                 >
-                  Cancel
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Account</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={handleDelete}
-                  className="px-3 py-2 text-xs font-semibold text-white bg-red-700 rounded-md hover:bg-red-800 disabled:opacity-60"
-                >
-                  {deleting ? 'Deleting all data...' : 'Yes, Delete Everything'}
-                </button>
-              </div>
-            </div>
-          )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="delete-confirm"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15, ease: EA_EASE }}
+                className="p-4 rounded-lg bg-red-50 border border-red-200 space-y-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                  <div className="text-xs text-red-900 space-y-1">
+                    <p className="font-semibold">Permanently delete everything?</p>
+                    <p className="text-red-800 leading-relaxed">
+                      This will permanently delete your account, remove your name from the leaderboard,
+                      and erase all scores recorded for you or submitted by you.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDelete}
+                    className="px-3 py-2 text-xs font-semibold text-white bg-red-700 rounded-md hover:bg-red-800 disabled:opacity-60"
+                  >
+                    {deleting ? 'Deleting all data...' : 'Yes, Delete Everything'}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

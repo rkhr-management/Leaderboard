@@ -14,7 +14,8 @@ import {
   writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, isDemoMode, OperationType } from '../firebase';
+import * as demoStore from './demoStore';
 import {
   AccountRecord,
   AccountSession,
@@ -174,6 +175,9 @@ export type LoginAuthMode =
   | 'admin_setup';
 
 export async function getAdminPasswordStatus(): Promise<AdminPasswordStatus> {
+  if (isDemoMode) {
+    return { configured: true, mode: 'env', backend: 'firestore' };
+  }
   try {
     const res = await fetch('/api/auth/admin-status', { cache: 'no-store' });
     const contentType = res.headers.get('content-type') || '';
@@ -196,6 +200,7 @@ export async function getAdminPasswordStatus(): Promise<AdminPasswordStatus> {
 
 export async function setupAdminPassword(password: string): Promise<void> {
   validatePasswordInput(password);
+  if (isDemoMode) return;
   const res = await fetch('/api/auth/admin-setup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -211,6 +216,7 @@ export async function verifyAdminPassword(password: string): Promise<void> {
   if (!password) {
     throw new Error('Please enter the admin password.');
   }
+  if (isDemoMode) return;
   const res = await fetch('/api/auth/admin-verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -230,6 +236,7 @@ export async function changeServerAdminPassword(params: {
     throw new Error('Please enter your current password.');
   }
   validatePasswordInput(params.newPassword);
+  if (isDemoMode) return;
   const res = await fetch('/api/auth/admin-change-password', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -245,6 +252,7 @@ export async function changeServerAdminPassword(params: {
 }
 
 export async function lookupAccountAuthState(rawEmail: string): Promise<AccountAuthLookup> {
+  if (isDemoMode) return demoStore.lookupAccountAuthState(rawEmail, hashEmail);
   const cleanEmail = clampString(rawEmail.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Please enter a valid email address.');
@@ -290,6 +298,7 @@ export async function authenticateOrCreateAccount(params: {
   mode: LoginAuthMode;
   currentBoardId: string;
 }): Promise<AccountSession> {
+  if (isDemoMode) return demoStore.authenticateOrCreateAccount(params, hashEmail);
   const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Please enter a valid email address.');
@@ -556,6 +565,7 @@ export async function setAccountPassword(params: {
   newPassword: string;
 }): Promise<AccountSession> {
   const validPassword = validatePasswordInput(params.newPassword);
+  if (isDemoMode) return demoStore.setAccountPassword(params.session);
 
   if (isPrimaryAdmin(params.session)) {
     const adminStatus = await getAdminPasswordStatus();
@@ -589,6 +599,7 @@ export async function changeAccountPassword(params: {
   newPassword: string;
 }): Promise<AccountSession> {
   const validNewPassword = validatePasswordInput(params.newPassword);
+  if (isDemoMode) return demoStore.setAccountPassword(params.session);
   const path = `accounts/${params.session.accountId}`;
   const accountRef = doc(db, 'accounts', params.session.accountId);
   let record: AccountRecord | null = null;
@@ -662,6 +673,7 @@ export async function submitPasswordResetRequest(params: {
   name?: string;
   note?: string;
 }): Promise<{ alreadyPending: boolean }> {
+  if (isDemoMode) return demoStore.submitPasswordResetRequest(params, hashEmail);
   const cleanEmail = clampString(params.email.toLowerCase(), VALIDATION_LIMITS.MAX_EMAIL_LEN);
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Please enter a valid email address.');
@@ -747,6 +759,7 @@ export function subscribeToPasswordResetRequests(
   onData: (requests: PasswordResetRequest[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToPasswordResetRequests(onData);
   const path = 'passwordResetRequests';
   const q = query(
     collection(db, 'passwordResetRequests'),
@@ -779,6 +792,7 @@ export async function approvePasswordResetRequest(params: {
   accountId: string;
   adminAccountId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.approvePasswordResetRequest(params);
   const batch = writeBatch(db);
   batch.update(doc(db, 'passwordResetRequests', params.requestId), {
     status: 'approved',
@@ -800,6 +814,7 @@ export async function dismissPasswordResetRequest(params: {
   requestId: string;
   adminAccountId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.dismissPasswordResetRequest(params);
   const path = `passwordResetRequests/${params.requestId}`;
   try {
     await updateDoc(doc(db, 'passwordResetRequests', params.requestId), {
@@ -818,6 +833,7 @@ export async function upsertWorkspaceProfile(params: {
   department: string;
   hasPassword?: boolean;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.upsertWorkspaceProfile(params);
   const cleanId = sanitizeId(params.accountId);
   const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
   const cleanDept = clampString(params.department, VALIDATION_LIMITS.MAX_DEPARTMENT_LEN);
@@ -852,6 +868,7 @@ export function subscribeToWorkspaceProfiles(
   onData: (profiles: WorkspaceProfile[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToWorkspaceProfiles(onData);
   const q = query(
     collection(db, 'workspaceProfiles'),
     where('isShared', '==', true)
@@ -871,6 +888,7 @@ export function subscribeToWorkspaceProfiles(
 }
 
 export async function verifySessionExists(accountId: string): Promise<AccountRecord | null> {
+  if (isDemoMode) return demoStore.verifySessionExists(accountId);
   const path = `accounts/${accountId}`;
   try {
     const snap = await getDoc(doc(db, 'accounts', accountId));
@@ -895,6 +913,7 @@ export async function updateAccountProfile(params: {
   department: string;
   currentBoardId: string;
 }): Promise<AccountSession> {
+  if (isDemoMode) return demoStore.updateAccountProfile(params);
   const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
   const cleanDept = clampString(params.department, VALIDATION_LIMITS.MAX_DEPARTMENT_LEN);
   if (!cleanName) throw new Error('Name is required.');
@@ -944,6 +963,7 @@ export async function deleteAccountAndAllData(params: {
   accountId: string;
   currentBoardId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.deleteAccountAndAllData(params);
   const accountPath = `accounts/${params.accountId}`;
   let joinedBoardIds: string[] = [];
 
@@ -1065,6 +1085,7 @@ export async function ensureBoardInitialized(
   actorAccountId: string,
   actorName: string
 ): Promise<string> {
+  if (isDemoMode) return demoStore.ensureBoardInitialized(rawBoardId, actorAccountId, actorName);
   const boardId = sanitizeId(rawBoardId);
   const boardRef = doc(db, 'boards', boardId);
   const boardPath = `boards/${boardId}`;
@@ -1135,6 +1156,7 @@ export async function createNewBoard(params: {
   userName: string;
   userDepartment: string;
 }): Promise<string> {
+  if (isDemoMode) return demoStore.createNewBoard(params);
   const boardId = generateId('board');
   const boardRef = doc(db, 'boards', boardId);
   const cleanName =
@@ -1220,6 +1242,7 @@ export function subscribeToBoard(
   onData: (board: ScoreBoard | null) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToBoard(boardId, onData);
   const path = `boards/${boardId}`;
   return onSnapshot(
     doc(db, 'boards', boardId),
@@ -1244,6 +1267,7 @@ export function subscribeToSharedBoards(
   onData: (boards: ScoreBoard[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToSharedBoards(onData);
   const path = 'boards';
   const q = query(collection(db, 'boards'), where('isShared', '==', true));
   return onSnapshot(
@@ -1268,6 +1292,7 @@ export function subscribeToMetrics(
   onData: (metrics: BoardMetric[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToMetrics(boardId, onData);
   const path = `boards/${boardId}/metrics`;
   const q = query(
     collection(db, 'boards', boardId, 'metrics'),
@@ -1298,6 +1323,7 @@ export function subscribeToMembers(
   onData: (members: BoardMember[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToMembers(boardId, onData);
   const path = `boards/${boardId}/members`;
   const q = query(
     collection(db, 'boards', boardId, 'members'),
@@ -1326,6 +1352,7 @@ export function subscribeToEntries(
   onData: (entries: ScoreEntry[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToEntries(boardId, onData);
   const path = `boards/${boardId}/entries`;
   const q = query(
     collection(db, 'boards', boardId, 'entries'),
@@ -1358,6 +1385,7 @@ export async function addBoardMember(params: {
   email?: string;
   avatarColor?: string;
 }): Promise<BoardMember> {
+  if (isDemoMode) return demoStore.addBoardMember(params);
   let resolvedLinkedAccountId = params.linkedAccountId || '';
   let resolvedName = clampString(params.name, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
   let resolvedRole = clampString(params.role, VALIDATION_LIMITS.MAX_ROLE_LEN);
@@ -1470,6 +1498,7 @@ export async function addBoardMember(params: {
 }
 
 export async function deleteBoardMember(boardId: string, memberId: string): Promise<void> {
+  if (isDemoMode) return demoStore.deleteBoardMember(boardId, memberId);
   const entriesPath = `boards/${boardId}/entries`;
   let entryIdsToDelete: string[] = [];
   let linkedAccountId = memberId.startsWith('member-acct-')
@@ -1533,6 +1562,7 @@ export async function setMemberAdminStatus(params: {
   isAdmin: boolean;
   linkedAccountId?: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.setMemberAdminStatus(params);
   const path = `boards/${params.boardId}/members/${params.memberId}`;
   try {
     await updateDoc(doc(db, 'boards', params.boardId, 'members', params.memberId), {
@@ -1567,6 +1597,7 @@ export async function setWorkspaceProfileAdminStatus(params: {
   accountId: string;
   isAdmin: boolean;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.setWorkspaceProfileAdminStatus(params);
   const cleanId = sanitizeId(params.accountId);
   const path = `workspaceProfiles/${cleanId}`;
   try {
@@ -1597,6 +1628,7 @@ export async function removeWorkspaceAccount(params: {
   accountId: string;
   currentBoardId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.removeWorkspaceAccount(params);
   const cleanId = sanitizeId(params.accountId);
   if (!cleanId) return;
 
@@ -1655,6 +1687,7 @@ export async function logScoreEntry(params: {
   submittedByAccountId: string;
   submittedByName: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.logScoreEntry(params);
   const entryId = generateId('score');
   const basePoints = clampNumber(
     params.basePoints,
@@ -1713,6 +1746,7 @@ export async function logScoreBatch(params: {
   submittedByAccountId: string;
   submittedByName: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.logScoreBatch(params);
   if (params.items.length === 0) return;
 
   const cleanMemberName =
@@ -1777,6 +1811,7 @@ export async function updateScoreEntry(params: {
   note: string;
   editedByAccountId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.updateScoreEntry(params);
   const basePoints = clampNumber(
     params.basePoints,
     VALIDATION_LIMITS.MIN_BASE_POINTS,
@@ -1812,6 +1847,7 @@ export async function updateScoreEntry(params: {
 }
 
 export async function deleteScoreEntry(boardId: string, entryId: string): Promise<void> {
+  if (isDemoMode) return demoStore.deleteScoreEntry(boardId, entryId);
   const path = `boards/${boardId}/entries/${entryId}`;
   try {
     await deleteDoc(doc(db, 'boards', boardId, 'entries', entryId));
@@ -1828,6 +1864,7 @@ export async function addBoardMetric(params: {
   description: string;
   createdByAccountId: string;
 }): Promise<BoardMetric> {
+  if (isDemoMode) return demoStore.addBoardMetric(params);
   const metricId = generateId('metric');
   const cleanName = clampString(params.name, VALIDATION_LIMITS.MAX_METRIC_NAME_LEN);
   if (!cleanName) throw new Error('Rule name is required.');
@@ -1883,6 +1920,7 @@ export async function updateBoardMetric(params: {
   multiplier: number;
   description: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.updateBoardMetric(params);
   const path = `boards/${params.boardId}/metrics/${params.metricId}`;
   try {
     await updateDoc(doc(db, 'boards', params.boardId, 'metrics', params.metricId), {
@@ -1906,6 +1944,7 @@ export async function updateBoardMetric(params: {
 }
 
 export async function deleteBoardMetric(boardId: string, metricId: string): Promise<void> {
+  if (isDemoMode) return demoStore.deleteBoardMetric(boardId, metricId);
   const path = `boards/${boardId}/metrics/${metricId}`;
   try {
     await deleteDoc(doc(db, 'boards', boardId, 'metrics', metricId));
@@ -1919,6 +1958,7 @@ export async function applyRecruitmentStagePresets(params: {
   existingMetrics: BoardMetric[];
   actorAccountId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.applyRecruitmentStagePresets(params);
   const path = `boards/${params.boardId}/metrics`;
   try {
     const batch = writeBatch(db);
@@ -1965,6 +2005,7 @@ export async function updateBoardDetails(params: {
   scoringPolicy?: ScoringPolicy;
   dailyTarget?: number;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.updateBoardDetails(params);
   const path = `boards/${params.boardId}`;
   const updates: Record<string, unknown> = {
     name: clampString(params.name, VALIDATION_LIMITS.MAX_BOARD_NAME_LEN) || 'RK HR Team Scoreboard',
@@ -1992,6 +2033,7 @@ export async function updateBoardDetails(params: {
 }
 
 export async function deleteBoard(rawBoardId: string): Promise<void> {
+  if (isDemoMode) return demoStore.deleteBoard(rawBoardId);
   const boardId = sanitizeId(rawBoardId);
   const subcollections: Array<
     | 'entries'
@@ -2091,6 +2133,7 @@ export function subscribeToCarryForwardSettings(
   onData: (settings: CarryForwardSettings | null) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToCarryForwardSettings(boardId, onData);
   const cleanBoardId = sanitizeId(boardId);
   const path = `boards/${cleanBoardId}/carryForwardSettings/default`;
   return onSnapshot(
@@ -2117,6 +2160,7 @@ export function subscribeToCarryForwardMembers(
   onData: (members: CarryForwardMember[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToCarryForwardMembers(boardId, onData);
   const cleanBoardId = sanitizeId(boardId);
   const path = `boards/${cleanBoardId}/carryForwardMembers`;
   const q = query(
@@ -2152,6 +2196,7 @@ export function subscribeToCarryForwardEntries(
   onData: (entries: CarryForwardEntry[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToCarryForwardEntries(boardId, onData);
   const cleanBoardId = sanitizeId(boardId);
   const path = `boards/${cleanBoardId}/carryForwardEntries`;
   const q = query(
@@ -2183,6 +2228,7 @@ export function subscribeToCarryForwardAlerts(
   onData: (alerts: CarryForwardAlert[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToCarryForwardAlerts(boardId, onData);
   const cleanBoardId = sanitizeId(boardId);
   const path = `boards/${cleanBoardId}/carryForwardAlerts`;
   const q = query(
@@ -2224,6 +2270,7 @@ export async function autoLinkCarryForwardColumnForAccount(params: {
   accountId: string;
   displayName: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.autoLinkCarryForwardColumnForAccount(params);
   const boardId = sanitizeId(params.boardId);
   const accountId = sanitizeId(params.accountId);
   const cleanName = clampString(params.displayName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
@@ -2304,6 +2351,7 @@ export async function syncCarryForwardAccountLinks(params: {
   actorAccountId: string;
   isAdmin: boolean;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.syncCarryForwardAccountLinks(params);
   const boardId = sanitizeId(params.boardId);
   const actorId = sanitizeId(params.actorAccountId);
 
@@ -2345,6 +2393,7 @@ export async function seedDecember2026CarryForwardSheet(params: {
   workspaceProfiles: WorkspaceProfile[];
   boardMembers: BoardMember[];
 }): Promise<void> {
+  if (isDemoMode) return demoStore.seedDecember2026CarryForwardSheet(params);
   const boardId = sanitizeId(params.boardId);
   const existingPromise = seedInFlightByBoard.get(boardId);
   if (existingPromise) return existingPromise;
@@ -2536,6 +2585,7 @@ export async function updateCarryForwardSettings(params: {
   trackingStartDate: string;
   leaveCheckInEnabled?: boolean;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.updateCarryForwardSettings(params);
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
   const fullDayTarget = Math.round(
@@ -2604,6 +2654,7 @@ export async function migrateLegacyCarryForwardSettings(params: {
   boardId: string;
   adminAccountId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.migrateLegacyCarryForwardSettings();
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
   const ref = doc(db, 'boards', boardId, 'carryForwardSettings', 'default');
@@ -2637,6 +2688,7 @@ export async function setCarryForwardLeaveCheckInEnabled(params: {
   adminAccountId: string;
   enabled: boolean;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.setCarryForwardLeaveCheckInEnabled(params);
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
   const enabled = Boolean(params.enabled);
@@ -2685,6 +2737,7 @@ export async function addCarryForwardColumn(params: {
   scheduleMode?: CarryForwardScheduleMode;
   customDailyTarget?: number;
 }): Promise<string> {
+  if (isDemoMode) return demoStore.addCarryForwardColumn(params);
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
   const displayName = clampString(params.displayName, VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN);
@@ -2740,6 +2793,7 @@ export async function updateCarryForwardColumn(params: {
   customDailyTarget?: number;
   tempHalfDayRanges?: TempHalfDayRange[];
 }): Promise<void> {
+  if (isDemoMode) return demoStore.updateCarryForwardColumn(params);
   const boardId = sanitizeId(params.boardId);
   const columnId = sanitizeId(params.columnId);
   const adminId = sanitizeId(params.adminAccountId);
@@ -2792,6 +2846,7 @@ export async function deleteCarryForwardColumn(params: {
   boardId: string;
   columnId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.deleteCarryForwardColumn(params);
   const boardId = sanitizeId(params.boardId);
   const columnId = sanitizeId(params.columnId);
 
@@ -2847,6 +2902,7 @@ export async function deleteCarryForwardColumnsForAccount(params: {
   boardId: string;
   accountId: string;
 }): Promise<number> {
+  if (isDemoMode) return demoStore.deleteCarryForwardColumnsForAccount(params);
   const boardId = sanitizeId(params.boardId);
   const cleanAccountId = sanitizeId(params.accountId);
   if (!cleanAccountId) return 0;
@@ -2883,6 +2939,7 @@ export async function cleanupOrphanedCarryForwardColumns(params: {
   cfMembers: CarryForwardMember[];
   boardMembers: BoardMember[];
 }): Promise<number> {
+  if (isDemoMode) return demoStore.cleanupOrphanedCarryForwardColumns(params);
   if (params.boardMembers.length === 0) return 0;
   const orphaned = findOrphanedCarryForwardColumns({
     cfMembers: params.cfMembers,
@@ -2911,6 +2968,7 @@ export async function upsertCarryForwardCell(params: {
   targetOverride?: number; // admin only (-1 when unused)
   highlighted?: boolean; // admin only
 }): Promise<void> {
+  if (isDemoMode) return demoStore.upsertCarryForwardCell(params);
   const boardId = sanitizeId(params.boardId);
   const columnId = sanitizeId(params.columnId);
   const actorId = sanitizeId(params.actorAccountId);
@@ -2992,6 +3050,7 @@ export async function clearCarryForwardCell(params: {
   columnId: string;
   dateKey: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.clearCarryForwardCell(params);
   const boardId = sanitizeId(params.boardId);
   const columnId = sanitizeId(params.columnId);
   const entryId = buildCarryForwardEntryId(params.dateKey.trim(), columnId);
@@ -3022,6 +3081,7 @@ export async function saveCarryForwardDateBatch(params: {
   adminAccountId: string;
   items: CarryForwardDateBatchItem[];
 }): Promise<number> {
+  if (isDemoMode) return demoStore.saveCarryForwardDateBatch(params);
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
   if (!isValidDateKeyString(params.dateKey)) {
@@ -3130,6 +3190,7 @@ export async function submitLeaveCheckInBatch(params: {
   actorAccountId: string;
   items: LeaveCheckInSubmissionItem[];
 }): Promise<void> {
+  if (isDemoMode) return demoStore.submitLeaveCheckInBatch(params);
   const boardId = sanitizeId(params.boardId);
   const columnId = sanitizeId(params.columnId);
   const actorId = sanitizeId(params.actorAccountId);
@@ -3200,6 +3261,7 @@ export async function markCarryForwardAlertRead(params: {
   boardId: string;
   alertId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.markCarryForwardAlertRead(params);
   const boardId = sanitizeId(params.boardId);
   const alertId = sanitizeId(params.alertId);
   const path = `boards/${boardId}/carryForwardAlerts/${alertId}`;
@@ -3217,6 +3279,7 @@ export async function markAllCarryForwardAlertsRead(params: {
   boardId: string;
   alertIds: string[];
 }): Promise<void> {
+  if (isDemoMode) return demoStore.markAllCarryForwardAlertsRead(params);
   if (params.alertIds.length === 0) return;
   const boardId = sanitizeId(params.boardId);
 
@@ -3242,6 +3305,7 @@ export function subscribeToCarryForwardHolidays(
   onData: (holidays: CarryForwardHoliday[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  if (isDemoMode) return demoStore.subscribeToCarryForwardHolidays(boardId, onData);
   const cleanBoardId = sanitizeId(boardId);
   const path = `boards/${cleanBoardId}/carryForwardHolidays`;
   const q = query(
@@ -3275,6 +3339,7 @@ export async function upsertCarryForwardHoliday(params: {
   label: string;
   adminAccountId: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.upsertCarryForwardHoliday(params);
   const boardId = sanitizeId(params.boardId);
   const adminId = sanitizeId(params.adminAccountId);
   const dateKey = params.dateKey.trim();
@@ -3316,6 +3381,7 @@ export async function deleteCarryForwardHoliday(params: {
   boardId: string;
   dateKey: string;
 }): Promise<void> {
+  if (isDemoMode) return demoStore.deleteCarryForwardHoliday(params);
   const boardId = sanitizeId(params.boardId);
   const dateKey = params.dateKey.trim();
   const path = `boards/${boardId}/carryForwardHolidays/${dateKey}`;
@@ -3338,6 +3404,7 @@ export async function syncMissingTeamColumnsToCarryForward(params: {
   boardMembers: BoardMember[];
   trackingStartDate?: string;
 }): Promise<number> {
+  if (isDemoMode) return demoStore.syncMissingTeamColumnsToCarryForward(params);
   const missing = findMissingTeamMembersForCarryForward({
     cfMembers: params.cfMembers,
     workspaceProfiles: params.workspaceProfiles,

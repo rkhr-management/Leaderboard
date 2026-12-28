@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpDown,
   Award,
@@ -18,6 +19,7 @@ import {
   TrendingUp,
   UserPlus,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BoardMember,
@@ -26,6 +28,7 @@ import {
   ScoreEntry,
   SortMode,
   TimeframeFilter,
+  VALIDATION_LIMITS,
 } from '../types';
 import {
   formatDateKeyLabel,
@@ -41,12 +44,19 @@ import {
   BadgeId,
   buildStandupSummaryText,
   computeBadgesByMember,
+  computeMemberStreak,
   computeRisingStar,
   computeWeeklyMatchup,
   computeWeeklyMiniSprints,
   formatSignedPts,
   ScoreReplayPayload,
 } from '../utils/engagement';
+import {
+  computeLeaderboardKpiStats,
+  computeProgressPct,
+  getPodiumOrder,
+} from '../utils/leaderboardStats';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import { AnimatedNumber } from './AnimatedNumber';
 import { DrawerBadgeList, InlineBadgeIcons } from './BadgeIcons';
 import { ScoreReplayCard } from './ScoreReplayCard';
@@ -131,63 +141,17 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   const [replayPhase, setReplayPhase] = useState<'holding' | 'counting' | 'sliding' | 'settled' | null>(null);
   const podiumSectionRef = useRef<HTMLElement | null>(null);
   const rankingsSectionRef = useRef<HTMLDivElement | null>(null);
-  const podiumWinnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const desktopRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const desktopRowRefs = useRef<Map<string, HTMLElement>>(new Map());
   const mobileCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const podiumFirstRectsRef = useRef<Map<string, { left: number; top: number }>>(new Map());
-  const desktopFirstRectsRef = useRef<Map<string, number>>(new Map());
-  const mobileFirstRectsRef = useRef<Map<string, number>>(new Map());
-  const flipCleanupTimersRef = useRef<number[]>([]);
-  const lastFlippedReplayIdRef = useRef<string | null>(null);
+  const standupTimerRef = useRef<number | null>(null);
 
-  const clearInlineFlipStyles = useCallback(() => {
-    flipCleanupTimersRef.current.forEach((id) => window.clearTimeout(id));
-    flipCleanupTimersRef.current = [];
-    podiumWinnerRefs.current.forEach((el) => {
-      el.style.transition = '';
-      el.style.transform = '';
-      el.style.position = '';
-      el.style.zIndex = '';
-    });
-    desktopRowRefs.current.forEach((el) => {
-      el.style.transition = '';
-      el.style.transform = '';
-      el.style.position = '';
-      el.style.zIndex = '';
-    });
-    mobileCardRefs.current.forEach((el) => {
-      el.style.transition = '';
-      el.style.transform = '';
-      el.style.position = '';
-      el.style.zIndex = '';
-    });
-  }, []);
-
-  const captureFirstRects = useCallback(() => {
-    const pMap = new Map<string, { left: number; top: number }>();
-    podiumWinnerRefs.current.forEach((el, id) => {
-      if (el.offsetParent !== null) {
-        const rect = el.getBoundingClientRect();
-        pMap.set(id, { left: rect.left, top: rect.top });
+  useEffect(() => {
+    return () => {
+      if (standupTimerRef.current !== null) {
+        window.clearTimeout(standupTimerRef.current);
+        standupTimerRef.current = null;
       }
-    });
-    podiumFirstRectsRef.current = pMap;
-
-    const dMap = new Map<string, number>();
-    desktopRowRefs.current.forEach((el, id) => {
-      if (el.offsetParent !== null) {
-        dMap.set(id, el.getBoundingClientRect().top);
-      }
-    });
-    desktopFirstRectsRef.current = dMap;
-
-    const mMap = new Map<string, number>();
-    mobileCardRefs.current.forEach((el, id) => {
-      if (el.offsetParent !== null) {
-        mMap.set(id, el.getBoundingClientRect().top);
-      }
-    });
-    mobileFirstRectsRef.current = mMap;
+    };
   }, []);
 
   const isSignedIn = Boolean(currentAccountId);
@@ -498,17 +462,33 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     return highest > 0 ? highest : 1;
   }, [displayRows, isReplayActive, topPositiveScore]);
 
+  const streakByMember = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of members) {
+      map.set(m.id, computeMemberStreak(m.id, entries));
+    }
+    return map;
+  }, [entries, members]);
+
+  const kpiStats = useMemo(
+    () =>
+      computeLeaderboardKpiStats({
+        rows,
+        entries: filteredEntries,
+        members,
+        dailyMemberTarget: VALIDATION_LIMITS.DEFAULT_DAILY_TARGET,
+      }),
+    [filteredEntries, members, rows]
+  );
+
+  const podiumSlots = useMemo(() => getPodiumOrder(displayTopThree), [displayTopThree]);
+
   // 3-beat post-save replay controller: holding -> counting -> sliding -> settled
   useEffect(() => {
     if (!activeReplay) {
       setReplayPhase(null);
-      lastFlippedReplayIdRef.current = null;
-      clearInlineFlipStyles();
       return;
     }
-
-    clearInlineFlipStyles();
-    lastFlippedReplayIdRef.current = null;
 
     setViewMode('overall');
     setTimeframe('month');
@@ -581,7 +561,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     }, 460);
 
     const slideTimer = window.setTimeout(() => {
-      captureFirstRects();
       setReplayPhase('sliding');
     }, 1140);
 
@@ -598,123 +577,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeReplay?.id]);
-
-  // Compositor-only FLIP sliding when switching from pre-save order to post-save order
-  useLayoutEffect(() => {
-    if (replayPhase !== 'sliding' || !activeReplay) return;
-    if (lastFlippedReplayIdRef.current === activeReplay.id) return;
-    lastFlippedReplayIdRef.current = activeReplay.id;
-
-    const isDrop = activeReplay.isDeduction || activeReplay.rankDelta < 0;
-    const durationMs = isDrop
-      ? 680
-      : Math.min(920, 720 + Math.abs(activeReplay.rankDelta) * 45);
-    const easing = isDrop
-      ? 'cubic-bezier(0.25, 0.1, 0.25, 1)'
-      : 'cubic-bezier(0.22, 1, 0.36, 1)';
-
-    const animateGroup = (
-      refs: Map<string, HTMLElement>,
-      firstRects: Map<string, number>
-    ) => {
-      const moving: Array<{ el: HTMLElement; deltaY: number; isTarget: boolean }> = [];
-      refs.forEach((el, id) => {
-        if (el.offsetParent === null) return;
-        const firstTop = firstRects.get(id);
-        if (firstTop === undefined) return;
-        const lastTop = el.getBoundingClientRect().top;
-        const deltaY = firstTop - lastTop;
-        if (Math.abs(deltaY) < 0.5) return;
-        moving.push({ el, deltaY, isTarget: id === activeReplay.memberId });
-      });
-
-      if (moving.length === 0) return;
-
-      // Invert immediately with no transition
-      for (const item of moving) {
-        item.el.style.transition = 'none';
-        item.el.style.transform = `translate3d(0, ${item.deltaY}px, 0)`;
-        item.el.style.position = 'relative';
-        item.el.style.zIndex = item.isTarget ? '20' : '5';
-      }
-
-      // Force synchronous reflow so the starting transform commits before transitioning to 0
-      void moving[0].el.getBoundingClientRect();
-
-      const rafId = window.requestAnimationFrame(() => {
-        for (const item of moving) {
-          item.el.style.transition = `transform ${durationMs}ms ${easing}`;
-          item.el.style.transform = 'translate3d(0, 0, 0)';
-        }
-      });
-
-      const cleanupTimer = window.setTimeout(() => {
-        window.cancelAnimationFrame(rafId);
-        for (const item of moving) {
-          item.el.style.transition = '';
-          item.el.style.transform = '';
-          item.el.style.position = '';
-          item.el.style.zIndex = '';
-        }
-      }, durationMs + 50);
-
-      flipCleanupTimersRef.current.push(cleanupTimer);
-    };
-
-    const animatePodiumWinners = () => {
-      const moving: Array<{ el: HTMLElement; deltaX: number; deltaY: number; isTarget: boolean }> = [];
-      podiumWinnerRefs.current.forEach((el, id) => {
-        if (el.offsetParent === null) return;
-        const first = podiumFirstRectsRef.current.get(id);
-        if (!first) return;
-        const last = el.getBoundingClientRect();
-        const deltaX = first.left - last.left;
-        const deltaY = first.top - last.top;
-        if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
-        moving.push({ el, deltaX, deltaY, isTarget: id === activeReplay.memberId });
-      });
-
-      if (moving.length === 0) return;
-
-      for (const item of moving) {
-        item.el.style.transition = 'none';
-        item.el.style.transform = `translate3d(${item.deltaX}px, ${item.deltaY}px, 0)`;
-        item.el.style.position = 'relative';
-        item.el.style.zIndex = item.isTarget ? '30' : '15';
-      }
-
-      void moving[0].el.getBoundingClientRect();
-
-      const rafId = window.requestAnimationFrame(() => {
-        for (const item of moving) {
-          item.el.style.transition = `transform ${durationMs}ms ${easing}`;
-          item.el.style.transform = 'translate3d(0, 0, 0)';
-        }
-      });
-
-      const cleanupTimer = window.setTimeout(() => {
-        window.cancelAnimationFrame(rafId);
-        for (const item of moving) {
-          item.el.style.transition = '';
-          item.el.style.transform = '';
-          item.el.style.position = '';
-          item.el.style.zIndex = '';
-        }
-      }, durationMs + 50);
-
-      flipCleanupTimersRef.current.push(cleanupTimer);
-    };
-
-    animatePodiumWinners();
-    animateGroup(desktopRowRefs.current, desktopFirstRectsRef.current);
-    animateGroup(mobileCardRefs.current, mobileFirstRectsRef.current);
-  }, [activeReplay, replayPhase]);
-
-  useEffect(() => {
-    return () => {
-      clearInlineFlipStyles();
-    };
-  }, [clearInlineFlipStyles]);
 
   const cancelReplayIfActive = useCallback(() => {
     if (activeReplay && onClearReplay) {
@@ -884,15 +746,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Unified Executive Navy Header (Board + Month + Timeframe + Recap) */}
-      <header className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+      <header className="bg-[#0F2942] text-white rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
         <div className="min-w-0">
-          <p className="text-[11px] text-slate-300 font-medium truncate">
+          <p className="text-[11px] text-slate-300 font-medium">
             Right Candidate at Right Place · Monthly Board
           </p>
-          <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white truncate">
+          <h1 className="text-lg sm:text-xl font-bold font-display tracking-tight text-white leading-snug">
             {boardName || (boardLoading ? 'Loading board...' : 'RK HR Team Scoreboard')}
           </h1>
-          <p className="text-xs text-slate-300/85 mt-0.5 truncate">
+          <p className="text-xs text-slate-300/85 mt-0.5 leading-snug">
             {boardDescription ? (
               <>
                 <span>{boardDescription}</span>
@@ -912,10 +774,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-2 shrink-0">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 shrink-0">
           {boardSwitcherSlot && <div className="w-full sm:w-auto min-w-0">{boardSwitcherSlot}</div>}
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-2">
+          <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
             {/* Dark Month Stepper */}
             <div className="inline-flex items-center bg-[#163A5F] border border-white/15 rounded-lg p-0.5 shrink-0">
               <button
@@ -970,13 +832,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   cancelReplayIfActive();
                   setTimeframe('month');
                 }}
-                className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   timeframe === 'month'
-                    ? 'bg-white text-[#0F2942] shadow-xs'
+                    ? 'text-[#0F2942]'
                     : 'text-slate-200 hover:text-white'
                 }`}
               >
-                {formatShortMonthLabel(selectedMonth)}
+                {timeframe === 'month' && (
+                  <motion.span
+                    layoutId="lb-timeframe-pill"
+                    transition={EA_SPRING.snap}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{formatShortMonthLabel(selectedMonth)}</span>
               </button>
               {isViewingCurrentMonth && (
                 <button
@@ -985,18 +854,25 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     cancelReplayIfActive();
                     setTimeframe('today');
                   }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     timeframe === 'today'
-                      ? 'bg-white text-[#0F2942] shadow-xs'
+                      ? 'text-[#0F2942]'
                       : 'text-slate-200 hover:text-white'
                   }`}
                 >
+                  {timeframe === 'today' && (
+                    <motion.span
+                      layoutId="lb-timeframe-pill"
+                      transition={EA_SPRING.snap}
+                      className="absolute inset-0 bg-white rounded-md shadow-xs"
+                    />
+                  )}
                   <Flame
-                    className={`w-3.5 h-3.5 ${
+                    className={`relative z-10 w-3.5 h-3.5 ${
                       timeframe === 'today' ? 'text-amber-600' : 'text-amber-300'
                     }`}
                   />
-                  <span>Today</span>
+                  <span className="relative z-10">Today</span>
                 </button>
               )}
             </div>
@@ -1024,10 +900,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 try {
                   await navigator.clipboard.writeText(text);
                   setStandupCopied('copied');
-                  setTimeout(() => setStandupCopied('idle'), 2400);
+                  if (standupTimerRef.current !== null) {
+                    window.clearTimeout(standupTimerRef.current);
+                  }
+                  standupTimerRef.current = window.setTimeout(() => {
+                    standupTimerRef.current = null;
+                    setStandupCopied('idle');
+                  }, 2400);
                 } catch {
                   setStandupCopied('error');
-                  setTimeout(() => setStandupCopied('idle'), 2800);
+                  if (standupTimerRef.current !== null) {
+                    window.clearTimeout(standupTimerRef.current);
+                  }
+                  standupTimerRef.current = window.setTimeout(() => {
+                    standupTimerRef.current = null;
+                    setStandupCopied('idle');
+                  }, 2800);
                 }
               }}
               title="Copy a WhatsApp / Slack ready standup recap of the current leaderboard"
@@ -1272,16 +1160,16 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       )}
 
       {/* Authentic Stepped 2 · 1 · 3 Victory Podium */}
-      {!loading && !isEmptyMonth && displayTopThree.length > 0 && (
+      {!loading && !isEmptyMonth && podiumSlots.length > 0 && (
         <section
           ref={podiumSectionRef}
           aria-label={timeframe === 'today' ? "Today's Top 3 podium" : 'Monthly Top 3 podium'}
-          className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs scroll-mt-20"
+          className="ea-card rounded-2xl overflow-hidden scroll-mt-20"
         >
           {/* Stage Header */}
           <div className="px-4 sm:px-6 pt-4 pb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 font-display">
-              <Crown className="w-4 h-4 text-amber-500 fill-amber-400 shrink-0" />
+              <Crown className="w-4 h-4 text-[var(--color-ea-gold)] fill-amber-400 shrink-0" />
               <span>
                 Top 3 Podium · {timeframe === 'today' ? 'Today' : formatShortMonthLabel(selectedMonth)}
               </span>
@@ -1290,19 +1178,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </div>
 
           {/* Spotlight Arena */}
-          <div className="relative bg-gradient-to-b from-white via-slate-50/40 to-slate-100/70 pt-5 sm:pt-7">
+          <div className="relative bg-gradient-to-b from-white via-[var(--color-ea-surface)] to-slate-100/70 pt-5 sm:pt-7">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_50%_28%,rgba(251,191,36,0.14),transparent_60%)]"
+              className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_50%_28%,rgba(217,119,6,0.16),transparent_60%)]"
             />
 
             <div className="relative grid grid-cols-3 items-end gap-1.5 sm:gap-3 px-2.5 sm:px-6 lg:px-10 max-w-4xl mx-auto">
-              {[
-                { slotIdx: 1, place: 2 },
-                { slotIdx: 0, place: 1 },
-                { slotIdx: 2, place: 3 },
-              ].map(({ slotIdx, place }) => {
-                const item = displayTopThree[slotIdx];
+              {podiumSlots.map(({ item, slotIdx, place }) => {
                 const isFirst = place === 1;
                 const isSecond = place === 2;
 
@@ -1370,13 +1253,19 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   ? 'bg-gradient-to-b from-amber-200 to-amber-400 border-t border-amber-100'
                   : isSecond
                     ? 'bg-gradient-to-b from-slate-200 to-slate-400 border-t border-slate-100'
-                    : 'bg-gradient-to-b from-red-200 to-red-500 border-t border-red-100';
+                    : 'bg-gradient-to-b from-orange-200 to-orange-500 border-t border-orange-100';
 
                 const bodyClass = isFirst
-                  ? 'bg-gradient-to-b from-amber-500 via-amber-600 to-[#B45309]'
+                  ? 'bg-gradient-to-b from-amber-500 via-amber-600 to-[#B45309] ea-shadow-podium-gold'
                   : isSecond
-                    ? 'bg-gradient-to-b from-[#1E3A5F] via-[#0F2942] to-[#0A1D2F]'
-                    : 'bg-gradient-to-b from-[#C81E1E] via-[#A61717] to-[#7F1D1D]';
+                    ? 'bg-gradient-to-b from-[#334155] via-[#1E293B] to-[#0F172A]'
+                    : 'bg-gradient-to-b from-[#C2410C] via-[#9A3412] to-[#7C2D12]';
+
+                const memberStreak = streakByMember.get(item.member.id) ?? 0;
+                const dailyPct = computeProgressPct(
+                  item.todayPoints,
+                  VALIDATION_LIMITS.DEFAULT_DAILY_TARGET
+                );
 
                 const staggerDelay = isSecond ? '0ms' : isFirst ? '70ms' : '140ms';
                 const memberBadges = badgesByMember[item.member.id] ?? [];
@@ -1404,7 +1293,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   );
 
                 return (
-                  <button
+                  <motion.button
+                    layout="position"
+                    transition={EA_SPRING.reorder}
                     key={item.member.id}
                     type="button"
                     onClick={() => openMemberDrawer(item.member.id)}
@@ -1412,18 +1303,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     className="group flex flex-col items-center justify-end text-center w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F2942] rounded-t-xl rk-stagger-in cursor-pointer"
                   >
                     {/* Clean Elevated Winner Above the Pedestal (Avatar + Rank Coin + Name + Role) */}
-                    <div
-                      ref={(el) => {
-                        if (el) podiumWinnerRefs.current.set(item.member.id, el);
-                        else podiumWinnerRefs.current.delete(item.member.id);
-                      }}
-                      className="w-full"
-                    >
+                    <div className="w-full">
                       <div className="flex flex-col items-center w-full px-0.5 sm:px-2 pb-3 sm:pb-4 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1">
                         <div className="relative flex flex-col items-center">
                           {isFirst ? (
                             <svg
-                              key={`crown-1-${item.member.id}`}
+                              key={`crown-1-${item.member.id}-${Math.round(item.totalPoints)}-${timeframe}`}
                               viewBox="0 0 36 22"
                               fill="none"
                               xmlns="http://www.w3.org/2000/svg"
@@ -1566,7 +1451,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               <AnimatedNumber
                                 value={item.totalPoints}
                                 formatter={formatPoints}
-                                durationMs={isPodiumReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                                durationMs={420}
+                                pulseOnChange
                                 className={`font-mono tabular-nums font-black text-white ${
                                   isFirst ? 'text-lg sm:text-3xl' : isSecond ? 'text-base sm:text-2xl' : 'text-sm sm:text-xl'
                                 }`}
@@ -1576,7 +1462,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               </span>
                             </div>
 
-                            <span className="hidden sm:inline mt-1 text-[10px] font-mono tabular-nums text-white/80 leading-none">
+                            <span className="hidden sm:inline mt-1 text-[10px] font-mono tabular-nums text-white/85 leading-none">
                               Today{' '}
                               {item.todayPoints > 0
                                 ? `+${formatPoints(item.todayPoints)}`
@@ -1584,6 +1470,30 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   ? formatPoints(item.todayPoints)
                                   : '0'}
                             </span>
+
+                            {/* Streak chip + subtle daily target progress bar */}
+                            <div className="mt-2 w-full max-w-[120px] flex flex-col items-center gap-1">
+                              {memberStreak > 0 && (
+                                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[9px] sm:text-[10px] font-mono font-bold text-white leading-none">
+                                  <Flame className="w-2.5 h-2.5 text-amber-200 shrink-0" />
+                                  <span>{memberStreak}d</span>
+                                </span>
+                              )}
+                              <div
+                                className="h-1 w-full rounded-full bg-white/20 overflow-hidden"
+                                title={`Daily pace: ${dailyPct}% of target`}
+                              >
+                                <motion.div
+                                  initial={{ scaleX: 0 }}
+                                  animate={{ scaleX: dailyPct <= 0 ? 0 : Math.min(1, dailyPct / 100) }}
+                                  transition={EA_SPRING.reorder}
+                                  style={{ transformOrigin: 'left center' }}
+                                  className={`h-full w-full rounded-full ${
+                                    dailyPct >= 100 ? 'bg-emerald-300' : 'bg-white/85'
+                                  }`}
+                                />
+                              </div>
+                            </div>
                           </div>
 
                           {/* Badges pinned directly on the pedestal below the score */}
@@ -1623,7 +1533,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         </span>
                       </div>
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1637,121 +1547,228 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </section>
       )}
 
-      {/* Board Overview Strip (4 Unique Metrics, Zero Duplicates) */}
+      {/* Executive Arcade KPI Strip (Team Total, Today's Velocity, Streak Leader, Top Source) */}
       {!hideChrome && (
         <section
           aria-label="Monthly overview"
-          className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3"
         >
-        <div className="p-3.5 sm:px-5 sm:py-4 border-b border-r lg:border-b-0 border-slate-200 min-w-0">
-          <p className="text-[11px] font-medium text-slate-500 truncate">
-            {isAdmin
-              ? timeframe === 'today'
-                ? 'Team Today Total'
-                : `${formatShortMonthLabel(selectedMonth)} Total`
-              : timeframe === 'today'
-                ? 'My Today Total'
-                : `My ${formatShortMonthLabel(selectedMonth)} Total`}
-          </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
-            {loading || !canViewScopedOverview ? (
-              '—'
-            ) : (
-              <>
-                <AnimatedNumber value={scopedMonthPoints} formatter={formatPoints} /> pts
-              </>
-            )}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {!canViewScopedOverview
-              ? 'Sign in to view yours'
-              : timeframe === 'today'
-                ? isAdmin
-                  ? 'Live team today'
-                  : 'Your live today'
-                : isAdmin
-                  ? `${formatShortMonthLabel(selectedMonth)} cumulative`
-                  : `Your ${formatShortMonthLabel(selectedMonth)} score`}
-          </p>
-        </div>
-
-        <div className="p-3.5 sm:px-5 sm:py-4 border-b lg:border-b-0 lg:border-r border-slate-200 min-w-0">
-          <p className="text-[11px] font-medium text-slate-500 truncate">
-            {isAdmin ? "Today's Activity" : "My Today's Activity"}
-          </p>
-          <p
-            className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
-              !canViewScopedOverview
-                ? 'text-slate-900'
-                : scopedTodayPoints > 0
-                  ? 'text-emerald-700'
-                  : scopedTodayPoints < 0
-                    ? 'text-[#C81E1E]'
-                    : 'text-slate-900'
-            }`}
+          {/* 1. Team Total */}
+          <div
+            style={{ ['--rk-delay' as string]: '0ms' }}
+            className="ea-card rk-card-lift rk-stagger-in rounded-2xl p-3.5 sm:px-4 sm:py-3.5 min-w-0 flex flex-col justify-between gap-1.5"
           >
-            {loading || !canViewScopedOverview ? (
-              '—'
-            ) : isViewingCurrentMonth ? (
-              <>
-                <AnimatedNumber
-                  value={scopedTodayPoints}
-                  formatter={(val) => {
-                    const rounded = Math.round(val * 100) / 100;
-                    return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 truncate">
+                {isAdmin
+                  ? timeframe === 'today'
+                    ? 'Team Today'
+                    : `${formatShortMonthLabel(selectedMonth)} Total`
+                  : timeframe === 'today'
+                    ? 'My Today'
+                    : `My ${formatShortMonthLabel(selectedMonth)}`}
+              </p>
+              <span className="w-6 h-6 rounded-lg bg-[var(--color-ea-navy-soft)] text-[var(--color-ea-navy)] flex items-center justify-center shrink-0">
+                <Award className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 truncate leading-tight">
+              {loading || !canViewScopedOverview ? (
+                '—'
+              ) : (
+                <>
+                  <AnimatedNumber
+                    value={isAdmin ? kpiStats.teamTotalPoints : scopedMonthPoints}
+                    formatter={formatPoints}
+                    durationMs={420}
+                    pulseOnChange
+                  />{' '}
+                  <span className="text-xs font-semibold text-slate-400">pts</span>
+                </>
+              )}
+            </p>
+            <p className="text-[11px] text-slate-500 truncate">
+              {!canViewScopedOverview
+                ? 'Sign in to view yours'
+                : `${kpiStats.activeContributors} of ${kpiStats.totalMembers} active`}
+            </p>
+          </div>
+
+          {/* 2. Today's Velocity vs Target */}
+          <div
+            style={{ ['--rk-delay' as string]: '30ms' }}
+            className="ea-card rk-card-lift rk-stagger-in rounded-2xl p-3.5 sm:px-4 sm:py-3.5 min-w-0 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 truncate">
+                {isAdmin ? "Today's Velocity" : "My Today's Pace"}
+              </p>
+              <span className="w-6 h-6 rounded-lg bg-[var(--color-ea-emerald-soft)] text-[var(--color-ea-emerald)] flex items-center justify-center shrink-0">
+                <Zap className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <p
+              className={`text-lg sm:text-2xl font-bold font-mono tabular-nums truncate leading-tight ${
+                !canViewScopedOverview
+                  ? 'text-slate-900'
+                  : (isAdmin ? kpiStats.todayVelocityPoints : scopedTodayPoints) > 0
+                    ? 'text-[var(--color-ea-emerald)]'
+                    : (isAdmin ? kpiStats.todayVelocityPoints : scopedTodayPoints) < 0
+                      ? 'text-[var(--color-ea-crimson)]'
+                      : 'text-slate-900'
+              }`}
+            >
+              {loading || !canViewScopedOverview ? (
+                '—'
+              ) : isViewingCurrentMonth ? (
+                <>
+                  <AnimatedNumber
+                    value={isAdmin ? kpiStats.todayVelocityPoints : scopedTodayPoints}
+                    durationMs={420}
+                    pulseOnChange
+                    formatter={(val) => {
+                      const rounded = Math.round(val * 100) / 100;
+                      return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
+                    }}
+                  />{' '}
+                  <span className="text-xs font-semibold text-slate-400">
+                    / {isAdmin ? kpiStats.dailyTeamTarget : VALIDATION_LIMITS.DEFAULT_DAILY_TARGET}
+                  </span>
+                </>
+              ) : isViewingFutureMonth ? (
+                'Upcoming'
+              ) : (
+                'Past month'
+              )}
+            </p>
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{
+                    scaleX:
+                      loading || !canViewScopedOverview || !isViewingCurrentMonth
+                        ? 0
+                        : Math.max(
+                            0,
+                            Math.min(
+                              1,
+                              (isAdmin
+                                ? kpiStats.velocityPct
+                                : computeProgressPct(
+                                    scopedTodayPoints,
+                                    VALIDATION_LIMITS.DEFAULT_DAILY_TARGET
+                                  )) / 100
+                            )
+                          ),
                   }}
-                />{' '}
-                pts
-              </>
-            ) : isViewingFutureMonth ? (
-              'Upcoming'
-            ) : (
-              'Past month'
-            )}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {!canViewScopedOverview
-              ? 'Sign in to view yours'
-              : isViewingCurrentMonth
-                ? isAdmin
-                  ? 'Live team today total'
-                  : 'Your live today total'
-                : formatShortMonthLabel(selectedMonth)}
-          </p>
-        </div>
+                  transition={EA_SPRING.reorder}
+                  style={{ transformOrigin: 'left center' }}
+                  className="h-full w-full rounded-full bg-[var(--color-ea-emerald)]"
+                />
+              </div>
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 truncate">
+                {loading || !canViewScopedOverview
+                  ? 'Sign in to view'
+                  : isViewingCurrentMonth
+                    ? `${
+                        isAdmin
+                          ? kpiStats.velocityPct
+                          : computeProgressPct(
+                              scopedTodayPoints,
+                              VALIDATION_LIMITS.DEFAULT_DAILY_TARGET
+                            )
+                      }% of daily target`
+                    : formatShortMonthLabel(selectedMonth)}
+              </p>
+            </div>
+          </div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 border-r border-slate-200 min-w-0">
-          <p className="text-[11px] font-medium text-slate-500 truncate">Active Roster</p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
-            {loading ? '—' : members.length}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {loading ? '—' : `${activeContributorsCount} with scores`}
-          </p>
-        </div>
-
-        <div className="p-3.5 sm:px-5 sm:py-4 min-w-0">
-          <p className="text-[11px] font-medium text-slate-500 truncate">
-            {isAdmin ? 'Updates Logged' : 'My Updates'}
-          </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0F2942] truncate">
-            {loading || !canViewScopedOverview ? (
-              '—'
+          {/* 3. Streak Leader */}
+          <div
+            style={{ ['--rk-delay' as string]: '60ms' }}
+            className="ea-card rk-card-lift rk-stagger-in rounded-2xl p-3.5 sm:px-4 sm:py-3.5 min-w-0 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 truncate">
+                Streak Leader
+              </p>
+              <span className="w-6 h-6 rounded-lg bg-[var(--color-ea-gold-soft)] text-[var(--color-ea-gold)] flex items-center justify-center shrink-0">
+                <Flame className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            {loading ? (
+              <p className="text-lg sm:text-xl font-bold font-mono text-slate-900">—</p>
+            ) : kpiStats.streakLeader ? (
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-7 h-7 rounded-lg text-[11px] font-bold text-white flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: kpiStats.streakLeader.avatarColor }}
+                >
+                  {getInitials(kpiStats.streakLeader.memberName)}
+                </span>
+                <p className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                  {kpiStats.streakLeader.memberName}
+                </p>
+              </div>
             ) : (
-              <AnimatedNumber
-                value={scopedEntriesForOverview.length}
-                formatter={(val) => Math.round(val).toLocaleString()}
-              />
+              <p className="text-sm font-semibold text-slate-500 truncate">No active streak</p>
             )}
-          </p>
-          <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
-            {!canViewScopedOverview
-              ? 'Sign in to view yours'
-              : scopedEntriesForOverview.length === 0
-                ? 'No entries yet'
-                : `Avg ${avgPointsPerUpdate > 0 ? `+${formatPoints(avgPointsPerUpdate)}` : formatPoints(avgPointsPerUpdate)} pts/entry`}
-          </p>
-        </div>
+            <p className="text-[11px] font-mono tabular-nums text-slate-500 truncate">
+              {loading
+                ? '—'
+                : kpiStats.streakLeader
+                  ? `${kpiStats.streakLeader.streakDays}-day consecutive streak`
+                  : 'Log positive pts to ignite'}
+            </p>
+          </div>
+
+          {/* 4. Top Source / Stage */}
+          <div
+            style={{ ['--rk-delay' as string]: '90ms' }}
+            className="ea-card rk-card-lift rk-stagger-in rounded-2xl p-3.5 sm:px-4 sm:py-3.5 min-w-0 flex flex-col justify-between gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 truncate">
+                Top Source
+              </p>
+              <span className="w-6 h-6 rounded-lg bg-[var(--color-ea-bronze-soft)] text-[var(--color-ea-bronze)] flex items-center justify-center shrink-0">
+                <TrendingUp className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            {loading ? (
+              <p className="text-lg sm:text-xl font-bold font-mono text-slate-900">—</p>
+            ) : kpiStats.topSource ? (
+              <p className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                {kpiStats.topSource.name.replace(/\s*Candidate$/i, '')}
+              </p>
+            ) : (
+              <p className="text-sm font-semibold text-slate-500 truncate">No entries yet</p>
+            )}
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{
+                    scaleX:
+                      loading || !kpiStats.topSource || kpiStats.topSource.sharePct <= 0
+                        ? 0
+                        : Math.min(1, kpiStats.topSource.sharePct / 100),
+                  }}
+                  transition={EA_SPRING.reorder}
+                  style={{ transformOrigin: 'left center' }}
+                  className="h-full w-full rounded-full bg-[var(--color-ea-gold)]"
+                />
+              </div>
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 truncate">
+                {loading
+                  ? '—'
+                  : kpiStats.topSource
+                    ? `+${formatPoints(kpiStats.topSource.totalPoints)} pts · ${kpiStats.topSource.sharePct}% share`
+                    : `${avgPointsPerUpdate > 0 ? `+${formatPoints(avgPointsPerUpdate)}` : formatPoints(avgPointsPerUpdate)} avg/entry`}
+              </p>
+            </div>
+          </div>
         </section>
       )}
 
@@ -1807,13 +1824,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 cancelReplayIfActive();
                 setViewMode('overall');
               }}
-              className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`relative px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 viewMode === 'overall'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'text-slate-900'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Rankings
+              {viewMode === 'overall' && (
+                <motion.span
+                  layoutId="lb-viewmode-pill"
+                  transition={EA_SPRING.snap}
+                  className="absolute inset-0 bg-white rounded-md shadow-xs"
+                />
+              )}
+              <span className="relative z-10">Rankings</span>
             </button>
             <button
               type="button"
@@ -1821,14 +1845,21 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 cancelReplayIfActive();
                 setViewMode('daily');
               }}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`relative inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 viewMode === 'daily'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'text-slate-900'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <CalendarDays className="w-3.5 h-3.5" />
-              <span>Day-Wise Grid</span>
+              {viewMode === 'daily' && (
+                <motion.span
+                  layoutId="lb-viewmode-pill"
+                  transition={EA_SPRING.snap}
+                  className="absolute inset-0 bg-white rounded-md shadow-xs"
+                />
+              )}
+              <CalendarDays className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Day-Wise Grid</span>
             </button>
           </div>
         </div>
@@ -1875,19 +1906,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       )}
 
       {/* Post-Save Rank-Shift & Newly Earned Badge Reveal Card */}
-      {isReplayActive && activeReplay && replayPhase && (
-        <ScoreReplayCard
-          replay={activeReplay}
-          phase={replayPhase}
-          onDismiss={() => onClearReplay?.()}
-          onViewBadges={onNavigateToBadges}
-        />
-      )}
+      <AnimatePresence>
+        {isReplayActive && activeReplay && replayPhase && (
+          <ScoreReplayCard
+            key={activeReplay.id}
+            replay={activeReplay}
+            phase={replayPhase}
+            onDismiss={() => onClearReplay?.()}
+            onViewBadges={onNavigateToBadges}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Full-Width Rankings / Day-Wise Table */}
       <div
         ref={rankingsSectionRef}
-        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+        className="ea-card rounded-2xl overflow-hidden"
       >
         {loading ? (
           <div className="divide-y divide-slate-100">
@@ -1995,9 +2029,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               {displayRows.map((row) => {
                 const isSelected = selectedMemberId === row.member.id;
                 const allowRowScore = canModifyMemberScore(row.member);
-                const pct =
+                const ratio =
                   row.totalPoints > 0
-                    ? Math.min(100, Math.max(4, (row.totalPoints / displayTopPositiveScore) * 100))
+                    ? Math.min(1, Math.max(0.02, row.totalPoints / displayTopPositiveScore))
                     : 0;
                 const isSelf =
                   Boolean(currentAccountId) &&
@@ -2018,20 +2052,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                       ? 'bg-slate-50/70'
                       : 'bg-white'
                   : activeReplay?.isDeduction || (activeReplay?.rankDelta ?? 0) < 0
-                    ? 'bg-red-50 shadow-sm relative z-20'
+                    ? 'bg-red-50/90 shadow-sm relative z-20'
                     : reachedFirst
-                      ? 'bg-amber-50 shadow-sm relative z-20'
-                      : 'bg-emerald-50 shadow-sm relative z-20';
+                      ? 'bg-amber-50/90 shadow-sm relative z-20'
+                      : 'bg-emerald-50/90 shadow-sm relative z-20';
 
                 return (
-                  <div
+                  <motion.div
+                    layout="position"
+                    transition={EA_SPRING.reorder}
                     key={row.member.id}
                     ref={(el) => {
                       if (el) mobileCardRefs.current.set(row.member.id, el);
                       else mobileCardRefs.current.delete(row.member.id);
                     }}
                     onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
-                    className={`p-3.5 space-y-2.5 cursor-pointer transition-colors ${targetBg}`}
+                    className={`p-3.5 space-y-2.5 cursor-pointer transition-[background-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${targetBg}`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -2096,7 +2132,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           <AnimatedNumber
                             value={row.totalPoints}
                             formatter={formatPoints}
-                            durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                            durationMs={420}
+                            pulseOnChange
                           />{' '}
                           <span className="text-xs font-normal text-slate-500">pts</span>
                         </p>
@@ -2117,7 +2154,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             Today{' '}
                             <AnimatedNumber
                               value={row.todayPoints}
-                              durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
+                              durationMs={420}
                               formatter={(val) => {
                                 const rounded = Math.round(val * 100) / 100;
                                 if (Math.abs(rounded) < 0.01) return '0';
@@ -2130,9 +2167,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
-                        <div
-                          className={`relative h-full overflow-hidden ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
+                      <div className="relative h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
+                        <motion.div
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: ratio }}
+                          transition={EA_SPRING.reorder}
+                          style={{ transformOrigin: 'left center' }}
+                          className={`h-full w-full ${
                             row.rank === 1
                               ? 'bg-amber-400'
                               : row.rank === 2
@@ -2141,24 +2182,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   ? 'bg-[#C81E1E]'
                                   : 'bg-slate-400'
                           }`}
-                          style={{ width: `${pct}%` }}
-                        >
-                          {isReplayTarget &&
-                            activeReplay &&
-                            !activeReplay.isDeduction &&
-                            (replayPhase === 'sliding' || replayPhase === 'settled') &&
-                            (activeReplay.claimedFirstPlace ||
-                              (activeReplay.crossedMilestone !== null &&
-                                activeReplay.crossedMilestone >= 500)) && (
-                              <span
-                                key={`m-bar-sheen-${activeReplay.id}`}
-                                aria-hidden="true"
-                                className="rk-sheen-overlay"
-                              >
-                                <span className="rk-sheen-beam" />
-                              </span>
-                            )}
-                        </div>
+                        />
+                        {isReplayTarget &&
+                          activeReplay &&
+                          !activeReplay.isDeduction &&
+                          (replayPhase === 'sliding' || replayPhase === 'settled') &&
+                          (activeReplay.claimedFirstPlace ||
+                            (activeReplay.crossedMilestone !== null &&
+                              activeReplay.crossedMilestone >= 500)) && (
+                            <span
+                              key={`m-bar-sheen-${activeReplay.id}`}
+                              aria-hidden="true"
+                              className="rk-sheen-overlay"
+                            >
+                              <span className="rk-sheen-beam" />
+                            </span>
+                          )}
                       </div>
                       {topCats.length > 0 && (
                         <p className="text-[11px] text-slate-500 truncate">
@@ -2232,264 +2271,282 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           </button>
                         ))}
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
 
-            {/* Desktop Rankings Table */}
+            {/* Desktop Executive Arcade Rankings List (Smooth Framer Motion Rank-Swap) */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                    <th className="py-3 pl-5 pr-3 w-14">Rank</th>
-                    <th className="py-3 px-3">Teammate</th>
-                    <th className="py-3 px-3 text-right">
-                      {timeframe === 'today' ? 'Updates' : 'Today'}
-                    </th>
-                    <th className="py-3 px-3 text-right">
-                      {timeframe === 'today' ? 'Today Pts' : 'Month Pts'}
-                    </th>
-                    <th className="py-3 pl-3 pr-5 text-right w-40">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {displayRows.map((row) => {
-                    const isSelected = selectedMemberId === row.member.id;
-                    const allowRowScore = canModifyMemberScore(row.member);
-                    const pct =
-                      row.totalPoints > 0
-                        ? Math.min(100, Math.max(4, (row.totalPoints / displayTopPositiveScore) * 100))
-                        : 0;
-                    const isSelf =
-                      Boolean(currentAccountId) &&
-                      (row.member.linkedAccountId === currentAccountId ||
-                        row.member.id === `member-${currentAccountId}`);
-                    const isReplayTarget = isReplayActive && activeReplay?.memberId === row.member.id;
-                    const showSlideCue =
-                      isReplayTarget && (replayPhase === 'sliding' || replayPhase === 'settled');
-                    const reachedFirst =
-                      isReplayTarget && activeReplay?.after.rank === 1 && (activeReplay?.rankDelta ?? 0) > 0;
-                    const rowBg = !isReplayTarget
-                      ? isSelected
-                        ? 'bg-slate-100/80'
-                        : isSelf
-                          ? 'bg-slate-50/70 hover:bg-slate-100/60'
-                          : isReplayActive
-                            ? 'bg-white hover:bg-slate-50'
-                            : 'hover:bg-slate-50'
-                      : activeReplay?.isDeduction || (activeReplay?.rankDelta ?? 0) < 0
-                        ? 'bg-red-50 shadow-md relative z-20'
-                        : reachedFirst
-                          ? 'bg-amber-50 shadow-md relative z-20'
-                          : 'bg-emerald-50 shadow-md relative z-20';
+              <div
+                role="row"
+                className="grid grid-cols-[48px_minmax(0,1fr)_76px_88px_216px] items-center gap-2.5 px-4 py-3 border-b border-[var(--color-ea-border)] bg-[var(--color-ea-surface)] text-[11px] font-semibold uppercase tracking-wide text-slate-500 min-w-[700px]"
+              >
+                <span>Rank</span>
+                <span>Teammate</span>
+                <span className="text-right">
+                  {timeframe === 'today' ? 'Updates' : 'Today'}
+                </span>
+                <span className="text-right">
+                  {timeframe === 'today' ? 'Today Pts' : 'Month Pts'}
+                </span>
+                <span className="text-right pr-1">Action</span>
+              </div>
 
-                    return (
-                      <tr
-                        key={row.member.id}
-                        ref={(el) => {
-                          if (el) desktopRowRefs.current.set(row.member.id, el);
-                          else desktopRowRefs.current.delete(row.member.id);
-                        }}
-                        onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
-                        className={`cursor-pointer transition-colors ${rowBg}`}
-                      >
-                        <td className="py-3 pl-5 pr-3 font-mono tabular-nums text-xs font-bold">
-                          <span
-                            className={
-                              row.rank === 1 && row.totalPoints > 0
-                                ? 'text-amber-600'
-                                : row.rank === 2 && row.totalPoints > 0
-                                  ? 'text-[#0F2942]'
-                                  : row.rank === 3 && row.totalPoints > 0
-                                    ? 'text-[#C81E1E]'
-                                    : 'text-slate-400'
-                            }
-                          >
-                            #{row.rank}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div
-                              className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0"
-                              style={{ backgroundColor: row.member.avatarColor || '#0F2942' }}
-                            >
-                              {getInitials(row.member.name)}
-                            </div>
-                            <div className="min-w-0 flex-1 max-w-md">
-                              <p className="font-semibold text-slate-900 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
-                                <span className="truncate">{row.member.name}</span>
-                                <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
-                                {isSelf && (
-                                  <span className="text-xs font-medium text-[#C81E1E] shrink-0">
-                                    · You
-                                  </span>
-                                )}
-                                {isReplayTarget && activeReplay && (
+              <div className="divide-y divide-slate-100 text-sm min-w-[700px]">
+                {displayRows.map((row) => {
+                  const isSelected = selectedMemberId === row.member.id;
+                  const allowRowScore = canModifyMemberScore(row.member);
+                  const memberStreak = streakByMember.get(row.member.id) ?? 0;
+                  const ratio =
+                    row.totalPoints > 0
+                      ? Math.min(1, Math.max(0.02, row.totalPoints / displayTopPositiveScore))
+                      : 0;
+                  const isSelf =
+                    Boolean(currentAccountId) &&
+                    (row.member.linkedAccountId === currentAccountId ||
+                      row.member.id === `member-${currentAccountId}`);
+                  const isReplayTarget = isReplayActive && activeReplay?.memberId === row.member.id;
+                  const showSlideCue =
+                    isReplayTarget && (replayPhase === 'sliding' || replayPhase === 'settled');
+                  const reachedFirst =
+                    isReplayTarget && activeReplay?.after.rank === 1 && (activeReplay?.rankDelta ?? 0) > 0;
+                  const rowBg = !isReplayTarget
+                    ? isSelected
+                      ? 'bg-slate-100/80'
+                      : isSelf
+                        ? 'bg-[var(--color-ea-navy-soft)]/45 hover:bg-[var(--color-ea-navy-soft)]/70'
+                        : 'bg-white hover:bg-[var(--color-ea-surface)]'
+                    : activeReplay?.isDeduction || (activeReplay?.rankDelta ?? 0) < 0
+                      ? 'bg-red-50/90 shadow-md relative z-20'
+                      : reachedFirst
+                        ? 'bg-amber-50/90 shadow-md relative z-20'
+                        : 'bg-emerald-50/90 shadow-md relative z-20';
+
+                  const rankBadgeClass =
+                    row.rank === 1 && row.totalPoints > 0
+                      ? 'bg-[var(--color-ea-gold-soft)] text-[var(--color-ea-gold)] border border-amber-200'
+                      : row.rank === 2 && row.totalPoints > 0
+                        ? 'bg-[var(--color-ea-silver-soft)] text-[var(--color-ea-silver)] border border-slate-200'
+                        : row.rank === 3 && row.totalPoints > 0
+                          ? 'bg-[var(--color-ea-bronze-soft)] text-[var(--color-ea-bronze)] border border-orange-200'
+                          : 'bg-slate-50 text-slate-500 border border-transparent';
+
+                  return (
+                    <motion.div
+                      layout="position"
+                      transition={EA_SPRING.reorder}
+                      key={row.member.id}
+                      ref={(el) => {
+                        if (el) desktopRowRefs.current.set(row.member.id, el);
+                        else desktopRowRefs.current.delete(row.member.id);
+                      }}
+                      onClick={() => openMemberDrawer(isSelected ? null : row.member.id)}
+                      className={`grid grid-cols-[48px_minmax(0,1fr)_76px_88px_216px] items-center gap-2.5 px-4 py-3 cursor-pointer transition-[background-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${rowBg}`}
+                    >
+                      <div className="font-mono tabular-nums text-xs font-bold">
+                        <span
+                          className={`inline-flex items-center justify-center w-8 h-7 rounded-lg ${rankBadgeClass}`}
+                        >
+                          #{row.rank}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-xs"
+                          style={{ backgroundColor: row.member.avatarColor || '#0F2942' }}
+                        >
+                          {getInitials(row.member.name)}
+                        </div>
+                        <div className="min-w-0 flex-1 max-w-md">
+                          <p className="font-semibold text-slate-900 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                            <span className="truncate">{row.member.name}</span>
+                            <InlineBadgeIcons badges={badgesByMember[row.member.id]} size="sm" />
+                            {memberStreak >= 2 && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[var(--color-ea-gold-soft)] text-[var(--color-ea-gold)] text-[10px] font-mono font-bold shrink-0"
+                                title={`${memberStreak}-day consecutive streak`}
+                              >
+                                <Flame className="w-2.5 h-2.5" />
+                                {memberStreak}d
+                              </span>
+                            )}
+                            {isSelf && (
+                              <span className="text-xs font-medium text-[var(--color-ea-crimson)] shrink-0">
+                                · You
+                              </span>
+                            )}
+                            {isReplayTarget && activeReplay && (
+                              <span
+                                className={`font-mono tabular-nums text-[11px] font-bold shrink-0 ${
+                                  activeReplay.isDeduction || activeReplay.rankDelta < 0
+                                    ? 'text-[var(--color-ea-crimson)]'
+                                    : reachedFirst
+                                      ? 'text-amber-700'
+                                      : 'text-emerald-700'
+                                }`}
+                              >
+                                {showSlideCue && activeReplay.rankDelta > 0
+                                  ? `↑ ${activeReplay.rankDelta} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
+                                  : showSlideCue && activeReplay.rankDelta < 0
+                                    ? `↓ ${Math.abs(activeReplay.rankDelta)} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
+                                    : `${formatSignedPts(activeReplay.deltaPoints)} pts`}
+                              </span>
+                            )}
+                          </p>
+                          <div className="mt-1 flex items-center gap-2 min-w-0">
+                            <div className="relative h-1.5 w-44 shrink-0 bg-slate-100 rounded-full overflow-hidden">
+                              <motion.div
+                                initial={{ scaleX: 0 }}
+                                animate={{ scaleX: ratio }}
+                                transition={EA_SPRING.reorder}
+                                style={{ transformOrigin: 'left center' }}
+                                className={`h-full w-full rounded-full ${
+                                  row.rank === 1
+                                    ? 'bg-amber-400'
+                                    : row.rank === 2
+                                      ? 'bg-slate-600'
+                                      : row.rank === 3
+                                        ? 'bg-orange-500'
+                                        : 'bg-slate-400'
+                                }`}
+                              />
+                              {isReplayTarget &&
+                                activeReplay &&
+                                !activeReplay.isDeduction &&
+                                (replayPhase === 'sliding' || replayPhase === 'settled') &&
+                                (activeReplay.claimedFirstPlace ||
+                                  (activeReplay.crossedMilestone !== null &&
+                                    activeReplay.crossedMilestone >= 500)) && (
                                   <span
-                                    className={`font-mono tabular-nums text-[11px] font-bold shrink-0 ${
-                                      activeReplay.isDeduction || activeReplay.rankDelta < 0
-                                        ? 'text-[#C81E1E]'
-                                        : reachedFirst
-                                          ? 'text-amber-700'
-                                          : 'text-emerald-700'
-                                    }`}
+                                    key={`d-bar-sheen-${activeReplay.id}`}
+                                    aria-hidden="true"
+                                    className="rk-sheen-overlay"
                                   >
-                                    {showSlideCue && activeReplay.rankDelta > 0
-                                      ? `↑ ${activeReplay.rankDelta} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
-                                      : showSlideCue && activeReplay.rankDelta < 0
-                                        ? `↓ ${Math.abs(activeReplay.rankDelta)} (#${activeReplay.before.rank} → #${activeReplay.after.rank})`
-                                        : `${formatSignedPts(activeReplay.deltaPoints)} pts`}
+                                    <span className="rk-sheen-beam" />
                                   </span>
                                 )}
-                              </p>
-                              <div className="mt-1 flex items-center gap-2 min-w-0">
-                                <div className="h-1.5 w-44 shrink-0 bg-slate-100 rounded-sm overflow-hidden">
-                                  <div
-                                    className={`relative h-full overflow-hidden ${isReplayActive ? 'transition-[width] duration-600 ease-out' : 'rk-bar-grow'} ${
-                                      row.rank === 1
-                                        ? 'bg-amber-400'
-                                        : row.rank === 2
-                                          ? 'bg-[#0F2942]'
-                                          : row.rank === 3
-                                            ? 'bg-[#C81E1E]'
-                                            : 'bg-slate-400'
-                                    }`}
-                                    style={{ width: `${pct}%` }}
-                                  >
-                                    {isReplayTarget &&
-                                      activeReplay &&
-                                      !activeReplay.isDeduction &&
-                                      (replayPhase === 'sliding' || replayPhase === 'settled') &&
-                                      (activeReplay.claimedFirstPlace ||
-                                        (activeReplay.crossedMilestone !== null &&
-                                          activeReplay.crossedMilestone >= 500)) && (
-                                        <span
-                                          key={`d-bar-sheen-${activeReplay.id}`}
-                                          aria-hidden="true"
-                                          className="rk-sheen-overlay"
-                                        >
-                                          <span className="rk-sheen-beam" />
-                                        </span>
-                                      )}
-                                  </div>
-                                </div>
-                                {Object.keys(row.categoryTotals).length > 0 && (
-                                  <span className="text-[11px] text-slate-500 truncate hidden sm:inline min-w-0 flex-1">
-                                    {Object.entries(row.categoryTotals)
-                                      .sort((a, b) => b[1] - a[1])
-                                      .slice(0, 2)
-                                      .map(
-                                        ([name, pts]) =>
-                                          `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
-                                      )
-                                      .join(' · ')}
-                                  </span>
-                                )}
-                              </div>
                             </div>
+                            {Object.keys(row.categoryTotals).length > 0 && (
+                              <span className="text-[11px] text-slate-500 truncate hidden lg:inline min-w-0 flex-1">
+                                {Object.entries(row.categoryTotals)
+                                  .sort((a, b) => b[1] - a[1])
+                                  .slice(0, 2)
+                                  .map(
+                                    ([name, pts]) =>
+                                      `${name.replace(/\s*Candidate$/i, '')} ${pts >= 0 ? `+${formatPoints(pts)}` : formatPoints(pts)}`
+                                  )
+                                  .join(' · ')}
+                              </span>
+                            )}
                           </div>
-                        </td>
-                        {timeframe === 'today' ? (
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-600">
-                            {row.entryCount}
-                          </td>
-                        ) : (
-                          <td
-                            className={`py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold ${
-                              row.todayPoints > 0
-                                ? 'text-emerald-700'
-                                : row.todayPoints < 0
-                                  ? 'text-red-700'
-                                  : 'text-slate-400'
+                        </div>
+                      </div>
+
+                      {timeframe === 'today' ? (
+                        <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-600">
+                          {row.entryCount}
+                        </div>
+                      ) : (
+                        <div
+                          className={`text-right font-mono tabular-nums text-xs font-semibold ${
+                            row.todayPoints > 0
+                              ? 'text-[var(--color-ea-emerald)]'
+                              : row.todayPoints < 0
+                                ? 'text-[var(--color-ea-crimson)]'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          <AnimatedNumber
+                            value={row.todayPoints}
+                            durationMs={420}
+                            formatter={(val) => {
+                              const rounded = Math.round(val * 100) / 100;
+                              if (Math.abs(rounded) < 0.01) return '0';
+                              return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      <div className="text-right font-mono tabular-nums font-bold text-slate-900">
+                        <AnimatedNumber
+                          value={row.totalPoints}
+                          formatter={formatPoints}
+                          durationMs={420}
+                          pulseOnChange
+                        />
+                      </div>
+
+                      <div
+                        className="text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            onClick={() =>
+                              openMemberDrawer(isSelected ? null : row.member.id)
+                            }
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap shrink-0 cursor-pointer ${
+                              isSelected
+                                ? 'bg-[var(--color-ea-navy)] text-white'
+                                : 'text-slate-700 bg-[var(--color-ea-silver-soft)] hover:bg-slate-200'
                             }`}
                           >
-                            <AnimatedNumber
-                              value={row.todayPoints}
-                              durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
-                              formatter={(val) => {
-                                const rounded = Math.round(val * 100) / 100;
-                                if (Math.abs(rounded) < 0.01) return '0';
-                                return rounded > 0 ? `+${formatPoints(rounded)}` : formatPoints(rounded);
-                              }}
-                            />
-                          </td>
-                        )}
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
-                          <AnimatedNumber
-                            value={row.totalPoints}
-                            formatter={formatPoints}
-                            durationMs={isReplayTarget && replayPhase === 'counting' ? 620 : 340}
-                          />
-                        </td>
-                        <td
-                          className="py-3 pl-3 pr-5 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
+                            Breakdown
+                          </motion.button>
+                          {allowRowScore && (
+                            <motion.button
                               type="button"
-                              onClick={() =>
-                                openMemberDrawer(isSelected ? null : row.member.id)
-                              }
-                              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md rk-press whitespace-nowrap shrink-0 ${
-                                isSelected
-                                  ? 'bg-[#0F2942] text-white'
-                                  : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
-                              }`}
+                              whileTap={{ scale: 0.96 }}
+                              onClick={() => onQuickAddScore(row.member.id)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--color-ea-crimson)] hover:bg-[#A61717] rounded-full whitespace-nowrap shrink-0 cursor-pointer"
                             >
-                              Breakdown
-                            </button>
-                            {allowRowScore && (
-                              <button
-                                type="button"
-                                onClick={() => onQuickAddScore(row.member.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-md rk-press whitespace-nowrap shrink-0"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>Score</span>
-                              </button>
-                            )}
-                            {isAdmin && (
-                              confirmRemoveRowId === row.member.id ? (
-                                <div className="inline-flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    disabled={removingMember}
-                                    onClick={() => setConfirmRemoveRowId(null)}
-                                    className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={removingMember}
-                                    onClick={() => handleRemoveMemberById(row.member.id)}
-                                    className="px-2 py-1 text-[11px] font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
-                                  >
-                                    {removingMember ? '...' : 'Confirm'}
-                                  </button>
-                                </div>
-                              ) : (
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Score</span>
+                            </motion.button>
+                          )}
+                          {isAdmin && (
+                            confirmRemoveRowId === row.member.id ? (
+                              <div className="inline-flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
-                                  aria-label={`Remove ${row.member.name}`}
-                                  title={`Remove ${row.member.name}`}
-                                  onClick={() => setConfirmRemoveRowId(row.member.id)}
-                                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors shrink-0"
+                                  disabled={removingMember}
+                                  onClick={() => setConfirmRemoveRowId(null)}
+                                  className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-full hover:bg-slate-50"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Cancel
                                 </button>
-                              )
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                                <button
+                                  type="button"
+                                  disabled={removingMember}
+                                  onClick={() => handleRemoveMemberById(row.member.id)}
+                                  className="px-2 py-1 text-[11px] font-semibold text-white bg-[var(--color-ea-crimson)] rounded-full hover:bg-[#A61717] disabled:opacity-60"
+                                >
+                                  {removingMember ? '...' : 'Confirm'}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Remove ${row.member.name}`}
+                                title={`Remove ${row.member.name}`}
+                                onClick={() => setConfirmRemoveRowId(row.member.id)}
+                                className="inline-flex items-center gap-1 p-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-full transition-colors shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
             </div>
           </>
         ) : (
@@ -2904,11 +2961,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             durationMs={420}
                             className="text-[10px] font-mono tabular-nums font-semibold text-slate-500 shrink-0"
                           />
-                          <div className="h-1.5 flex-1 bg-red-200/80 rounded-full overflow-hidden">
+                          <div className="relative h-2 flex-1 bg-red-200/80 rounded-full overflow-hidden">
                             <div
                               className="h-full w-full bg-[#0F2942] rk-bar-race"
-                              style={{ transform: `scaleX(${Math.max(0.08, Math.min(0.92, weeklyMatchup.leftSharePct / 100))})` }}
+                              style={{
+                                transform: `scaleX(${Math.max(0.08, Math.min(0.92, weeklyMatchup.leftSharePct / 100))})`,
+                              }}
                             />
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 w-full rk-bar-race"
+                              style={{
+                                transform: `translate3d(${Math.max(0.08, Math.min(0.92, weeklyMatchup.leftSharePct / 100)) * 100}%, 0, 0)`,
+                              }}
+                            >
+                              <span className="block -ml-[1.5px] h-full w-[3px] rounded-full bg-white ring-1 ring-[#D97706]/85 shadow-xs" />
+                            </span>
                           </div>
                           <AnimatedNumber
                             value={weeklyMatchup.right.thisWeekPts}
@@ -2928,18 +2996,32 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       )}
 
       {/* Instant Slide-Over Score Breakdown Drawer */}
-      {inspectedMember && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${inspectedMember.member.name} score breakdown`}
-          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 rk-backdrop-in"
-          onClick={() => openMemberDrawer(null)}
-        >
-          <aside
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl rk-drawer-in"
+      <AnimatePresence>
+        {inspectedMember && (
+          <motion.div
+            key="lb-breakdown-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${inspectedMember.member.name} score breakdown`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: EA_DURATION.micro, ease: EA_EASE } }}
+            transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+            className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
+            onClick={() => openMemberDrawer(null)}
           >
+            <motion.aside
+              initial={{ x: 28, opacity: 0.4 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{
+                x: 32,
+                opacity: 0,
+                transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+              }}
+              transition={EA_SPRING.drawer}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-hidden shadow-xl"
+            >
             <div className="p-4 sm:p-5 border-b border-slate-200 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div
@@ -3037,9 +3119,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             </span>
                           </div>
                           <div className="h-1.5 w-full bg-slate-100 rounded-sm overflow-hidden">
-                            <div
-                              className="h-full bg-[#0F2942] rk-bar-grow"
-                              style={{ width: `${Math.max(src.points > 0 ? 4 : 0, sharePct)}%` }}
+                            <motion.div
+                              initial={{ scaleX: 0 }}
+                              animate={{ scaleX: src.points > 0 ? Math.min(1, sharePct / 100) : 0 }}
+                              transition={EA_SPRING.reorder}
+                              style={{ transformOrigin: 'left center' }}
+                              className="h-full w-full bg-[#0F2942]"
                             />
                           </div>
                         </div>
@@ -3211,9 +3296,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 )}
               </div>
             )}
-          </aside>
-        </div>
-      )}
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

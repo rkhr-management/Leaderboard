@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -35,6 +36,8 @@ import {
   WorkspaceProfile,
 } from '../types';
 import { CarryForwardInsightsSection } from './CarryForwardInsightsSection';
+import { AnimatedNumber } from './AnimatedNumber';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import {
   formatMonthLabel,
   formatShortMonthLabel,
@@ -219,8 +222,8 @@ function TrendTooltip({
   if (!active || !payload || payload.length === 0) return null;
   const heading = payload[0]?.payload?.tooltipLabel || label;
   return (
-    <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1">
-      <p className="font-semibold text-slate-900">{heading}</p>
+    <div className="bg-white border border-slate-200 rounded-xl ea-shadow-float px-3.5 py-2.5 text-xs space-y-1">
+      <p className="font-semibold text-[#0f2942]">{heading}</p>
       {payload.map((entry) => (
         <div key={entry.dataKey || entry.name} className="flex items-center justify-between gap-4">
           <span className="flex items-center gap-1.5 text-slate-600">
@@ -249,14 +252,14 @@ function RuleTooltip({
   const row = payload?.[0]?.payload;
   if (!active || !row) return null;
   return (
-    <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1 max-w-64">
-      <p className="font-semibold text-slate-900 break-words">{row.label}</p>
+    <div className="bg-white border border-slate-200 rounded-xl ea-shadow-float px-3.5 py-2.5 text-xs space-y-1 max-w-64">
+      <p className="font-semibold text-[#0f2942] break-words">{row.label}</p>
       <p className="text-[11px] text-slate-500">
         {BREAKDOWN_CATEGORY_LABEL[row.category]} · {row.entryCount}{' '}
         {row.entryCount === 1 ? 'log' : 'logs'}
       </p>
       {row.positivePoints > 0 && (
-        <div className="flex justify-between gap-4 text-emerald-700">
+        <div className="flex justify-between gap-4 text-[#059669]">
           <span>Added ({fmtQty(row.posQty)})</span>
           <span className="font-mono tabular-nums font-semibold">
             {fmtPts(row.positivePoints)} pts
@@ -264,18 +267,18 @@ function RuleTooltip({
         </div>
       )}
       {row.negativePoints < 0 && (
-        <div className="flex justify-between gap-4 text-[#C81E1E]">
+        <div className="flex justify-between gap-4 text-[#c81e1e]">
           <span>Deducted ({fmtQty(row.negQty)})</span>
           <span className="font-mono tabular-nums font-semibold">
             {fmtPts(row.negativePoints)} pts
           </span>
         </div>
       )}
-      <div className="flex justify-between gap-4 pt-1 border-t border-slate-100 text-slate-900 font-semibold">
+      <div className="flex justify-between gap-4 pt-1 border-t border-slate-100 text-[#0f2942] font-semibold">
         <span>Net</span>
         <span
           className={`font-mono tabular-nums ${
-            row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+            row.netPoints < 0 ? 'text-[#c81e1e]' : 'text-[#0f2942]'
           }`}
         >
           {fmtPts(row.netPoints)} pts
@@ -306,6 +309,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
   const [compareSort, setCompareSort] = useState<CompareSort>('net_desc');
   const [breakdownTab, setBreakdownTab] = useState<BreakdownTab>('all');
   const [expandedRuleKey, setExpandedRuleKey] = useState<string | null>(null);
+  const prefersReduced = useReducedMotion() ?? false;
 
   const currentMonthKey = useMemo(() => getCurrentMonthKey(), []);
   const isViewingCurrentMonth = selectedMonth === currentMonthKey;
@@ -846,25 +850,25 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Month Switcher & Admin Context */}
-      <div className="bg-white border border-slate-200 rounded-xl px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="ea-card rounded-2xl px-3.5 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               aria-label="Previous month"
               onClick={() => handleMonthChange(shiftMonthKey(selectedMonth, -1))}
-              className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              className="p-2 text-slate-600 bg-[#f9fafc] border border-slate-200 rounded-xl hover:bg-[#eef3f8] hover:text-[#0f2942] transition-colors rk-press"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-1 text-sm font-bold text-slate-900 font-display min-w-28 sm:min-w-32 text-center">
+            <span className="px-1.5 text-sm font-bold text-[#0f2942] font-display min-w-28 sm:min-w-32 text-center">
               {formatMonthLabel(selectedMonth)}
             </span>
             <button
               type="button"
               aria-label="Next month"
               onClick={() => handleMonthChange(shiftMonthKey(selectedMonth, 1))}
-              className="p-2 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              className="p-2 text-slate-600 bg-[#f9fafc] border border-slate-200 rounded-xl hover:bg-[#eef3f8] hover:text-[#0f2942] transition-colors rk-press"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -873,7 +877,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             <button
               type="button"
               onClick={() => handleMonthChange(currentMonthKey)}
-              className="px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+              className="px-3 py-1.5 text-xs font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-xl hover:bg-slate-200 whitespace-nowrap rk-press"
             >
               Current Month
             </button>
@@ -887,78 +891,141 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
               {loading ? '—' : formatUpdatedTimestamp(summary.latestMs)}
             </span>
           </span>
-          <span className="font-semibold text-[#0F2942]">Admin Insights</span>
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#eef3f8] text-[#0f2942] font-semibold text-[11px]">
+            Admin Insights
+          </span>
         </div>
       </div>
 
       {/* KPI Strip */}
       <section
         aria-label="Admin insights summary"
-        className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
       >
-        <div className="p-3.5 sm:px-5 sm:py-4 border-b border-r lg:border-b-0 border-slate-200 min-w-0">
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: EA_DURATION.standard, delay: 0, ease: EA_EASE }}
+          className="ea-card rk-card-lift rounded-2xl p-4 sm:px-5 sm:py-4 min-w-0 border-t-2 border-t-[#0f2942]"
+        >
           <p className="text-[11px] font-medium text-slate-500 truncate">Net Points</p>
           <p
-            className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
-              summary.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+            className={`mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
+              summary.netPoints < 0 ? 'text-[#c81e1e]' : 'text-[#0f2942]'
             }`}
           >
-            {loading ? '—' : `${fmtPts(summary.netPoints)} pts`}
+            {loading ? (
+              '—'
+            ) : (
+              <AnimatedNumber
+                value={summary.netPoints}
+                formatter={(val) => `${fmtPts(val)} pts`}
+                pulseOnChange={false}
+              />
+            )}
           </p>
           <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
             {loading
               ? '—'
               : `${fmtPts(summary.positivePoints)} · ${fmtPts(summary.negativePoints)}`}
           </p>
-        </div>
+        </motion.div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 border-b lg:border-b-0 lg:border-r border-slate-200 min-w-0">
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: EA_DURATION.standard, delay: EA_DURATION.staggerStep, ease: EA_EASE }}
+          className="ea-card rk-card-lift rounded-2xl p-4 sm:px-5 sm:py-4 min-w-0 border-t-2 border-t-[#c81e1e]"
+        >
           <p className="text-[11px] font-medium text-slate-500 truncate">Drop-Off Deductions</p>
           <p
-            className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
-              summary.negativePoints < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+            className={`mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
+              summary.negativePoints < 0 ? 'text-[#c81e1e]' : 'text-[#059669]'
             }`}
           >
-            {loading ? '—' : `${fmtPts(summary.negativePoints)} pts`}
+            {loading ? (
+              '—'
+            ) : (
+              <AnimatedNumber
+                value={summary.negativePoints}
+                formatter={(val) => `${fmtPts(val)} pts`}
+                pulseOnChange={false}
+              />
+            )}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {loading
               ? '—'
               : `${summary.negEntryCount} negative ${summary.negEntryCount === 1 ? 'entry' : 'entries'}`}
           </p>
-        </div>
+        </motion.div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 border-r border-slate-200 min-w-0">
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{
+            duration: EA_DURATION.standard,
+            delay: EA_DURATION.staggerStep * 2,
+            ease: EA_EASE,
+          }}
+          className="ea-card rk-card-lift rounded-2xl p-4 sm:px-5 sm:py-4 min-w-0 border-t-2 border-t-[#059669]"
+        >
           <p className="text-[11px] font-medium text-slate-500 truncate">Conversion Rate</p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0F2942] truncate">
-            {loading
-              ? '—'
-              : summary.conversionRate !== null
-                ? `${summary.conversionRate}%`
-                : '—'}
+          <p className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0f2942] truncate">
+            {loading ? (
+              '—'
+            ) : summary.conversionRate !== null ? (
+              <AnimatedNumber
+                value={summary.conversionRate}
+                formatter={(val) => `${Math.round(val * 10) / 10}%`}
+                pulseOnChange={false}
+              />
+            ) : (
+              '—'
+            )}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {loading ? '—' : summary.conversionSub}
           </p>
-        </div>
+        </motion.div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 min-w-0">
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{
+            duration: EA_DURATION.standard,
+            delay: EA_DURATION.staggerStep * 3,
+            ease: EA_EASE,
+          }}
+          className="ea-card rk-card-lift rounded-2xl p-4 sm:px-5 sm:py-4 min-w-0 border-t-2 border-t-[#d97706]"
+        >
           <p className="text-[11px] font-medium text-slate-500 truncate">Active Team</p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 truncate">
-            {loading ? '—' : `${summary.activeCount} / ${members.length}`}
+          <p className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0f2942] truncate">
+            {loading ? (
+              '—'
+            ) : (
+              <>
+                <AnimatedNumber
+                  value={summary.activeCount}
+                  formatter={(val) => `${Math.round(val)}`}
+                  pulseOnChange={false}
+                />
+                {` / ${members.length}`}
+              </>
+            )}
           </p>
           <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
             {loading ? '—' : `Avg ${fmtPts(summary.avgPerActive)} pts / active`}
           </p>
-        </div>
+        </motion.div>
       </section>
 
       {/* Daily & Monthly Trend Chart */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <section className="ea-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-[#0F2942] shrink-0" />
+            <h2 className="text-sm font-bold text-[#0f2942] flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#0f2942] shrink-0" />
               <span>
                 {trendMode === 'daily'
                   ? `Daily Point Trend · ${formatShortMonthLabel(selectedMonth)}`
@@ -973,50 +1040,64 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
           <div
             role="group"
             aria-label="Trend granularity"
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto"
+            className="inline-flex items-center gap-1 p-1 bg-[#f1f5f9] rounded-xl self-start sm:self-auto"
           >
             <button
               type="button"
               onClick={() => setTrendMode('daily')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              className={`relative px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 trendMode === 'daily'
-                  ? 'bg-white text-[#0F2942] shadow-xs'
+                  ? 'text-[#0f2942]'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Daily
+              {trendMode === 'daily' && (
+                <motion.span
+                  layoutId="insights-trend-mode-pill"
+                  transition={EA_SPRING.snap}
+                  className="absolute inset-0 bg-white rounded-lg shadow-xs"
+                />
+              )}
+              <span className="relative z-10">Daily</span>
             </button>
             <button
               type="button"
               onClick={() => setTrendMode('monthly')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              className={`relative px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 trendMode === 'monthly'
-                  ? 'bg-white text-[#0F2942] shadow-xs'
+                  ? 'text-[#0f2942]'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              6-Month
+              {trendMode === 'monthly' && (
+                <motion.span
+                  layoutId="insights-trend-mode-pill"
+                  transition={EA_SPRING.snap}
+                  className="absolute inset-0 bg-white rounded-lg shadow-xs"
+                />
+              )}
+              <span className="relative z-10">6-Month</span>
             </button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-slate-600">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600" />
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#059669]" />
             <span>Positive</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-xs bg-[#C81E1E]" />
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#c81e1e]" />
             <span>Negative</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-[#0F2942]" />
+            <span className="w-3 h-0.5 bg-[#0f2942]" />
             <span>Net Total</span>
           </span>
         </div>
 
         {!hasTrendActivity ? (
-          <div className="h-56 flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/60">
+          <div className="h-56 flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-xl bg-[#f9fafc]">
             <TrendingUp className="w-6 h-6 text-slate-300 mb-2" />
             <p className="text-sm font-medium text-slate-700">No point activity in this window</p>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -1053,6 +1134,9 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                   fill="#059669"
                   radius={[3, 3, 0, 0]}
                   maxBarSize={28}
+                  isAnimationActive={!prefersReduced}
+                  animationDuration={450}
+                  animationEasing="ease-out"
                 />
                 <Bar
                   dataKey="negative"
@@ -1061,6 +1145,9 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                   fill="#C81E1E"
                   radius={[0, 0, 3, 3]}
                   maxBarSize={28}
+                  isAnimationActive={!prefersReduced}
+                  animationDuration={450}
+                  animationEasing="ease-out"
                 />
                 <Line
                   type="monotone"
@@ -1070,6 +1157,9 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                   strokeWidth={2}
                   dot={{ r: 2.5, fill: '#0F2942' }}
                   activeDot={{ r: 4 }}
+                  isAnimationActive={!prefersReduced}
+                  animationDuration={450}
+                  animationEasing="ease-out"
                 />
               </ComposedChart>
             </ResponsiveContainer>
@@ -1080,10 +1170,10 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       {/* Activity & Rule Breakdown + Negative Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Exact-Rule Activity Breakdown */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+        <section className="lg:col-span-7 ea-card rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-col gap-3">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Activity &amp; Rule Breakdown</h2>
+              <h2 className="text-sm font-bold text-[#0f2942]">Activity &amp; Rule Breakdown</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Every exact stage, source, custom rule, and deduction logged in{' '}
                 {formatShortMonthLabel(selectedMonth)}. Click any row to inspect teammates and notes.
@@ -1093,7 +1183,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             <div
               role="tablist"
               aria-label="Filter breakdown by category"
-              className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full"
+              className="flex items-center gap-1 p-1 bg-[#f1f5f9] rounded-xl overflow-x-auto max-w-full ea-scroll"
             >
               {BREAKDOWN_TABS.map((tab) => {
                 const active = breakdownTab === tab.id;
@@ -1105,15 +1195,22 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     role="tab"
                     aria-selected={active}
                     onClick={() => handleBreakdownTabChange(tab.id)}
-                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    className={`relative px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                       active
-                        ? 'bg-white text-[#0F2942] shadow-xs'
+                        ? 'text-[#0f2942]'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <span>{tab.label}</span>
+                    {active && (
+                      <motion.span
+                        layoutId="insights-breakdown-tab"
+                        transition={EA_SPRING.snap}
+                        className="absolute inset-0 bg-white rounded-lg shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
                     <span
-                      className={`font-mono tabular-nums text-[10px] ${
+                      className={`relative z-10 font-mono tabular-nums text-[10px] ${
                         active ? 'text-slate-500' : 'text-slate-400'
                       }`}
                     >
@@ -1126,7 +1223,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
           </div>
 
           {visibleBreakdown.length === 0 ? (
-            <div className="py-10 text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/60">
+            <div className="py-10 text-center border border-dashed border-slate-200 rounded-xl bg-[#f9fafc]">
               <p className="text-sm font-medium text-slate-700">
                 {breakdownTab === 'all'
                   ? 'No score entries logged yet'
@@ -1164,7 +1261,14 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     />
                     <ReferenceLine x={0} stroke="#CBD5E1" />
                     <Tooltip content={<RuleTooltip />} />
-                    <Bar dataKey="netPoints" radius={3} maxBarSize={22}>
+                    <Bar
+                      dataKey="netPoints"
+                      radius={3}
+                      maxBarSize={22}
+                      isAnimationActive={!prefersReduced}
+                      animationDuration={450}
+                      animationEasing="ease-out"
+                    >
                       {visibleBreakdown.map((entry) => (
                         <Cell key={entry.key} fill={entry.barColor} />
                       ))}
@@ -1192,7 +1296,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                         onClick={() =>
                           setExpandedRuleKey((prev) => (prev === row.key ? null : row.key))
                         }
-                        className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left text-xs hover:bg-slate-50 transition-colors"
+                        className="w-full py-2.5 px-2 -mx-2 rounded-xl flex items-center justify-between gap-3 text-left text-xs hover:bg-[#f9fafc] transition-colors"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
@@ -1215,109 +1319,114 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                         <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums">
                           {hasBothSigns && (
                             <span className="text-[11px] text-slate-500 whitespace-nowrap">
-                              <span className="text-emerald-700">
+                              <span className="text-[#059669]">
                                 {fmtPts(row.positivePoints)}
                               </span>
                               <span className="text-slate-300 mx-1">/</span>
-                              <span className="text-[#C81E1E]">
+                              <span className="text-[#c81e1e]">
                                 {fmtPts(row.negativePoints)}
                               </span>
                             </span>
                           )}
                           <span
                             className={`font-bold min-w-16 text-right ${
-                              row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+                              row.netPoints < 0 ? 'text-[#c81e1e]' : 'text-[#0f2942]'
                             }`}
                           >
                             {fmtPts(row.netPoints)} pts
                           </span>
                           <ChevronDown
                             className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                              isExpanded ? 'rotate-180 text-[#0F2942]' : ''
+                              isExpanded ? 'rotate-180 text-[#0f2942]' : ''
                             }`}
                           />
                         </div>
                       </button>
 
-                      {isExpanded && (
-                        <div className="mb-2.5 px-3 py-2.5 rounded-lg bg-slate-50/80 space-y-2.5 text-xs rk-collapse-in">
-                          <div className="space-y-1">
-                            <p className="text-[11px] font-semibold text-slate-500">
-                              By Teammate ({row.teammates.length})
-                            </p>
-                            <div className="divide-y divide-slate-200/70">
-                              {row.teammates.map((tm) => (
-                                <div
-                                  key={tm.memberId}
-                                  className="py-1.5 flex items-center justify-between gap-3"
-                                >
-                                  <span className="font-medium text-slate-800 truncate">
-                                    {tm.name}{' '}
-                                    <span className="text-slate-500 font-normal font-mono tabular-nums">
-                                      · ×{fmtQty(tm.qty)} ({tm.entries}{' '}
-                                      {tm.entries === 1 ? 'log' : 'logs'})
-                                    </span>
-                                  </span>
-                                  <span
-                                    className={`font-mono tabular-nums font-semibold shrink-0 ${
-                                      tm.netPoints < 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
-                                    }`}
-                                  >
-                                    {fmtPts(tm.netPoints)} pts
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="pt-2 border-t border-slate-200/70 space-y-1">
-                            <p className="text-[11px] font-semibold text-slate-500">
-                              Logged Entries &amp; Notes ({row.entries.length})
-                            </p>
-                            <div className="divide-y divide-slate-200/60 max-h-52 overflow-y-auto pr-1">
-                              {row.entries.map((entry) => {
-                                const ms = entry.createdAt?.toMillis?.() ?? Date.now();
-                                const when = new Date(ms).toLocaleDateString(undefined, {
-                                  month: 'short',
-                                  day: 'numeric',
-                                });
-                                return (
-                                  <div
-                                    key={entry.id}
-                                    className="py-1.5 flex items-start justify-between gap-3"
-                                  >
-                                    <div className="min-w-0">
-                                      <p className="text-slate-800 font-medium break-words">
-                                        {entry.memberName}{' '}
-                                        <span className="text-slate-500 font-normal">
-                                          · {when}
-                                          {entry.multiplier && entry.multiplier !== 1
-                                            ? ` · ×${fmtQty(entry.multiplier)}`
-                                            : ''}
-                                        </span>
-                                      </p>
-                                      {entry.note && (
-                                        <p className="text-[11px] text-slate-600 break-words mt-0.5">
-                                          {entry.note}
-                                        </p>
-                                      )}
-                                    </div>
-                                    <span
-                                      className={`font-mono tabular-nums font-semibold shrink-0 ${
-                                        entry.totalPoints < 0
-                                          ? 'text-[#C81E1E]'
-                                          : 'text-emerald-700'
-                                      }`}
+                      <div
+                        data-open={isExpanded ? 'true' : 'false'}
+                        className="rk-panel-collapse"
+                      >
+                        <div className="rk-panel-collapse-inner">
+                            <div className="mb-2.5 px-3.5 py-3 rounded-xl bg-[#f9fafc] border border-slate-200/70 space-y-2.5 text-xs">
+                              <div className="space-y-1">
+                                <p className="text-[11px] font-semibold text-slate-500">
+                                  By Teammate ({row.teammates.length})
+                                </p>
+                                <div className="divide-y divide-slate-200/70">
+                                  {row.teammates.map((tm) => (
+                                    <div
+                                      key={tm.memberId}
+                                      className="py-1.5 flex items-center justify-between gap-3"
                                     >
-                                      {fmtPts(entry.totalPoints)}
-                                    </span>
-                                  </div>
-                                );
-                              })}
+                                      <span className="font-medium text-slate-800 truncate">
+                                        {tm.name}{' '}
+                                        <span className="text-slate-500 font-normal font-mono tabular-nums">
+                                          · ×{fmtQty(tm.qty)} ({tm.entries}{' '}
+                                          {tm.entries === 1 ? 'log' : 'logs'})
+                                        </span>
+                                      </span>
+                                      <span
+                                        className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                          tm.netPoints < 0 ? 'text-[#c81e1e]' : 'text-[#059669]'
+                                        }`}
+                                      >
+                                        {fmtPts(tm.netPoints)} pts
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="pt-2 border-t border-slate-200/70 space-y-1">
+                                <p className="text-[11px] font-semibold text-slate-500">
+                                  Logged Entries &amp; Notes ({row.entries.length})
+                                </p>
+                                <div className="divide-y divide-slate-200/60 max-h-52 overflow-y-auto pr-1 ea-scroll">
+                                  {row.entries.map((entry) => {
+                                    const ms = entry.createdAt?.toMillis?.() ?? Date.now();
+                                    const when = new Date(ms).toLocaleDateString(undefined, {
+                                      month: 'short',
+                                      day: 'numeric',
+                                    });
+                                    return (
+                                      <div
+                                        key={entry.id}
+                                        className="py-1.5 flex items-start justify-between gap-3"
+                                      >
+                                        <div className="min-w-0">
+                                          <p className="text-slate-800 font-medium break-words">
+                                            {entry.memberName}{' '}
+                                            <span className="text-slate-500 font-normal">
+                                              · {when}
+                                              {entry.multiplier && entry.multiplier !== 1
+                                                ? ` · ×${fmtQty(entry.multiplier)}`
+                                                : ''}
+                                            </span>
+                                          </p>
+                                          {entry.note && (
+                                            <p className="text-[11px] text-slate-600 break-words mt-0.5">
+                                              {entry.note}
+                                            </p>
+                                          )}
+                                        </div>
+                                        <span
+                                          className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                            entry.totalPoints < 0
+                                              ? 'text-[#c81e1e]'
+                                              : 'text-[#059669]'
+                                          }`}
+                                        >
+                                          {fmtPts(entry.totalPoints)}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
                             </div>
-                          </div>
                         </div>
-                      )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1327,7 +1436,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         </section>
 
         {/* Impacted Teammates & Drop-Off Events */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+        <section className="lg:col-span-5 ea-card rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -1418,11 +1527,11 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       </div>
 
       {/* All Negative Categories Breakdown (Full Width, Un-truncated) */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <section className="ea-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <TrendingDown className="w-4 h-4 text-[#C81E1E] shrink-0" />
+            <h2 className="text-sm font-bold text-[#0f2942] flex items-center gap-1.5">
+              <TrendingDown className="w-4 h-4 text-[#c81e1e] shrink-0" />
               <span>All Negative Categories &amp; Rules ({negativeInsights.categories.length})</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -1436,7 +1545,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             </span>
             <span
               className={`font-bold ${
-                summary.negativePoints < 0 ? 'text-[#C81E1E]' : 'text-slate-700'
+                summary.negativePoints < 0 ? 'text-[#c81e1e]' : 'text-slate-700'
               }`}
             >
               {fmtPts(summary.negativePoints)} pts total
@@ -1445,7 +1554,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
         </div>
 
         {negativeInsights.categories.length === 0 ? (
-          <div className="py-8 text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/60">
+          <div className="py-8 text-center border border-dashed border-slate-200 rounded-xl bg-[#f9fafc]">
             <p className="text-sm font-medium text-slate-700">No negative rules configured</p>
             <p className="text-xs text-slate-500 mt-0.5">
               Add negative scoring options in Score Rules or Quick Score to track them here.
@@ -1458,10 +1567,10 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
               return (
                 <div
                   key={cat.key}
-                  className={`rounded-lg border p-3 flex flex-col justify-between gap-2 transition-colors ${
+                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2 transition-colors ${
                     hasHits
-                      ? 'border-red-200 bg-red-50/55'
-                      : 'border-slate-200 bg-slate-50/40'
+                      ? 'border-red-200 bg-[#fef2f2]/70'
+                      : 'border-slate-200 bg-[#f9fafc]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -1469,7 +1578,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                       {cat.name}
                     </p>
                     {cat.unitPoints !== null && (
-                      <span className="font-mono tabular-nums text-[11px] font-semibold text-[#C81E1E] shrink-0">
+                      <span className="font-mono tabular-nums text-[11px] font-semibold text-[#c81e1e] shrink-0">
                         {fmtPts(cat.unitPoints)}
                       </span>
                     )}
@@ -1482,7 +1591,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     </span>
                     <span
                       className={`font-mono tabular-nums text-sm font-bold shrink-0 ${
-                        hasHits ? 'text-[#C81E1E]' : 'text-slate-400'
+                        hasHits ? 'text-[#c81e1e]' : 'text-slate-400'
                       }`}
                     >
                       {fmtPts(cat.points)} pts
@@ -1496,10 +1605,10 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
       </section>
 
       {/* Team Member Comparison Table & Conversion Rate */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="ea-card rounded-2xl overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-[#f9fafc] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">
+            <h2 className="text-sm font-bold text-[#0f2942]">
               Team Comparison &amp; Conversion Rate
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -1512,7 +1621,7 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             <select
               value={compareSort}
               onChange={(e) => setCompareSort(e.target.value as CompareSort)}
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0f2942]/20 focus:border-[#0f2942]"
             >
               <option value="net_desc">Sort: Net Points</option>
               <option value="joined_desc">Sort: Most Joined</option>
@@ -1545,14 +1654,14 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     </div>
                     <span
                       className={`font-mono tabular-nums text-sm font-bold shrink-0 ${
-                        row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+                        row.netPoints < 0 ? 'text-[#c81e1e]' : 'text-[#0f2942]'
                       }`}
                     >
                       {fmtPts(row.netPoints)} pts
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-5 gap-1 text-center bg-slate-50 border border-slate-100 rounded-lg p-2">
+                  <div className="grid grid-cols-5 gap-1 text-center bg-[#f9fafc] border border-slate-200/80 rounded-xl p-2">
                     <div>
                       <p className="text-[10px] text-slate-500">Int</p>
                       <p className="font-mono tabular-nums text-xs font-semibold text-slate-900">
@@ -1567,27 +1676,27 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     </div>
                     <div>
                       <p className="text-[10px] text-slate-500">Joined</p>
-                      <p className="font-mono tabular-nums text-xs font-semibold text-emerald-700">
+                      <p className="font-mono tabular-nums text-xs font-semibold text-[#059669]">
                         {fmtQty(row.joinedCount)}
                       </p>
                     </div>
                     <div>
                       <p className="text-[10px] text-slate-500">Rev</p>
-                      <p className="font-mono tabular-nums text-xs font-semibold text-amber-700">
+                      <p className="font-mono tabular-nums text-xs font-semibold text-[#d97706]">
                         {fmtQty(row.reviewCount)}
                       </p>
                     </div>
                     <div>
                       <p className="text-[10px] text-slate-500">Conv</p>
-                      <p className="font-mono tabular-nums text-xs font-semibold text-[#0F2942]">
+                      <p className="font-mono tabular-nums text-xs font-semibold text-[#0f2942]">
                         {row.conversionRate !== null ? `${row.conversionRate}%` : '—'}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                    <span className="text-emerald-700">{fmtPts(row.positivePoints)} earned</span>
-                    <span className={row.negativePoints < 0 ? 'text-[#C81E1E]' : 'text-slate-400'}>
+                    <span className="text-[#059669]">{fmtPts(row.positivePoints)} earned</span>
+                    <span className={row.negativePoints < 0 ? 'text-[#c81e1e]' : 'text-slate-400'}>
                       {fmtPts(row.negativePoints)} deducted
                     </span>
                   </div>
@@ -1596,11 +1705,11 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto ea-scroll">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/70 border-b border-slate-200 text-xs font-semibold text-slate-500">
-                    <th className="py-2.5 pl-5 pr-3">Teammate</th>
+                  <tr className="bg-[#eef3f8]/80 border-b border-slate-200 text-xs font-semibold text-[#0f2942]">
+                    <th className="sticky left-0 z-10 bg-[#eef3f8] py-2.5 pl-5 pr-3">Teammate</th>
                     <th className="py-2.5 px-3 text-right">Net Pts</th>
                     <th className="py-2.5 px-3 text-right">Earned / Deducted</th>
                     <th className="py-2.5 px-2 text-right">Int</th>
@@ -1614,8 +1723,8 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {comparisonRows.map((row) => (
-                    <tr key={row.member.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-2.5 pl-5 pr-3">
+                    <tr key={row.member.id} className="group hover:bg-[#f9fafc] transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-[#f9fafc] py-2.5 pl-5 pr-3 transition-colors">
                         <p className="font-semibold text-slate-900">{row.member.name}</p>
                         <p className="text-[11px] text-slate-500">
                           {row.member.role || 'Teammate'}
@@ -1623,15 +1732,15 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
-                          row.netPoints < 0 ? 'text-[#C81E1E]' : 'text-slate-900'
+                          row.netPoints < 0 ? 'text-[#c81e1e]' : 'text-[#0f2942]'
                         }`}
                       >
                         {fmtPts(row.netPoints)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
-                        <span className="text-emerald-700">{fmtPts(row.positivePoints)}</span>
+                        <span className="text-[#059669]">{fmtPts(row.positivePoints)}</span>
                         <span className="text-slate-300 mx-1">/</span>
-                        <span className={row.negativePoints < 0 ? 'text-[#C81E1E]' : 'text-slate-400'}>
+                        <span className={row.negativePoints < 0 ? 'text-[#c81e1e]' : 'text-slate-400'}>
                           {fmtPts(row.negativePoints)}
                         </span>
                       </td>
@@ -1641,15 +1750,15 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs text-slate-700">
                         {fmtQty(row.offerCount)}
                       </td>
-                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs font-semibold text-emerald-700">
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs font-semibold text-[#059669]">
                         {fmtQty(row.joinedCount)}
                       </td>
-                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs font-semibold text-amber-700">
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-xs font-semibold text-[#d97706]">
                         {fmtQty(row.reviewCount)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
                         {row.conversionRate !== null ? (
-                          <span className="font-semibold text-[#0F2942]">
+                          <span className="font-semibold text-[#0f2942]">
                             {row.conversionRate}%
                             <span className="text-[10px] font-normal text-slate-400 ml-1">
                               ({row.conversionBasis})

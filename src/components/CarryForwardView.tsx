@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   CalendarOff,
@@ -9,6 +10,7 @@ import {
   Copy,
   Download,
   EyeOff,
+  Flame,
   ListChecks,
   Lock,
   MessageSquare,
@@ -16,8 +18,12 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  Target,
   Trash2,
+  Undo2,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -37,24 +43,39 @@ import {
 } from '../types';
 import {
   buildCarryForwardCsv,
+  buildCopyPreviousDayDraft,
   buildCustomHolidayMap,
+  buildMatchTargetDraft,
+  buildQuickPresets,
   buildWhatsAppDailySummary,
   buildWhatsAppMissingDatesSummary,
   computeCarryForwardSheet,
+  computeDayFillProgress,
+  computeFillDateImpactPreview,
   computeLiveTodaySummary,
+  ComputedSheetRow,
   DEFAULT_CARRY_FORWARD_CONFIG,
+  FillDateDraftValue,
   findMissingTeamMembersForCarryForward,
+  findNextEditableCell,
   formatReadableDate,
   formatShortSheetDate,
   getHolidayInfo,
   getMissingPastWorkingDatesSummary,
+  MatrixCellCoords,
+  MatrixNavDirection,
   parseDateKeyLocal,
+  popUndoSnapshot,
+  pushUndoSnapshot,
   resolveConfig,
   resolveDayTarget,
   resolveVisibleCarryForwardMembers,
   toLocalDateKey,
   VisibleCarryForwardColumn,
 } from '../utils/carryForward';
+import { playScoreFeedback } from '../utils/feedback';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
+import { AnimatedNumber } from './AnimatedNumber';
 
 interface CarryForwardViewProps {
   boardId: string;
@@ -125,6 +146,8 @@ interface CarryForwardViewProps {
   onSaveHoliday: (params: { dateKey: string; label: string }) => Promise<void>;
   onDeleteHoliday: (dateKey: string) => Promise<void>;
   onSyncTeamMembers: () => Promise<number>;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
 }
 
 interface EditorTarget {
@@ -132,6 +155,58 @@ interface EditorTarget {
   displayName: string;
   dateKey: string;
 }
+
+type CellFlashKind = 'emerald' | 'gold' | 'shortfall' | 'neutral';
+
+interface CellSavePayload {
+  status: CarryForwardEntryStatus;
+  dayMode: CarryForwardDayMode;
+  doneCount: number;
+  note: string;
+  targetOverride?: number;
+  highlighted?: boolean;
+}
+
+type UndoAction =
+  | {
+      kind: 'cell';
+      label: string;
+      columnId: string;
+      dateKey: string;
+      prevEntry: CarryForwardEntry | null;
+      nextEntry: CellSavePayload | null;
+    }
+  | {
+      kind: 'batch';
+      label: string;
+      dateKey: string;
+      changes: Array<{
+        columnId: string;
+        prevEntry: CarryForwardEntry | null;
+        nextItem: {
+          columnId: string;
+          status: CarryForwardEntryStatus;
+          dayMode: CarryForwardDayMode;
+          doneCount: number;
+          note?: string;
+        };
+      }>;
+    };
+
+interface ToastState {
+  id: number;
+  type: 'ok' | 'err' | 'celebrate';
+  text: string;
+  undoAction?: boolean;
+  copyWaDateKey?: string;
+}
+
+const UNDO_STACK_MAX = 20;
+
+const isFillDraftDirty = (
+  status: CarryForwardEntryStatus,
+  doneStr: string
+): boolean => status === 'leave' || doneStr.trim() !== '';
 
 const MONTH_OPTIONS = [
   { value: 'all' as const, label: 'All Months' },
@@ -179,6 +254,8 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   onSaveHoliday,
   onDeleteHoliday,
   onSyncTeamMembers,
+  soundEnabled = false,
+  onToggleSound,
 }) => {
   const todayDateKey = useMemo(() => toLocalDateKey(new Date()), []);
   const nowDate = useMemo(() => new Date(), []);
@@ -189,7 +266,44 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<number | 'all'>(defaultMonth);
   const [mobileColumnId, setMobileColumnId] = useState<string>('');
   const [adminPanel, setAdminPanel] = useState<AdminPanel>('none');
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<ToastState | null>(null);
+  const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
+  const [redoStack, setRedoStack] = useState<UndoAction[]>([]);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [sessionCombo, setSessionCombo] = useState(0);
+  const [cellFlashMap, setCellFlashMap] = useState<
+    Record<string, { kind: CellFlashKind; seq: number }>
+  >({});
+  const [activeMatrixCell, setActiveMatrixCell] = useState<MatrixCellCoords | null>(null);
+
+  const toastIdRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+  const dailyWaTimerRef = useRef<number | null>(null);
+  const missingWaTimerRef = useRef<number | null>(null);
+  const flashTimersRef = useRef<Record<string, number>>({});
+  const desktopMatrixRef = useRef<HTMLDivElement | null>(null);
+  const editorDoneInputRef = useRef<HTMLInputElement | null>(null);
+  const editorPrefillModeRef = useRef<'select' | 'end'>('select');
+  const fillInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const fillAutoFocusKeyRef = useRef<string | null>(null);
+  const pendingDoneRef = useRef<Map<string, { value: number; seq: number }>>(new Map());
+  const pendingDoneSeqRef = useRef(0);
+  const undoActionRef = useRef<{ runUndo: () => Promise<void>; runRedo: () => Promise<void> }>({
+    runUndo: async () => {},
+    runRedo: async () => {},
+  });
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (dailyWaTimerRef.current !== null) window.clearTimeout(dailyWaTimerRef.current);
+      if (missingWaTimerRef.current !== null) window.clearTimeout(missingWaTimerRef.current);
+      for (const id of Object.values(flashTimersRef.current)) {
+        window.clearTimeout(id);
+      }
+      flashTimersRef.current = {};
+    };
+  }, []);
 
   // Target rules form state
   const config = useMemo(() => resolveConfig(settings), [settings]);
@@ -472,11 +586,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
     }
   }, [activeQuickColumn?.columnId, activeQuickExisting?.status, activeQuickExisting?.doneCount]);
 
-  const quickPresets = useMemo(() => {
-    const target = activeQuickSchedule?.target ?? config.fullDayTarget;
-    const base = target <= 3 ? [0, 1, 2, 3, target] : [0, 2, 3, 4, 6, target];
-    return Array.from(new Set(base.filter((n) => n >= 0))).sort((a, b) => a - b).slice(0, 6);
-  }, [activeQuickSchedule?.target, config.fullDayTarget]);
+  const quickPresets = useMemo(
+    () => buildQuickPresets(activeQuickSchedule?.target ?? config.fullDayTarget),
+    [activeQuickSchedule?.target, config.fullDayTarget]
+  );
 
   const canEditColumn = (item: VisibleCarryForwardColumn): boolean => {
     if (!session) return false;
@@ -486,6 +599,32 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       item.resolvedAccountId === session.accountId
     );
   };
+
+  const editableColumns = useMemo(
+    () => visibleColumns.filter((item) => canEditColumn(item)).map((item) => item.column),
+    [visibleColumns, session, isAdmin]
+  );
+
+  const todayFillProgress = useMemo(() => {
+    const row = sheet.rows.find((r) => r.dateKey === todayDateKey);
+    if (row) return computeDayFillProgress(row, visibleRawColumns);
+    const totalTrackable = liveToday.rows.filter(
+      (r) => r.status !== 'holiday' && r.status !== 'untracked'
+    ).length;
+    const loggedCount = liveToday.rows.filter((r) => r.status === 'logged').length;
+    const leaveCount = liveToday.rows.filter((r) => r.status === 'leave').length;
+    const pendingCount = Math.max(0, totalTrackable - loggedCount - leaveCount);
+    return {
+      loggedCount,
+      leaveCount,
+      pendingCount,
+      totalTrackable,
+      isComplete: totalTrackable > 0 && pendingCount === 0,
+      rowDone: liveToday.teamActual,
+      rowTarget: liveToday.teamTarget,
+      ratio: totalTrackable > 0 ? Math.min(1, (loggedCount + leaveCount) / totalTrackable) : 0,
+    };
+  }, [sheet.rows, todayDateKey, visibleRawColumns, liveToday]);
 
   const openPanel = (panel: AdminPanel) => {
     if (adminPanel === panel) {
@@ -504,14 +643,162 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
     setAdminPanel(panel);
   };
 
-  const showToast = (type: 'ok' | 'err', text: string) => {
-    setFeedback({ type, text });
-    window.setTimeout(() => {
-      setFeedback((prev) => (prev?.text === text ? null : prev));
-    }, 3200);
+  const showToast = (
+    type: 'ok' | 'err' | 'celebrate',
+    text: string,
+    opts?: { undoAction?: boolean; copyWaDateKey?: string; durationMs?: number }
+  ) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    const id = ++toastIdRef.current;
+    setFeedback({
+      id,
+      type,
+      text,
+      undoAction: opts?.undoAction,
+      copyWaDateKey: opts?.copyWaDateKey,
+    });
+    const ms = opts?.durationMs ?? (type === 'celebrate' ? 5200 : opts?.undoAction ? 4600 : 3200);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setFeedback((prev) => (prev?.id === id ? null : prev));
+    }, ms);
   };
 
-  const openCellEditor = (columnId: string, dateKey: string) => {
+  const triggerCellFlash = (dateKey: string, columnId: string, kind: CellFlashKind) => {
+    const key = `${dateKey}__${columnId}`;
+    const existingTimer = flashTimersRef.current[key];
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+    setCellFlashMap((prev) => ({
+      ...prev,
+      [key]: { kind, seq: (prev[key]?.seq ?? 0) + 1 },
+    }));
+    flashTimersRef.current[key] = window.setTimeout(() => {
+      delete flashTimersRef.current[key];
+      setCellFlashMap((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }, 760);
+  };
+
+  const getCellFlashClass = (dateKey: string, columnId: string): string => {
+    const flash = cellFlashMap[`${dateKey}__${columnId}`];
+    if (!flash) return '';
+    if (flash.kind === 'gold') return 'rk-cell-pop rk-hit-ring-gold';
+    if (flash.kind === 'emerald') return 'rk-cell-pop rk-hit-ring-emerald';
+    if (flash.kind === 'shortfall') return 'rk-cell-pop rk-shortfall-cue';
+    return 'rk-cell-pop';
+  };
+
+  const resolveFlashKind = (
+    status: CarryForwardEntryStatus,
+    doneCount: number,
+    effectiveTarget: number
+  ): CellFlashKind => {
+    if (status === 'leave') return 'neutral';
+    if (effectiveTarget > 0 && doneCount > effectiveTarget) return 'gold';
+    if (effectiveTarget > 0 && doneCount >= effectiveTarget) return 'emerald';
+    if (effectiveTarget > doneCount) return 'shortfall';
+    return 'neutral';
+  };
+
+  const computeEffectiveTargetForSave = (
+    col: CarryForwardMember,
+    dateKey: string,
+    payload: Pick<CellSavePayload, 'status' | 'dayMode' | 'doneCount' | 'targetOverride'>,
+    existing: CarryForwardEntry | null
+  ): number => {
+    const simEntry: CarryForwardEntry = {
+      entryId: existing?.entryId ?? `${dateKey}__${col.columnId}`,
+      boardId: existing?.boardId ?? col.boardId,
+      dateKey,
+      columnId: col.columnId,
+      status: payload.status,
+      dayMode: payload.dayMode,
+      doneCount: payload.doneCount,
+      targetOverride:
+        payload.targetOverride !== undefined ? payload.targetOverride : existing?.targetOverride ?? -1,
+      highlighted: existing?.highlighted ?? false,
+      source: existing?.source ?? (isAdmin ? 'admin' : 'manual'),
+      note: existing?.note ?? '',
+      updatedByAccountId: session?.accountId ?? '',
+      isShared: true,
+      createdAt: existing?.createdAt as CarryForwardEntry['createdAt'],
+      updatedAt: existing?.updatedAt as CarryForwardEntry['updatedAt'],
+    };
+    return resolveDayTarget({
+      dateKey,
+      member: col,
+      entry: simEntry,
+      config,
+      isHoliday: getHolidayInfo(dateKey, customHolidayMap).isHoliday,
+    }).target;
+  };
+
+  const checkDayCompleteTransition = (
+    dateKey: string,
+    overrides: Record<string, { status: CarryForwardEntryStatus; doneCount: number } | null>
+  ): boolean => {
+    if (getHolidayInfo(dateKey, customHolidayMap).isHoliday) return false;
+    const sheetRow = sheet.rows.find((r) => r.dateKey === dateKey);
+    if (sheetRow) {
+      const before = computeDayFillProgress(sheetRow, visibleRawColumns);
+      if (before.isComplete) return false;
+      const nextCells: ComputedSheetRow['cellsByColumnId'] = { ...sheetRow.cellsByColumnId };
+      for (const [colId, ov] of Object.entries(overrides)) {
+        const curCell = nextCells[colId];
+        if (!curCell) continue;
+        if (ov === null) {
+          nextCells[colId] = { ...curCell, status: 'pending', doneValue: null };
+        } else {
+          nextCells[colId] = {
+            ...curCell,
+            status: ov.status === 'leave' ? 'leave' : 'logged',
+            doneValue: ov.status === 'leave' ? 0 : ov.doneCount,
+          };
+        }
+      }
+      const after = computeDayFillProgress(
+        { ...sheetRow, cellsByColumnId: nextCells },
+        visibleRawColumns
+      );
+      return after.isComplete;
+    }
+
+    let totalTrackable = 0;
+    let beforePending = 0;
+    let afterPending = 0;
+    for (const col of visibleRawColumns) {
+      const existing = entryByDateCol.get(`${dateKey}__${col.columnId}`) || null;
+      const colStart = col.trackingStartDate || config.trackingStartDate;
+      const hasOv = Object.prototype.hasOwnProperty.call(overrides, col.columnId);
+      const ov = hasOv ? overrides[col.columnId] : undefined;
+      if (!existing && !ov && dateKey < colStart) continue;
+      totalTrackable += 1;
+      if (!existing || (existing.status !== 'logged' && existing.status !== 'leave')) {
+        beforePending += 1;
+      }
+      const afterStatus = hasOv ? ov?.status : existing?.status;
+      if (afterStatus !== 'logged' && afterStatus !== 'leave') {
+        afterPending += 1;
+      }
+    }
+    return totalTrackable > 0 && beforePending > 0 && afterPending === 0;
+  };
+
+  const pushUndo = (action: UndoAction) => {
+    setUndoStack((prev) => pushUndoSnapshot(prev, action, UNDO_STACK_MAX));
+    setRedoStack([]);
+  };
+
+  const openCellEditor = (columnId: string, dateKey: string, prefillDigit?: string) => {
     const colItem = visibleColumns.find((v) => v.column.columnId === columnId);
     if (!colItem) return;
     if (!session) {
@@ -523,15 +810,23 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       return;
     }
 
-    const existing = entries.find((e) => e.columnId === columnId && e.dateKey === dateKey) || null;
+    setActiveMatrixCell({ dateKey, columnId });
+    const existing = entryByDateCol.get(`${dateKey}__${columnId}`) || null;
+    editorPrefillModeRef.current = prefillDigit !== undefined ? 'end' : 'select';
     setEditorTarget({
       columnId,
       displayName: colItem.column.displayName,
       dateKey,
     });
-    setEditStatus(existing?.status || 'logged');
+    setEditStatus(prefillDigit !== undefined ? 'logged' : existing?.status || 'logged');
     setEditDayMode(existing?.dayMode || 'auto');
-    setEditDoneStr(existing?.status === 'logged' ? String(existing.doneCount) : '0');
+    setEditDoneStr(
+      prefillDigit !== undefined
+        ? prefillDigit
+        : existing?.status === 'logged'
+        ? String(existing.doneCount)
+        : '0'
+    );
     setEditNote(existing?.note || '');
     setEditTargetOverrideStr(
       existing && existing.targetOverride >= 0 ? String(existing.targetOverride) : ''
@@ -539,29 +834,440 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
     setEditHighlighted(Boolean(existing?.highlighted));
   };
 
+  const focusMatrixCell = (coords: MatrixCellCoords) => {
+    setActiveMatrixCell(coords);
+    const selector = `[data-cf-cell="${coords.dateKey}__${coords.columnId}"]`;
+    const el = desktopMatrixRef.current?.querySelector<HTMLButtonElement>(selector);
+    el?.focus();
+  };
+
+  const handleDirectCellSave = async (params: {
+    columnId: string;
+    dateKey: string;
+    payload: CellSavePayload;
+    soundKind: 'step' | 'toggle' | 'tap';
+    toastText: string;
+    pendingDoneToken?: { key: string; seq: number };
+  }) => {
+    const col = visibleColumns.find((v) => v.column.columnId === params.columnId)?.column;
+    if (!col || !session) return;
+    const prevEntry = entryByDateCol.get(`${params.dateKey}__${params.columnId}`) || null;
+    try {
+      await onSaveCell({
+        columnId: params.columnId,
+        dateKey: params.dateKey,
+        status: params.payload.status,
+        dayMode: params.payload.dayMode,
+        doneCount: params.payload.doneCount,
+        note: params.payload.note,
+        targetOverride: isAdmin ? params.payload.targetOverride : undefined,
+        highlighted: isAdmin ? params.payload.highlighted : undefined,
+      });
+      pushUndo({
+        kind: 'cell',
+        label: `${col.displayName} (${formatShortSheetDate(params.dateKey)})`,
+        columnId: params.columnId,
+        dateKey: params.dateKey,
+        prevEntry: prevEntry ? { ...prevEntry } : null,
+        nextEntry: { ...params.payload },
+      });
+      setSessionCombo((c) => c + 1);
+      const effTarget = computeEffectiveTargetForSave(col, params.dateKey, params.payload, prevEntry);
+      triggerCellFlash(
+        params.dateKey,
+        params.columnId,
+        resolveFlashKind(params.payload.status, params.payload.doneCount, effTarget)
+      );
+      const completedDay = checkDayCompleteTransition(params.dateKey, {
+        [params.columnId]: { status: params.payload.status, doneCount: params.payload.doneCount },
+      });
+      if (completedDay) {
+        playScoreFeedback({ enabled: !!soundEnabled, kind: 'major' });
+        showToast(
+          'celebrate',
+          `Day complete · ${formatShortSheetDate(params.dateKey)}`,
+          { undoAction: true, copyWaDateKey: params.dateKey }
+        );
+      } else {
+        playScoreFeedback({ enabled: !!soundEnabled, kind: params.soundKind });
+        showToast('ok', params.toastText, { undoAction: true });
+      }
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not update cell.');
+    } finally {
+      if (params.pendingDoneToken) {
+        const cur = pendingDoneRef.current.get(params.pendingDoneToken.key);
+        if (cur && cur.seq === params.pendingDoneToken.seq) {
+          pendingDoneRef.current.delete(params.pendingDoneToken.key);
+        }
+      }
+    }
+  };
+
+  const handleMatrixCellKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    columnId: string,
+    dateKey: string
+  ) => {
+    const mod = e.ctrlKey || e.metaKey || e.altKey;
+    const navDirMap: Record<string, MatrixNavDirection> = {
+      ArrowUp: 'up',
+      ArrowDown: 'down',
+      ArrowLeft: 'left',
+      ArrowRight: 'right',
+    };
+    const navDir = navDirMap[e.key];
+    if (navDir && !mod) {
+      e.preventDefault();
+      const next = findNextEditableCell(sheet.rows, editableColumns, { dateKey, columnId }, navDir);
+      if (next) focusMatrixCell(next);
+      return;
+    }
+    if (mod) return;
+
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openCellEditor(columnId, dateKey);
+      return;
+    }
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      openCellEditor(columnId, dateKey, e.key);
+      return;
+    }
+    const existing = entryByDateCol.get(`${dateKey}__${columnId}`) || null;
+    const col = visibleColumns.find((v) => v.column.columnId === columnId)?.column;
+    if (!col) return;
+
+    if (e.key === '+' || e.key === '=' || e.key === '-') {
+      e.preventDefault();
+      const delta = e.key === '-' ? -1 : 1;
+      const pendingKey = `${dateKey}::${columnId}`;
+      const base =
+        pendingDoneRef.current.get(pendingKey)?.value ??
+        (existing?.status === 'logged' ? existing.doneCount : 0);
+      const nextDone = Math.min(VALIDATION_LIMITS.MAX_CF_TARGET, Math.max(0, base + delta));
+      const seq = ++pendingDoneSeqRef.current;
+      pendingDoneRef.current.set(pendingKey, { value: nextDone, seq });
+      void handleDirectCellSave({
+        columnId,
+        dateKey,
+        payload: {
+          status: 'logged',
+          dayMode: existing?.dayMode || 'auto',
+          doneCount: nextDone,
+          note: existing?.note || '',
+          targetOverride: isAdmin && existing && existing.targetOverride >= 0 ? existing.targetOverride : undefined,
+          highlighted: isAdmin ? existing?.highlighted : undefined,
+        },
+        soundKind: 'step',
+        toastText: `${col.displayName} ${formatShortSheetDate(dateKey)} → ${nextDone} CVs.`,
+        pendingDoneToken: { key: pendingKey, seq },
+      });
+      return;
+    }
+    if (e.key === 'l' || e.key === 'L') {
+      e.preventDefault();
+      pendingDoneRef.current.delete(`${dateKey}::${columnId}`);
+      const nextStatus: CarryForwardEntryStatus = existing?.status === 'leave' ? 'logged' : 'leave';
+      void handleDirectCellSave({
+        columnId,
+        dateKey,
+        payload: {
+          status: nextStatus,
+          dayMode: existing?.dayMode || 'auto',
+          doneCount: 0,
+          note: existing?.note || '',
+          targetOverride: isAdmin && existing && existing.targetOverride >= 0 ? existing.targetOverride : undefined,
+          highlighted: isAdmin ? existing?.highlighted : undefined,
+        },
+        soundKind: 'toggle',
+        toastText:
+          nextStatus === 'leave'
+            ? `Marked ${col.displayName} as Leave (${formatShortSheetDate(dateKey)}).`
+            : `Set ${col.displayName} to 0 CVs (${formatShortSheetDate(dateKey)}).`,
+      });
+      return;
+    }
+    if ((e.key === 'h' || e.key === 'H') && isAdmin) {
+      e.preventDefault();
+      const nextHighlighted = !Boolean(existing?.highlighted);
+      void handleDirectCellSave({
+        columnId,
+        dateKey,
+        payload: {
+          status: existing?.status || 'logged',
+          dayMode: existing?.dayMode || 'auto',
+          doneCount: existing?.status === 'logged' ? existing.doneCount : 0,
+          note: existing?.note || '',
+          targetOverride: existing && existing.targetOverride >= 0 ? existing.targetOverride : undefined,
+          highlighted: nextHighlighted,
+        },
+        soundKind: 'toggle',
+        toastText: `${nextHighlighted ? 'Highlighted' : 'Un-highlighted'} ${col.displayName} (${formatShortSheetDate(dateKey)}).`,
+      });
+      return;
+    }
+    if ((e.key === 'f' || e.key === 'F') && isAdmin) {
+      e.preventDefault();
+      openFillDateModal(dateKey);
+    }
+  };
+
+  const applyUndoAction = async (action: UndoAction, direction: 'undo' | 'redo') => {
+    setUndoBusy(true);
+    try {
+      if (action.kind === 'cell') {
+        const target = direction === 'undo' ? action.prevEntry : action.nextEntry;
+        if (!target) {
+          await onClearCell({ columnId: action.columnId, dateKey: action.dateKey });
+        } else {
+          const override =
+            'targetOverride' in target && target.targetOverride !== undefined && target.targetOverride >= 0
+              ? target.targetOverride
+              : undefined;
+          await onSaveCell({
+            columnId: action.columnId,
+            dateKey: action.dateKey,
+            status: target.status,
+            dayMode: target.dayMode,
+            doneCount: target.doneCount,
+            note: target.note || '',
+            targetOverride: isAdmin ? override : undefined,
+            highlighted: isAdmin ? target.highlighted : undefined,
+          });
+        }
+        triggerCellFlash(action.dateKey, action.columnId, 'neutral');
+      } else {
+        if (direction === 'undo') {
+          const restoreItems: Array<{
+            columnId: string;
+            status: CarryForwardEntryStatus;
+            dayMode: CarryForwardDayMode;
+            doneCount: number;
+            note?: string;
+          }> = [];
+          const clearColIds: string[] = [];
+          for (const ch of action.changes) {
+            if (ch.prevEntry) {
+              restoreItems.push({
+                columnId: ch.columnId,
+                status: ch.prevEntry.status,
+                dayMode: ch.prevEntry.dayMode,
+                doneCount: ch.prevEntry.doneCount,
+                note: ch.prevEntry.note,
+              });
+            } else {
+              clearColIds.push(ch.columnId);
+            }
+          }
+          if (restoreItems.length > 0) {
+            await onSaveDateBatch({ dateKey: action.dateKey, items: restoreItems });
+          }
+          for (const colId of clearColIds) {
+            await onClearCell({ columnId: colId, dateKey: action.dateKey });
+          }
+        } else {
+          await onSaveDateBatch({
+            dateKey: action.dateKey,
+            items: action.changes.map((ch) => ch.nextItem),
+          });
+        }
+        for (const ch of action.changes) {
+          triggerCellFlash(action.dateKey, ch.columnId, 'neutral');
+        }
+      }
+      playScoreFeedback({ enabled: !!soundEnabled, kind: 'toggle' });
+      setSessionCombo((c) => (direction === 'undo' ? Math.max(0, c - 1) : c + 1));
+      showToast('ok', `${direction === 'undo' ? 'Undid' : 'Redid'}: ${action.label}.`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : `Could not ${direction} change.`);
+      throw err;
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const handleUndo = async () => {
+    if (undoBusy) return;
+    const { item, rest } = popUndoSnapshot(undoStack);
+    if (!item) return;
+    try {
+      await applyUndoAction(item, 'undo');
+      setUndoStack(rest);
+      setRedoStack((prev) => pushUndoSnapshot(prev, item, UNDO_STACK_MAX));
+    } catch {
+      // Keep stack unchanged on failure; toast already surfaced
+    }
+  };
+
+  const handleRedo = async () => {
+    if (undoBusy) return;
+    const { item, rest } = popUndoSnapshot(redoStack);
+    if (!item) return;
+    try {
+      await applyUndoAction(item, 'redo');
+      setRedoStack(rest);
+      setUndoStack((prev) => pushUndoSnapshot(prev, item, UNDO_STACK_MAX));
+    } catch {
+      // Keep stack unchanged on failure; toast already surfaced
+    }
+  };
+
+  undoActionRef.current = { runUndo: handleUndo, runRedo: handleRedo };
+
+  useEffect(() => {
+    if (!session) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (editorTarget || fillDateKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          void undoActionRef.current.runRedo();
+        } else {
+          void undoActionRef.current.runUndo();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        void undoActionRef.current.runRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [session, editorTarget, fillDateKey]);
+
+  useEffect(() => {
+    if (!editorTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingCell) {
+        setEditorTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editorTarget, savingCell]);
+
+  useEffect(() => {
+    if (!editorTarget || editStatus !== 'logged') return;
+    const input = editorDoneInputRef.current;
+    if (!input) return;
+    input.focus();
+    if (editorPrefillModeRef.current === 'select') {
+      input.select();
+    }
+  }, [editorTarget, editStatus]);
+
+  useEffect(() => {
+    if (!fillDateKey) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingFillDate) {
+        setFillDateKey(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fillDateKey, savingFillDate]);
+
+  useEffect(() => {
+    if (!fillDateKey) {
+      fillAutoFocusKeyRef.current = null;
+      return;
+    }
+    if (fillAutoFocusKeyRef.current === fillDateKey) return;
+    fillAutoFocusKeyRef.current = fillDateKey;
+    const firstBlank = visibleColumns.find((item) => {
+      const d = fillRows[item.column.columnId];
+      return d && d.status !== 'leave' && d.doneStr.trim() === '';
+    });
+    const firstEnabled = visibleColumns.find((item) => {
+      const d = fillRows[item.column.columnId];
+      return !d || d.status !== 'leave';
+    });
+    const targetColId = firstBlank?.column.columnId ?? firstEnabled?.column.columnId;
+    if (targetColId) {
+      const el = fillInputRefs.current[targetColId];
+      el?.focus();
+      el?.select();
+    }
+  }, [fillDateKey, visibleColumns, fillRows]);
+
   const handleSaveEditor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editorTarget) return;
-    const parsedDone = editStatus === 'leave' ? 0 : Math.max(0, Math.round(Number(editDoneStr) || 0));
+    const col = visibleColumns.find((v) => v.column.columnId === editorTarget.columnId)?.column;
+    const prevEntry = entryByDateCol.get(`${editorTarget.dateKey}__${editorTarget.columnId}`) || null;
+    const parsedDone =
+      editStatus === 'leave'
+        ? 0
+        : Math.min(VALIDATION_LIMITS.MAX_CF_TARGET, Math.max(0, Math.round(Number(editDoneStr) || 0)));
     const parsedOverride =
       isAdmin && editTargetOverrideStr.trim() !== ''
-        ? Math.max(0, Math.round(Number(editTargetOverrideStr) || 0))
+        ? Math.min(
+            VALIDATION_LIMITS.MAX_CF_TARGET,
+            Math.max(0, Math.round(Number(editTargetOverrideStr) || 0))
+          )
         : -1;
+    const payload: CellSavePayload = {
+      status: editStatus,
+      dayMode: editDayMode,
+      doneCount: parsedDone,
+      note: editNote,
+      targetOverride: isAdmin ? parsedOverride : undefined,
+      highlighted: isAdmin ? editHighlighted : undefined,
+    };
 
     setSavingCell(true);
     try {
       await onSaveCell({
         columnId: editorTarget.columnId,
         dateKey: editorTarget.dateKey,
-        status: editStatus,
-        dayMode: editDayMode,
-        doneCount: parsedDone,
-        note: editNote,
-        targetOverride: isAdmin ? parsedOverride : undefined,
-        highlighted: isAdmin ? editHighlighted : undefined,
+        ...payload,
       });
+      pushUndo({
+        kind: 'cell',
+        label: `${editorTarget.displayName} (${formatShortSheetDate(editorTarget.dateKey)})`,
+        columnId: editorTarget.columnId,
+        dateKey: editorTarget.dateKey,
+        prevEntry: prevEntry ? { ...prevEntry } : null,
+        nextEntry: payload,
+      });
+      setSessionCombo((c) => c + 1);
+      if (col) {
+        const effTarget = computeEffectiveTargetForSave(col, editorTarget.dateKey, payload, prevEntry);
+        triggerCellFlash(
+          editorTarget.dateKey,
+          editorTarget.columnId,
+          resolveFlashKind(editStatus, parsedDone, effTarget)
+        );
+      }
+      const completedDay = checkDayCompleteTransition(editorTarget.dateKey, {
+        [editorTarget.columnId]: { status: editStatus, doneCount: parsedDone },
+      });
+      const savedTarget = editorTarget;
       setEditorTarget(null);
-      showToast('ok', `Saved ${editorTarget.displayName} for ${formatShortSheetDate(editorTarget.dateKey)}.`);
+      if (completedDay) {
+        playScoreFeedback({ enabled: !!soundEnabled, kind: 'major' });
+        showToast(
+          'celebrate',
+          `Day complete · ${formatShortSheetDate(savedTarget.dateKey)}`,
+          { undoAction: true, copyWaDateKey: savedTarget.dateKey }
+        );
+      } else {
+        playScoreFeedback({
+          enabled: !!soundEnabled,
+          kind: editStatus === 'leave' ? 'toggle' : 'tap',
+        });
+        showToast(
+          'ok',
+          `Saved ${savedTarget.displayName} for ${formatShortSheetDate(savedTarget.dateKey)}.`,
+          { undoAction: true }
+        );
+      }
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Could not save entry.');
     } finally {
@@ -571,14 +1277,32 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
   const handleClearEditor = async () => {
     if (!editorTarget) return;
+    const prevEntry = entryByDateCol.get(`${editorTarget.dateKey}__${editorTarget.columnId}`) || null;
     setSavingCell(true);
     try {
       await onClearCell({
         columnId: editorTarget.columnId,
         dateKey: editorTarget.dateKey,
       });
+      if (prevEntry) {
+        pushUndo({
+          kind: 'cell',
+          label: `Clear ${editorTarget.displayName} (${formatShortSheetDate(editorTarget.dateKey)})`,
+          columnId: editorTarget.columnId,
+          dateKey: editorTarget.dateKey,
+          prevEntry: { ...prevEntry },
+          nextEntry: null,
+        });
+      }
+      triggerCellFlash(editorTarget.dateKey, editorTarget.columnId, 'neutral');
+      playScoreFeedback({ enabled: !!soundEnabled, kind: 'toggle' });
+      const savedTarget = editorTarget;
       setEditorTarget(null);
-      showToast('ok', `Cleared ${editorTarget.displayName} for ${formatShortSheetDate(editorTarget.dateKey)}.`);
+      showToast(
+        'ok',
+        `Cleared ${savedTarget.displayName} for ${formatShortSheetDate(savedTarget.dateKey)}.`,
+        { undoAction: Boolean(prevEntry) }
+      );
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Could not clear entry.');
     } finally {
@@ -724,6 +1448,57 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       ) || null
     : null;
 
+  const activeEditorEffectiveTarget = useMemo(() => {
+    if (!editorTarget || !activeEditorColumn) return config.fullDayTarget;
+    const parsedOverride =
+      isAdmin && editTargetOverrideStr.trim() !== ''
+        ? Math.max(0, Math.round(Number(editTargetOverrideStr) || 0))
+        : -1;
+    const simEntry: CarryForwardEntry = {
+      entryId: activeEditorExisting?.entryId ?? `${editorTarget.dateKey}__${activeEditorColumn.columnId}`,
+      boardId: activeEditorExisting?.boardId ?? activeEditorColumn.boardId,
+      dateKey: editorTarget.dateKey,
+      columnId: activeEditorColumn.columnId,
+      status: editStatus,
+      dayMode: editDayMode,
+      doneCount: editStatus === 'leave' ? 0 : Math.max(0, Math.round(Number(editDoneStr) || 0)),
+      targetOverride: isAdmin ? parsedOverride : activeEditorExisting?.targetOverride ?? -1,
+      highlighted: isAdmin ? editHighlighted : activeEditorExisting?.highlighted ?? false,
+      source: activeEditorExisting?.source ?? (isAdmin ? 'admin' : 'manual'),
+      note: editNote,
+      updatedByAccountId: session?.accountId ?? '',
+      isShared: true,
+      createdAt: activeEditorExisting?.createdAt as CarryForwardEntry['createdAt'],
+      updatedAt: activeEditorExisting?.updatedAt as CarryForwardEntry['updatedAt'],
+    };
+    return resolveDayTarget({
+      dateKey: editorTarget.dateKey,
+      member: activeEditorColumn,
+      entry: simEntry,
+      config,
+      isHoliday: getHolidayInfo(editorTarget.dateKey, customHolidayMap).isHoliday,
+    }).target;
+  }, [
+    editorTarget,
+    activeEditorColumn,
+    activeEditorExisting,
+    isAdmin,
+    editTargetOverrideStr,
+    editStatus,
+    editDayMode,
+    editDoneStr,
+    editHighlighted,
+    editNote,
+    session?.accountId,
+    config,
+    customHolidayMap,
+  ]);
+
+  const editorQuickPresets = useMemo(
+    () => buildQuickPresets(activeEditorEffectiveTarget),
+    [activeEditorEffectiveTarget]
+  );
+
   const handleSaveHolidaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!holidayDateDraft || !holidayLabelDraft.trim()) {
@@ -795,16 +1570,36 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
     }
   };
 
-  const handleCopyDailyWhatsApp = async () => {
-    const text = buildWhatsAppDailySummary(pulseSummary);
+  const handleCopyWhatsAppForDate = async (dateKey: string) => {
+    const summary =
+      dateKey === pulseDateKey
+        ? pulseSummary
+        : computeLiveTodaySummary({
+            todayDateKey: dateKey,
+            visibleColumns,
+            entries,
+            settings,
+            customHolidays: holidays,
+          });
+    const text = buildWhatsAppDailySummary(summary);
     const ok = await copyTextToClipboard(text);
     if (ok) {
-      setCopiedDailyWa(true);
-      window.setTimeout(() => setCopiedDailyWa(false), 2200);
-      showToast('ok', 'WhatsApp daily summary copied — ready to paste!');
+      if (dateKey === pulseDateKey) {
+        setCopiedDailyWa(true);
+        if (dailyWaTimerRef.current !== null) window.clearTimeout(dailyWaTimerRef.current);
+        dailyWaTimerRef.current = window.setTimeout(() => {
+          dailyWaTimerRef.current = null;
+          setCopiedDailyWa(false);
+        }, 2200);
+      }
+      showToast('ok', `WhatsApp summary for ${formatShortSheetDate(dateKey)} copied — ready to paste!`);
     } else {
       showToast('err', 'Could not copy automatically. Please try again.');
     }
+  };
+
+  const handleCopyDailyWhatsApp = async () => {
+    await handleCopyWhatsAppForDate(pulseDateKey);
   };
 
   const handleCopyMissingWhatsApp = async () => {
@@ -813,7 +1608,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedMissingWa(true);
-      window.setTimeout(() => setCopiedMissingWa(false), 2200);
+      if (missingWaTimerRef.current !== null) window.clearTimeout(missingWaTimerRef.current);
+      missingWaTimerRef.current = window.setTimeout(() => {
+        missingWaTimerRef.current = null;
+        setCopiedMissingWa(false);
+      }, 2200);
       showToast('ok', 'WhatsApp reminder for unlogged dates copied.');
     } else {
       showToast('err', 'Could not copy automatically. Please try again.');
@@ -837,22 +1636,58 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       return;
     }
     const nextDone = nextStatus === 'leave' ? 0 : Math.round(rawNum);
+    const prevEntry = activeQuickExisting ? { ...activeQuickExisting } : null;
+    const payload: CellSavePayload = {
+      status: nextStatus,
+      dayMode: activeQuickExisting?.dayMode || 'auto',
+      doneCount: nextDone,
+      note: activeQuickExisting?.note || '',
+    };
     setSavingQuick(true);
     try {
       await onSaveCell({
         columnId: activeQuickColumn.columnId,
         dateKey: todayDateKey,
-        status: nextStatus,
-        dayMode: activeQuickExisting?.dayMode || 'auto',
-        doneCount: nextDone,
-        note: activeQuickExisting?.note || '',
+        ...payload,
       });
-      showToast(
-        'ok',
-        nextStatus === 'leave'
-          ? `Marked ${activeQuickColumn.displayName} as Leave today.`
-          : `Saved ${nextDone} CVs for ${activeQuickColumn.displayName} today.`
+      pushUndo({
+        kind: 'cell',
+        label: `${activeQuickColumn.displayName} (Today)`,
+        columnId: activeQuickColumn.columnId,
+        dateKey: todayDateKey,
+        prevEntry,
+        nextEntry: payload,
+      });
+      setSessionCombo((c) => c + 1);
+      const effTarget = activeQuickSchedule?.target ?? config.fullDayTarget;
+      triggerCellFlash(
+        todayDateKey,
+        activeQuickColumn.columnId,
+        resolveFlashKind(nextStatus, nextDone, effTarget)
       );
+      const completedDay = checkDayCompleteTransition(todayDateKey, {
+        [activeQuickColumn.columnId]: { status: nextStatus, doneCount: nextDone },
+      });
+      if (completedDay) {
+        playScoreFeedback({ enabled: !!soundEnabled, kind: 'major' });
+        showToast(
+          'celebrate',
+          `Day complete · ${formatShortSheetDate(todayDateKey)}`,
+          { undoAction: true, copyWaDateKey: todayDateKey }
+        );
+      } else {
+        playScoreFeedback({
+          enabled: !!soundEnabled,
+          kind: nextStatus === 'leave' ? 'toggle' : 'tap',
+        });
+        showToast(
+          'ok',
+          nextStatus === 'leave'
+            ? `Marked ${activeQuickColumn.displayName} as Leave today.`
+            : `Saved ${nextDone} CVs for ${activeQuickColumn.displayName} today.`,
+          { undoAction: true }
+        );
+      }
       if (isAdmin) {
         const nextPending = liveToday.rows.find(
           (r) => r.status === 'pending' && r.columnId !== activeQuickColumn.columnId
@@ -964,20 +1799,197 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
     });
   };
 
+  const fillYearRows = useMemo(() => {
+    if (!fillDateKey) return [];
+    const fillYear = Number(fillDateKey.slice(0, 4)) || selectedYear;
+    const currentYearRows =
+      selectedMonth === 'all' && selectedYear === fillYear
+        ? sheet.rows
+        : computeCarryForwardSheet({
+            year: fillYear,
+            monthFilter: 'all',
+            columns: visibleRawColumns,
+            entries,
+            settings,
+            customHolidays: holidays,
+            todayDateKey,
+          }).rows;
+    if (fillDateKey.slice(5, 7) !== '01') return currentYearRows;
+    const prevDecRows = computeCarryForwardSheet({
+      year: fillYear - 1,
+      monthFilter: 12,
+      columns: visibleRawColumns,
+      entries,
+      settings,
+      customHolidays: holidays,
+      todayDateKey,
+    }).rows;
+    return [...prevDecRows, ...currentYearRows];
+  }, [
+    fillDateKey,
+    selectedYear,
+    selectedMonth,
+    sheet.rows,
+    visibleRawColumns,
+    entries,
+    settings,
+    holidays,
+    todayDateKey,
+  ]);
+
+  const fillImpactPreview = useMemo(() => {
+    if (!fillDateKey) return null;
+    const draftValues: Record<string, FillDateDraftValue | undefined> = {};
+    for (const item of visibleColumns) {
+      const colId = item.column.columnId;
+      const d = fillRows[colId];
+      if (!d) continue;
+      draftValues[colId] = {
+        status: d.status === 'leave' ? 'leave' : 'logged',
+        dayMode: d.dayMode,
+        doneStr: d.doneStr,
+      };
+    }
+    return computeFillDateImpactPreview({
+      rows: fillYearRows,
+      targetDateKey: fillDateKey,
+      columns: visibleRawColumns,
+      draftValues,
+      config,
+      holidayMap: customHolidayMap,
+    });
+  }, [fillDateKey, visibleColumns, fillRows, fillYearRows, visibleRawColumns, config, customHolidayMap]);
+
+  const handleMatchTargetFill = () => {
+    if (!fillDateKey) return;
+    const items = buildMatchTargetDraft(
+      fillDateKey,
+      visibleRawColumns,
+      entries,
+      config,
+      customHolidayMap
+    );
+    if (items.length === 0) {
+      showToast('ok', 'No blank eligible cells left to match target.');
+      return;
+    }
+    setFillRows((prev) => {
+      const next = { ...prev };
+      for (const item of items) {
+        const cur = next[item.columnId];
+        if (!cur) continue;
+        next[item.columnId] = {
+          ...cur,
+          status: 'logged',
+          doneStr: String(item.doneCount),
+          dirty: isFillDraftDirty('logged', String(item.doneCount)),
+        };
+      }
+      return next;
+    });
+    playScoreFeedback({ enabled: !!soundEnabled, kind: 'tap' });
+  };
+
+  const handleCopyPrevDayFill = () => {
+    if (!fillDateKey) return;
+    const items = buildCopyPreviousDayDraft(fillYearRows, fillDateKey, visibleRawColumns);
+    if (items.length === 0) {
+      showToast('ok', 'No previous working day entries found to copy.');
+      return;
+    }
+    setFillRows((prev) => {
+      const next = { ...prev };
+      for (const item of items) {
+        const cur = next[item.columnId];
+        if (!cur) continue;
+        const doneStr = item.status === 'leave' ? '0' : String(item.doneCount);
+        next[item.columnId] = {
+          status: item.status,
+          dayMode: item.dayMode,
+          doneStr,
+          dirty: isFillDraftDirty(item.status, doneStr),
+        };
+      }
+      return next;
+    });
+    playScoreFeedback({ enabled: !!soundEnabled, kind: 'tap' });
+  };
+
+  const focusNextFillInput = (fromIndex: number, step: 1 | -1) => {
+    for (let i = fromIndex + step; i >= 0 && i < visibleColumns.length; i += step) {
+      const colId = visibleColumns[i].column.columnId;
+      const el = fillInputRefs.current[colId];
+      if (el && !el.disabled) {
+        el.focus();
+        el.select();
+        return;
+      }
+    }
+  };
+
   const handleSaveFillDateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fillDateKey || fillRowsToSave.length === 0) return;
+    const targetDateKey = fillDateKey;
+    const changes = fillRowsToSave.map((item) => {
+      const prevEntry = entryByDateCol.get(`${targetDateKey}__${item.columnId}`) || null;
+      return {
+        columnId: item.columnId,
+        prevEntry: prevEntry ? { ...prevEntry } : null,
+        nextItem: { ...item },
+      };
+    });
+    const overrides: Record<string, { status: CarryForwardEntryStatus; doneCount: number }> = {};
+    for (const item of fillRowsToSave) {
+      overrides[item.columnId] = { status: item.status, doneCount: item.doneCount };
+    }
     setSavingFillDate(true);
     try {
       const count = await onSaveDateBatch({
-        dateKey: fillDateKey,
+        dateKey: targetDateKey,
         items: fillRowsToSave,
       });
+      pushUndo({
+        kind: 'batch',
+        label: `Fill ${formatShortSheetDate(targetDateKey)} (${count})`,
+        dateKey: targetDateKey,
+        changes,
+      });
+      setSessionCombo((c) => c + count);
+      for (const item of fillRowsToSave) {
+        const col = visibleColumns.find((v) => v.column.columnId === item.columnId)?.column;
+        const prevEntry = entryByDateCol.get(`${targetDateKey}__${item.columnId}`) || null;
+        if (col) {
+          const effTarget = computeEffectiveTargetForSave(
+            col,
+            targetDateKey,
+            item,
+            prevEntry
+          );
+          triggerCellFlash(
+            targetDateKey,
+            item.columnId,
+            resolveFlashKind(item.status, item.doneCount, effTarget)
+          );
+        }
+      }
+      const completedDay = checkDayCompleteTransition(targetDateKey, overrides);
       setFillDateKey(null);
-      showToast(
-        'ok',
-        `Saved ${count} ${count === 1 ? 'entry' : 'entries'} for ${formatShortSheetDate(fillDateKey)}.`
-      );
+      if (completedDay) {
+        playScoreFeedback({ enabled: !!soundEnabled, kind: 'major' });
+        showToast(
+          'celebrate',
+          `Day complete · ${formatShortSheetDate(targetDateKey)} (${count} saved)`,
+          { undoAction: true, copyWaDateKey: targetDateKey }
+        );
+      } else {
+        playScoreFeedback({ enabled: !!soundEnabled, kind: 'tap' });
+        showToast(
+          'ok',
+          `Saved ${count} ${count === 1 ? 'entry' : 'entries'} for ${formatShortSheetDate(targetDateKey)}.`,
+          { undoAction: true }
+        );
+      }
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Could not save date batch.');
     } finally {
@@ -988,12 +2000,12 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   // Strict privacy gate: Carry Forward cannot be viewed without signing in
   if (!session) {
     return (
-      <div className="rk-view-enter rounded-xl border border-slate-200 bg-white px-6 py-14 text-center max-w-lg mx-auto my-6 space-y-4">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-[#0F2942]">
+      <div className="ea-card ea-shadow-float rounded-2xl px-6 py-14 text-center max-w-lg mx-auto my-6 space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#eef3f8] text-[#0f2942]">
           <Lock className="h-6 w-6" />
         </div>
         <div className="space-y-1.5">
-          <h1 className="text-lg font-bold text-[#0F2942]">
+          <h1 className="text-lg font-bold text-[#0f2942]">
             Sign in to view Carry Forward
           </h1>
           <p className="text-sm text-slate-600">
@@ -1003,7 +2015,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         <button
           type="button"
           onClick={onRequestSignIn}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#C81E1E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#A61717] rk-press"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#c81e1e] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#a61717] rk-press"
         >
           Sign In
         </button>
@@ -1012,37 +2024,16 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   }
 
   return (
-    <div className="space-y-5 rk-view-enter">
-      {/* Feedback banner */}
-      {feedback && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm rk-collapse-in ${
-            feedback.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-red-200 bg-red-50 text-red-900'
-          }`}
-        >
-          <span>{feedback.text}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-current/70 hover:text-current"
-            aria-label="Dismiss notification"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
+    <div className="space-y-5">
       {/* Seed error notice */}
       {seedError && isAdmin && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-[#fef3c7]/70 px-4 py-3 text-sm text-amber-950">
           <span>Could not finish preloading the December 2026 sheet: {seedError}</span>
           {onRetrySeed && (
             <button
               type="button"
               onClick={onRetrySeed}
-              className="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 rk-press"
+              className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 rk-press"
             >
               Retry Preload
             </button>
@@ -1052,7 +2043,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
       {/* Admin notice for missing past working days (e.g. Dec 23–24) */}
       {isAdmin && missingPastDates.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-[#fef3c7]/60 px-4 py-2.5 text-xs text-amber-950">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-bold">Unlogged past working {missingPastDates.length === 1 ? 'day' : 'days'}:</span>
             {missingPastDates.map((dk) => (
@@ -1060,7 +2051,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 key={dk}
                 type="button"
                 onClick={() => openFillDateModal(dk)}
-                className="rounded border border-amber-300 bg-white px-2 py-0.5 font-semibold tabular-nums text-amber-950 hover:bg-amber-100 rk-press"
+                className="rounded-lg border border-amber-300 bg-white px-2.5 py-0.5 font-semibold tabular-nums text-amber-950 hover:bg-amber-100 rk-press"
                 title={`Fill all recruiters for ${formatShortSheetDate(dk)}`}
               >
                 {formatShortSheetDate(dk)}
@@ -1074,10 +2065,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
             <button
               type="button"
               onClick={handleCopyMissingWhatsApp}
-              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-100 rk-press"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-100 rk-press"
             >
               {copiedMissingWa ? (
-                <Check className="h-3.5 w-3.5 text-emerald-700" />
+                <Check className="h-3.5 w-3.5 text-[#059669]" />
               ) : (
                 <MessageSquare className="h-3.5 w-3.5" />
               )}
@@ -1086,7 +2077,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
             <button
               type="button"
               onClick={() => openHolidayEditorForDate(missingPastDates[missingPastDates.length - 1])}
-              className="rounded border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-100 rk-press"
+              className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-100 rk-press"
             >
               Mark Holiday
             </button>
@@ -1098,9 +2089,9 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       {isAdmin && (
         <section
           aria-label="Today's Live CV Pulse"
-          className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+          className="ea-card rounded-2xl overflow-hidden"
         >
-          <div className="h-1 bg-[#0F2942]" />
+          <div className="h-1 bg-gradient-to-r from-[#0f2942] via-[#163a5f] to-[#059669]" />
           <div className="p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
@@ -1108,21 +2099,21 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   <div className="flex items-center gap-2">
                     <span
                       className={`inline-block h-2 w-2 rounded-full ${
-                        isPulseToday ? 'bg-emerald-500' : 'bg-slate-400'
+                        isPulseToday ? 'bg-[#059669] animate-pulse' : 'bg-slate-400'
                       }`}
                     />
-                    <h2 className="text-base font-bold tracking-tight text-[#0F2942]">
+                    <h2 className="text-base font-bold tracking-tight text-[#0f2942]">
                       {isPulseToday ? "Today's Live CV Pulse" : 'Daily CV Pulse'}
                     </h2>
                   </div>
 
                   {/* Leaderboard-style Day Stepper */}
-                  <div className="inline-flex items-center bg-[#0F2942] border border-[#163A5F] rounded-lg p-0.5 shrink-0">
+                  <div className="inline-flex items-center bg-[#0f2942] border border-[#163a5f] rounded-xl p-0.5 shrink-0">
                     <button
                       type="button"
                       aria-label="Previous day"
                       onClick={() => shiftPulseDate(-1)}
-                      className="p-1 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                      className="p-1 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -1133,7 +2124,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       type="button"
                       aria-label="Next day"
                       onClick={() => shiftPulseDate(1)}
-                      className="p-1 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                      className="p-1 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -1143,7 +2134,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setPulseDateKey(todayDateKey)}
-                      className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#0F2942] hover:bg-slate-100 rk-press"
+                      className="rounded-lg border border-slate-200 bg-[#f9fafc] px-2.5 py-1 text-[11px] font-semibold text-[#0f2942] hover:bg-[#eef3f8] rk-press"
                     >
                       Back to Today
                     </button>
@@ -1152,18 +2143,24 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
                 {!pulseSummary.isHoliday && (
                   <p className="text-xs text-slate-600 tabular-nums">
-                    Day total: <span className="font-bold text-[#0F2942]">{pulseSummary.teamActual} CVs</span> done out of{' '}
-                    <span className="font-bold text-[#0F2942]">{pulseSummary.teamTarget} target</span> ·{' '}
-                    {pulseSummary.counts.fullDay} Full · {pulseSummary.counts.halfDay} Half · {pulseSummary.counts.leave} Leave ·{' '}
+                    Day total:{' '}
+                    <span className="font-bold text-[#0f2942]">
+                      <AnimatedNumber value={pulseSummary.teamActual} durationMs={280} pulseOnChange /> CVs
+                    </span>{' '}
+                    done out of{' '}
+                    <span className="font-bold text-[#0f2942]">
+                      <AnimatedNumber value={pulseSummary.teamTarget} durationMs={280} /> target
+                    </span>{' '}
+                    · {pulseSummary.counts.fullDay} Full · {pulseSummary.counts.halfDay} Half · {pulseSummary.counts.leave} Leave ·{' '}
                     {pulseSummary.counts.pending} Pending ·{' '}
-                    <span className="font-semibold text-emerald-700">{pulseSummary.counts.met} Met</span>
+                    <span className="font-semibold text-[#059669]">{pulseSummary.counts.met} Met</span>
                   </p>
                 )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 {pulseSummary.isHoliday && (
-                  <span className="text-xs font-semibold text-amber-900 bg-amber-100 px-2.5 py-1 rounded">
+                  <span className="text-xs font-semibold text-[#b45309] bg-[#fef3c7] border border-amber-200 px-2.5 py-1 rounded-full">
                     Holiday · {pulseSummary.holidayLabel}
                   </span>
                 )}
@@ -1171,7 +2168,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openFillDateModal(pulseDateKey)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-slate-50 rk-press"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0f2942] hover:bg-[#eef3f8] rk-press"
                   >
                     <ListChecks className="h-3.5 w-3.5" />
                     <span>Fill Day</span>
@@ -1180,10 +2177,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyDailyWhatsApp}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 rk-press"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#ecfdf5] px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 rk-press"
                 >
                   {copiedDailyWa ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-700" />
+                    <Check className="h-3.5 w-3.5 text-[#059669]" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
@@ -1195,52 +2192,65 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
             {!pulseSummary.isHoliday && (
               <>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="rounded-lg border border-[#0F2942]/20 bg-[#0F2942] px-3.5 py-2.5 text-white">
+                  <div className="rounded-xl border border-[#0f2942]/20 bg-gradient-to-br from-[#0f2942] to-[#163a5f] px-4 py-3 text-white">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
                       Total CVs {isPulseToday ? 'Today' : formatShortSheetDate(pulseDateKey)}
                     </div>
-                    <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
-                      <span className="text-2xl font-bold">{pulseSummary.teamActual}</span>
-                      <span className="text-sm font-medium text-slate-300">/ {pulseSummary.teamTarget}</span>
+                    <div className="mt-1 flex items-baseline gap-1.5 tabular-nums font-mono">
+                      <AnimatedNumber
+                        value={pulseSummary.teamActual}
+                        durationMs={280}
+                        pulseOnChange
+                        className="text-2xl font-bold"
+                      />
+                      <span className="text-sm font-medium text-slate-300">
+                        / <AnimatedNumber value={pulseSummary.teamTarget} durationMs={280} />
+                      </span>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                  <div className="ea-card-elevated rounded-xl px-4 py-3">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       Team Target
                     </div>
-                    <div className="mt-1 text-2xl font-bold text-[#0F2942] tabular-nums">
-                      {pulseSummary.teamTarget}
+                    <div className="mt-1 text-2xl font-bold font-mono text-[#0f2942] tabular-nums">
+                      <AnimatedNumber value={pulseSummary.teamTarget} durationMs={280} pulseOnChange />
                     </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                  <div className="ea-card-elevated rounded-xl px-4 py-3">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       Remaining
                     </div>
                     <div
-                      className={`mt-1 text-2xl font-bold tabular-nums ${
+                      className={`mt-1 text-2xl font-bold font-mono tabular-nums ${
                         pulseSummary.remaining === 0 && pulseSummary.teamTarget > 0
-                          ? 'text-emerald-700'
-                          : 'text-[#C81E1E]'
+                          ? 'text-[#059669]'
+                          : 'text-[#c81e1e]'
                       }`}
                     >
-                      {pulseSummary.remaining}
+                      <AnimatedNumber value={pulseSummary.remaining} durationMs={280} pulseOnChange />
                     </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col justify-between">
+                  <div className="ea-card-elevated rounded-xl px-4 py-3 flex flex-col justify-between">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                         Progress
                       </span>
-                      <span className="text-lg font-bold text-[#0F2942] tabular-nums">
-                        {pulseSummary.completionPct}%
-                      </span>
+                      <AnimatedNumber
+                        value={pulseSummary.completionPct}
+                        formatter={(v) => `${Math.round(v)}%`}
+                        durationMs={280}
+                        pulseOnChange
+                        className="text-lg font-bold font-mono text-[#0f2942] tabular-nums"
+                      />
                     </div>
                     <div className="mt-2 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
                       <div
-                        className={`h-full transition-all duration-300 ${
-                          pulseSummary.completionPct >= 100 ? 'bg-emerald-600' : 'bg-[#0F2942]'
+                        className={`h-full w-full origin-left rounded-full rk-bar-scale ${
+                          pulseSummary.completionPct >= 100 ? 'bg-[#059669]' : 'bg-[#0f2942]'
                         }`}
-                        style={{ width: `${pulseSummary.completionPct}%` }}
+                        style={{
+                          transform: `scaleX(${Math.min(1, Math.max(0, pulseSummary.completionPct / 100))})`,
+                        }}
                       />
                     </div>
                   </div>
@@ -1253,14 +2263,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       key={row.columnId}
                       type="button"
                       onClick={() => openCellEditor(row.columnId, pulseDateKey)}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors rk-press ${
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors rk-press ${getCellFlashClass(pulseDateKey, row.columnId)} ${
                         row.status === 'leave'
-                          ? 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                          ? 'border-slate-200 bg-[#f9fafc] hover:border-slate-300'
                           : row.highlighted
-                          ? 'border-amber-300 bg-[#FEF9C3]/70 hover:bg-[#FEF9C3]'
+                          ? 'border-amber-300 bg-[#fef3c7]/55 hover:bg-[#fef3c7]/80'
                           : row.isMet
-                          ? 'border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50'
-                          : 'border-slate-200 bg-white hover:border-[#0F2942]/40'
+                          ? 'border-emerald-200 bg-[#ecfdf5]/70 hover:bg-[#ecfdf5]'
+                          : 'border-slate-200 bg-white hover:border-[#0f2942]/40'
                       }`}
                     >
                       <div className="min-w-0">
@@ -1308,10 +2318,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       )}
 
       {/* Header & Controls Toolbar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+      <div className="ea-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-[#0F2942]">
+            <h1 className="text-xl font-bold tracking-tight text-[#0f2942]">
               CV Tracker &amp; Carry Forward
             </h1>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-600 tabular-nums">
@@ -1321,12 +2331,43 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onToggleSound && (
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-label={soundEnabled ? 'Mute sound cues' : 'Enable sound cues'}
+                aria-pressed={soundEnabled}
+                title={soundEnabled ? 'Sound cues ON' : 'Sound cues OFF'}
+                className={`inline-flex items-center justify-center rounded-xl border p-2 text-xs font-semibold rk-press ${
+                  soundEnabled
+                    ? 'border-[#0f2942]/30 bg-[#eef3f8] text-[#0f2942]'
+                    : 'border-slate-200 bg-white text-slate-500 hover:bg-[#f9fafc] hover:text-[#0f2942]'
+                }`}
+              >
+                {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              </button>
+            )}
+
+            {undoStack.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleUndo()}
+                disabled={undoBusy}
+                title="Undo last change (Ctrl/Cmd+Z)"
+                aria-label="Undo last change"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0f2942]/40 hover:bg-[#f9fafc] disabled:opacity-50 rk-press"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span>Undo</span>
+              </button>
+            )}
+
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => openFillDateModal(missingPastDates[0] || todayDateKey)}
                 disabled={visibleColumns.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C81E1E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#A61717] disabled:opacity-50 rk-press"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#c81e1e] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#a61717] disabled:opacity-50 rk-press"
               >
                 <ListChecks className="h-3.5 w-3.5" />
                 Fill Date
@@ -1337,7 +2378,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
               type="button"
               onClick={handleExportCsv}
               disabled={visibleRawColumns.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 rk-press"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-[#f9fafc] disabled:opacity-50 rk-press"
             >
               <Download className="h-3.5 w-3.5" />
               Export CSV
@@ -1348,12 +2389,12 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openPanel('alerts')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold rk-press ${
                     adminPanel === 'alerts'
-                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      ? 'border-[#0f2942] bg-[#0f2942] text-white'
                       : unreadAlerts.length > 0
-                      ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-amber-300 bg-[#fef3c7]/70 text-amber-950 hover:bg-[#fef3c7]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-[#f9fafc]'
                   }`}
                 >
                   <Bell className="h-3.5 w-3.5" />
@@ -1365,10 +2406,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openPanel('holidays')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold rk-press ${
                     adminPanel === 'holidays'
-                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-[#0f2942] bg-[#0f2942] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-[#f9fafc]'
                   }`}
                 >
                   <CalendarOff className="h-3.5 w-3.5" />
@@ -1380,10 +2421,10 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openPanel('settings')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold rk-press ${
                     adminPanel === 'settings'
-                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-[#0f2942] bg-[#0f2942] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-[#f9fafc]'
                   }`}
                 >
                   <Settings2 className="h-3.5 w-3.5" />
@@ -1392,12 +2433,12 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openPanel('columns')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold rk-press ${
                     adminPanel === 'columns'
-                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                      ? 'border-[#0f2942] bg-[#0f2942] text-white'
                       : missingTeamMembers.length > 0
-                      ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-amber-300 bg-[#fef3c7]/70 text-amber-950 hover:bg-[#fef3c7]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-[#f9fafc]'
                   }`}
                 >
                   <Users className="h-3.5 w-3.5" />
@@ -1415,12 +2456,12 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <div ref={monthPickerRef} className="relative">
-              <div className="inline-flex items-center bg-[#0F2942] border border-[#163A5F] rounded-lg p-0.5 shrink-0">
+              <div className="inline-flex items-center bg-[#0f2942] border border-[#163a5f] rounded-xl p-0.5 shrink-0">
                 <button
                   type="button"
                   aria-label={selectedMonth === 'all' ? 'Previous year' : 'Previous month'}
                   onClick={() => shiftSelectedPeriod(-1)}
-                  className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                  className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -1429,7 +2470,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   onClick={() => setMonthPickerOpen((open) => !open)}
                   aria-expanded={monthPickerOpen}
                   title="Click to jump to any month or year"
-                  className="px-2.5 py-1 text-xs font-semibold text-white font-display min-w-[118px] text-center whitespace-nowrap hover:bg-white/10 rounded-md transition-colors"
+                  className="px-2.5 py-1 text-xs font-semibold text-white font-display min-w-[118px] text-center whitespace-nowrap hover:bg-white/10 rounded-lg transition-colors"
                 >
                   {selectedPeriodLabel}
                 </button>
@@ -1437,14 +2478,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   type="button"
                   aria-label={selectedMonth === 'all' ? 'Next year' : 'Next month'}
                   onClick={() => shiftSelectedPeriod(1)}
-                  className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                  className="p-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
 
               {monthPickerOpen && (
-                <div className="absolute left-0 top-full mt-2 z-40 w-64 rounded-xl border border-slate-200 bg-white shadow-xl p-3 space-y-2.5 rk-collapse-in">
+                <div className="absolute left-0 top-full mt-2 z-40 w-64 rounded-2xl border border-slate-200 bg-white ea-shadow-float p-3 space-y-2.5 rk-collapse-in">
                   {/* Year switcher */}
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <button
@@ -1558,7 +2599,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       {loaded && !liveToday.isHoliday && activeQuickColumn && (
         <section
           aria-label="Quick log today"
-          className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          className="ea-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
         >
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             <span className="text-xs font-bold uppercase tracking-wide text-[#0F2942]">
@@ -1595,6 +2636,23 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
             <span className="text-[11px] text-slate-500 tabular-nums">
               Target {activeQuickSchedule?.target ?? config.fullDayTarget} CVs ({formatShortSheetDate(todayDateKey)})
             </span>
+            {(sessionCombo > 0 || todayFillProgress.totalTrackable > 0) && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold font-mono tabular-nums ${
+                  todayFillProgress.isComplete
+                    ? 'border-emerald-200 bg-[#ecfdf5] text-[#059669]'
+                    : sessionCombo >= 3
+                    ? 'border-amber-200 bg-[#fef3c7]/80 text-[#b45309]'
+                    : 'border-slate-200 bg-slate-50 text-slate-600'
+                }`}
+              >
+                {sessionCombo > 0 && <Flame className="h-3 w-3 shrink-0" />}
+                <span>
+                  {sessionCombo > 0 ? `${sessionCombo} in a row · ` : ''}
+                  {todayFillProgress.loggedCount + todayFillProgress.leaveCount}/{todayFillProgress.totalTrackable} logged
+                </span>
+              </span>
+            )}
           </div>
 
           <form
@@ -1699,7 +2757,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
       {/* Admin Panel: Check-In Alerts */}
       {isAdmin && adminPanel === 'alerts' && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 rk-collapse-in">
+        <section className="ea-card rounded-2xl p-4 sm:p-5 space-y-3 rk-collapse-in">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-[#0F2942]">
@@ -1712,7 +2770,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
             {unreadAlerts.length > 0 && (
               <button
                 type="button"
-                onClick={() => onMarkAllAlertsRead(unreadAlerts.map((a) => a.alertId))}
+                onClick={async () => {
+                  try {
+                    await onMarkAllAlertsRead(unreadAlerts.map((a) => a.alertId));
+                    showToast('ok', 'Marked all alerts as read.');
+                  } catch (err) {
+                    showToast('err', err instanceof Error ? err.message : 'Could not mark alerts read.');
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 rk-press"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
@@ -1763,7 +2828,13 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       {isUnread && (
                         <button
                           type="button"
-                          onClick={() => onMarkAlertRead(alert.alertId)}
+                          onClick={async () => {
+                            try {
+                              await onMarkAlertRead(alert.alertId);
+                            } catch (err) {
+                              showToast('err', err instanceof Error ? err.message : 'Could not mark alert read.');
+                            }
+                          }}
                           className="inline-flex items-center gap-1 rounded bg-[#0F2942] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#163A5F] rk-press"
                         >
                           <Check className="h-3 w-3" />
@@ -1781,7 +2852,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
       {/* Admin Panel: Custom Holidays */}
       {isAdmin && adminPanel === 'holidays' && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 rk-collapse-in">
+        <section className="ea-card rounded-2xl p-4 sm:p-5 space-y-4 rk-collapse-in">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-[#0F2942]">Company &amp; Custom Holidays</h3>
@@ -1870,8 +2941,12 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeleteHoliday(h.dateKey);
-                      showToast('ok', `Removed holiday ${formatShortSheetDate(h.dateKey)}.`);
+                      try {
+                        await onDeleteHoliday(h.dateKey);
+                        showToast('ok', `Removed holiday ${formatShortSheetDate(h.dateKey)}.`);
+                      } catch (err) {
+                        showToast('err', err instanceof Error ? err.message : 'Could not remove holiday.');
+                      }
                     }}
                     className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-[#C81E1E]"
                   >
@@ -1886,7 +2961,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
       {/* Admin Panel: Target Rules */}
       {isAdmin && adminPanel === 'settings' && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 rk-collapse-in">
+        <section className="ea-card rounded-2xl p-4 sm:p-5 space-y-4 rk-collapse-in">
           <div>
             <h3 className="text-sm font-bold text-[#0F2942]">Admin Target Rules</h3>
             <p className="text-xs text-slate-500">
@@ -1999,7 +3074,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
       {/* Admin Panel: Columns & Schedules */}
       {isAdmin && adminPanel === 'columns' && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 rk-collapse-in">
+        <section className="ea-card rounded-2xl p-4 sm:p-5 space-y-5 rk-collapse-in">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-[#0F2942]">
@@ -2119,12 +3194,16 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       <div className="inline-flex rounded-md border border-slate-200 overflow-hidden text-xs">
                         <button
                           type="button"
-                          onClick={() =>
-                            onUpdateColumn({
-                              columnId: col.columnId,
-                              scheduleMode: 'full',
-                            })
-                          }
+                          onClick={async () => {
+                            try {
+                              await onUpdateColumn({
+                                columnId: col.columnId,
+                                scheduleMode: 'full',
+                              });
+                            } catch (err) {
+                              showToast('err', err instanceof Error ? err.message : 'Could not update schedule.');
+                            }
+                          }}
                           className={`px-2.5 py-1 font-semibold ${
                             col.scheduleMode === 'full'
                               ? 'bg-[#0F2942] text-white'
@@ -2135,12 +3214,16 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            onUpdateColumn({
-                              columnId: col.columnId,
-                              scheduleMode: 'half',
-                            })
-                          }
+                          onClick={async () => {
+                            try {
+                              await onUpdateColumn({
+                                columnId: col.columnId,
+                                scheduleMode: 'half',
+                              });
+                            } catch (err) {
+                              showToast('err', err instanceof Error ? err.message : 'Could not update schedule.');
+                            }
+                          }}
                           className={`px-2.5 py-1 font-semibold ${
                             col.scheduleMode === 'half'
                               ? 'bg-amber-600 text-white'
@@ -2154,12 +3237,17 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       <select
                         aria-label={`Link account for ${col.displayName}`}
                         value={col.linkedAccountId || ''}
-                        onChange={(e) =>
-                          onUpdateColumn({
-                            columnId: col.columnId,
-                            linkedAccountId: e.target.value,
-                          })
-                        }
+                        onChange={async (e) => {
+                          const nextAccountId = e.target.value;
+                          try {
+                            await onUpdateColumn({
+                              columnId: col.columnId,
+                              linkedAccountId: nextAccountId,
+                            });
+                          } catch (err) {
+                            showToast('err', err instanceof Error ? err.message : 'Could not link account.');
+                          }
+                        }}
                         className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#0F2942] focus:outline-none"
                       >
                         <option value="">Unlinked</option>
@@ -2175,9 +3263,13 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                           <button
                             type="button"
                             onClick={async () => {
-                              await onDeleteColumn(col.columnId);
-                              setPendingDeleteColId(null);
-                              showToast('ok', `Deleted column ${col.displayName}.`);
+                              try {
+                                await onDeleteColumn(col.columnId);
+                                setPendingDeleteColId(null);
+                                showToast('ok', `Deleted column ${col.displayName}.`);
+                              } catch (err) {
+                                showToast('err', err instanceof Error ? err.message : 'Could not delete column.');
+                              }
                             }}
                             className="rounded bg-[#C81E1E] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#A61717]"
                           >
@@ -2289,14 +3381,17 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
 
       {/* Loading / Empty State */}
       {!loaded || seeding ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          {seeding
-            ? 'Loading December 2026 Carry Forward sheet…'
-            : 'Syncing Carry Forward sheet…'}
+        <div className="ea-card rounded-2xl p-10 text-center space-y-2">
+          <div className="mx-auto h-5 w-5 rounded-full border-2 border-[#0f2942] border-t-transparent animate-spin" />
+          <p className="text-sm font-medium text-[#0f2942]">
+            {seeding
+              ? 'Loading December 2026 Carry Forward sheet…'
+              : 'Syncing Carry Forward sheet…'}
+          </p>
         </div>
       ) : visibleColumns.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
-          <h3 className="text-base font-bold text-[#0F2942]">No visible recruiter columns yet</h3>
+        <div className="ea-card rounded-2xl p-10 text-center space-y-2">
+          <h3 className="text-base font-bold text-[#0f2942]">No visible recruiter columns yet</h3>
           <p className="text-sm text-slate-600">
             Columns become visible to teammates as soon as they sign in or an admin opens the Carry Forward tab.
           </p>
@@ -2311,29 +3406,51 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
               return (
                 <div
                   key={item.column.columnId}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 space-y-1"
+                  className="ea-card rounded-xl px-3.5 py-2.5 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-xs font-bold text-[#0F2942]">
+                    <span className="truncate text-xs font-bold text-[#0f2942]">
                       {item.column.displayName}
                     </span>
                     {item.column.scheduleMode === 'half' && (
-                      <span className="text-[10px] font-semibold text-amber-800">Half</span>
+                      <span className="text-[10px] font-semibold text-[#b45309] bg-[#fef3c7] px-1.5 py-0.5 rounded-full">Half</span>
                     )}
                   </div>
-                  <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                  <div className="flex items-baseline justify-between gap-2 tabular-nums font-mono">
                     <div>
-                      <span className="text-lg font-bold text-slate-900">
-                        {summary.totalDone}
-                      </span>
+                      <AnimatedNumber
+                        value={summary.totalDone}
+                        durationMs={280}
+                        pulseOnChange
+                        className="text-lg font-bold text-slate-900"
+                      />
                       <span className="text-[10px] text-slate-500 ml-1">CVs</span>
                     </div>
                     <div className="text-right">
-                      <span className="text-sm font-bold text-[#C81E1E]">
-                        {summary.totalShortfall}
-                      </span>
+                      <AnimatedNumber
+                        value={summary.totalShortfall}
+                        durationMs={280}
+                        pulseOnChange
+                        className={`text-sm font-bold ${summary.totalShortfall > 0 ? 'text-[#c81e1e]' : 'text-[#059669]'}`}
+                      />
                       <span className="text-[10px] text-slate-500 ml-1">CF</span>
                     </div>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                    <div
+                      className={`h-full w-full origin-left rounded-full rk-bar-scale ${
+                        summary.totalTarget > 0 && summary.totalDone >= summary.totalTarget
+                          ? 'bg-[#059669]'
+                          : 'bg-[#0f2942]'
+                      }`}
+                      style={{
+                        transform: `scaleX(${
+                          summary.totalTarget > 0
+                            ? Math.min(1, Math.max(0, summary.totalDone / summary.totalTarget))
+                            : 0
+                        })`,
+                      }}
+                    />
                   </div>
                   <div className="text-[11px] text-slate-500 tabular-nums">
                     {summary.leaveDays}L · {summary.halfDays}HD
@@ -2345,14 +3462,14 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
           </div>
 
           {/* Mobile Single-Recruiter Sheet */}
-          <div className="md:hidden rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
-              <label className="text-xs font-semibold text-[#0F2942] shrink-0">Recruiter</label>
+          <div className="md:hidden ea-card rounded-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#f9fafc] px-3.5 py-2.5">
+              <label className="text-xs font-semibold text-[#0f2942] shrink-0">Recruiter</label>
               {visibleColumns.length > 1 ? (
                 <select
                   value={activeMobileColumnId}
                   onChange={(e) => setMobileColumnId(e.target.value)}
-                  className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+                  className="flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900"
                 >
                   {visibleColumns.map((item) => (
                     <option key={item.column.columnId} value={item.column.columnId}>
@@ -2362,22 +3479,22 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   ))}
                 </select>
               ) : (
-                <span className="text-sm font-bold text-[#0F2942]">
+                <span className="text-sm font-bold text-[#0f2942]">
                   {mobileColumnItem?.column.displayName}
                   {mobileColumnItem?.column.scheduleMode === 'half' ? ' (Half)' : ''}
                 </span>
               )}
             </div>
             {mobileColumnItem && (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto ea-scroll">
                 <table className="w-full text-xs border-collapse tabular-nums">
                   <thead>
-                    <tr className="bg-[#CFE2F3] text-[#0F2942] border-b border-slate-300">
-                      <th className="py-2 px-3 text-left font-bold">Date</th>
-                      <th className="py-2 px-3 text-center font-bold">
+                    <tr className="bg-[#e6eef6] text-[#0f2942] border-b border-slate-300">
+                      <th className="py-2.5 px-3 text-left font-bold">Date</th>
+                      <th className="py-2.5 px-3 text-center font-bold">
                         {mobileColumnItem.column.displayName}
                       </th>
-                      <th className="py-2 px-3 text-center font-bold">
+                      <th className="py-2.5 px-3 text-center font-bold">
                         Carry forward
                       </th>
                     </tr>
@@ -2388,7 +3505,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                         return (
                           <tr
                             key={row.dateKey}
-                            className="bg-[#FEF08A] border-b border-amber-300 text-amber-950 font-semibold"
+                            className="bg-[#fef3c7] border-b border-amber-300 text-amber-950 font-semibold"
                           >
                             <td className="py-1.5 px-3 whitespace-nowrap">{row.dateLabel}</td>
                             <td className="py-1.5 px-3 text-center" colSpan={2}>
@@ -2400,36 +3517,67 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       const cell = row.cellsByColumnId[mobileColumnItem.column.columnId];
                       const editable = canEditColumn(mobileColumnItem);
                       const isToday = row.dateKey === todayDateKey;
+                      const mobileFlash = getCellFlashClass(
+                        row.dateKey,
+                        mobileColumnItem.column.columnId
+                      );
                       return (
                         <tr
                           key={row.dateKey}
-                          onClick={() =>
-                            editable && openCellEditor(mobileColumnItem.column.columnId, row.dateKey)
-                          }
                           className={`border-b border-slate-200 ${
-                            isToday ? 'bg-blue-50/50' : 'bg-white'
-                          } ${editable ? 'active:bg-slate-100' : ''}`}
+                            isToday ? 'bg-[#eef3f8]/70' : 'bg-white'
+                          }`}
                         >
                           <td className="py-2 px-3 font-medium text-slate-800 whitespace-nowrap">
                             {row.dateLabel}
                           </td>
                           <td
-                            className={`py-2 px-3 text-center font-semibold ${
+                            className={`p-0 text-center font-semibold ${mobileFlash} ${
                               cell?.highlighted ? 'bg-[#FEF9C3]' : ''
                             } ${cell?.status === 'leave' ? 'text-slate-600' : 'text-slate-900'}`}
                           >
-                            {cell?.doneDisplay}
-                            {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
-                              <span className="ml-1 text-[9px] font-bold text-amber-800">HD</span>
+                            {editable ? (
+                              <button
+                                type="button"
+                                data-cf-cell={`${row.dateKey}__${mobileColumnItem.column.columnId}`}
+                                onClick={() =>
+                                  openCellEditor(mobileColumnItem.column.columnId, row.dateKey)
+                                }
+                                onKeyDown={(e) =>
+                                  handleMatrixCellKeyDown(
+                                    e,
+                                    mobileColumnItem.column.columnId,
+                                    row.dateKey
+                                  )
+                                }
+                                className="w-full h-full min-h-[34px] py-2 px-3 text-center font-semibold active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F2942]"
+                              >
+                                {cell?.doneDisplay}
+                                {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
+                                  <span className="ml-1 text-[9px] font-bold text-[#b45309]">HD</span>
+                                )}
+                              </button>
+                            ) : (
+                              <div className="py-2 px-3">
+                                {cell?.doneDisplay}
+                                {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
+                                  <span className="ml-1 text-[9px] font-bold text-[#b45309]">HD</span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td
+                            onClick={() =>
+                              editable && openCellEditor(mobileColumnItem.column.columnId, row.dateKey)
+                            }
                             className={`py-2 px-3 text-center font-semibold ${
+                              editable ? 'cursor-pointer active:bg-slate-100' : ''
+                            } ${
                               cell?.highlighted ? 'bg-[#FEF9C3]' : ''
                             } ${
                               cell?.dailyShortfall && cell.dailyShortfall > 0
-                                ? 'text-[#C81E1E]'
-                                : 'text-slate-700'
+                                ? 'text-[#c81e1e]'
+                                : 'text-[#059669]'
                             }`}
                           >
                             {cell?.carryForwardDisplay}
@@ -2444,19 +3592,19 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
           </div>
 
           {/* Desktop Paired Matrix Matching Excel Screenshot */}
-          <div className="hidden md:block rounded-xl border border-slate-300 bg-white overflow-hidden">
-            <div className="overflow-x-auto max-h-[72vh] overflow-y-auto">
+          <div ref={desktopMatrixRef} className="hidden md:block ea-card rounded-2xl overflow-hidden">
+            <div className="overflow-x-auto max-h-[72vh] overflow-y-auto ea-scroll">
               <table className="w-full border-collapse text-xs tabular-nums">
                 <thead className="sticky top-0 z-20">
-                  <tr className="bg-[#CFE2F3] text-[#0F2942]">
-                    <th className="sticky left-0 z-30 bg-[#CFE2F3] border-b border-r border-slate-400 px-3 py-2 text-left font-bold whitespace-nowrap min-w-[92px]">
+                  <tr className="bg-[#e6eef6] text-[#0f2942]">
+                    <th className="sticky left-0 z-30 bg-[#e6eef6] border-b border-r border-slate-300 px-3 py-2.5 text-left font-bold whitespace-nowrap min-w-[92px]">
                       Date
                     </th>
                     {visibleColumns.map((item) => {
                       const editable = canEditColumn(item);
                       return (
                         <React.Fragment key={item.column.columnId}>
-                          <th className="border-b border-r border-slate-400 px-2.5 py-2 text-center font-bold whitespace-nowrap min-w-[76px]">
+                          <th className="border-b border-r border-slate-300 px-2.5 py-2.5 text-center font-bold whitespace-nowrap min-w-[76px]">
                             <div className="inline-flex items-center justify-center gap-1">
                               <span>{item.column.displayName}</span>
                               {!editable && session && (
@@ -2474,7 +3622,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                               )}
                             </div>
                             {item.column.scheduleMode === 'half' && (
-                              <div className="text-[10px] font-medium text-amber-900">
+                              <div className="text-[10px] font-medium text-[#b45309]">
                                 Half ({config.halfDayTarget})
                               </div>
                             )}
@@ -2484,7 +3632,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                               </div>
                             )}
                           </th>
-                          <th className="border-b border-r border-slate-400 px-2 py-2 text-center font-bold leading-tight min-w-[82px]">
+                          <th className="border-b border-r border-slate-300 px-2 py-2.5 text-center font-bold leading-tight min-w-[82px]">
                             <div>Carry forward</div>
                             <div>{item.column.displayName}</div>
                           </th>
@@ -2492,7 +3640,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                       );
                     })}
                     {isAdmin && (
-                      <th className="border-b border-slate-400 bg-[#0F2942] text-white px-2.5 py-2 text-center font-bold leading-tight min-w-[82px]">
+                      <th className="border-b border-slate-300 bg-[#0f2942] text-white px-2.5 py-2.5 text-center font-bold leading-tight min-w-[82px]">
                         <div>Total</div>
                         <div className="text-[10px] font-medium text-slate-300">Done / Tgt</div>
                       </th>
@@ -2503,11 +3651,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                   {sheet.rows.map((row) => {
                     if (row.isHoliday) {
                       return (
-                        <tr key={row.dateKey} className="bg-[#FEF08A]">
+                        <tr key={row.dateKey} className="bg-[#fef3c7]/90">
                           <td
                             onClick={() => isAdmin && openHolidayEditorForDate(row.dateKey)}
                             title={isAdmin ? 'Click to edit or remove holiday' : undefined}
-                            className={`sticky left-0 z-10 bg-[#FEF08A] border-b border-r border-slate-400 px-3 py-1 font-semibold text-slate-900 whitespace-nowrap ${
+                            className={`sticky left-0 z-10 bg-[#fef3c7] border-b border-r border-amber-300 px-3 py-1.5 font-semibold text-amber-950 whitespace-nowrap ${
                               isAdmin ? 'cursor-pointer hover:underline' : ''
                             }`}
                           >
@@ -2515,11 +3663,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                           </td>
                           <td
                             colSpan={visibleColumns.length * 2 + (isAdmin ? 1 : 0)}
-                            className="border-b border-slate-400 px-3 py-1 text-left font-bold text-slate-900"
+                            className="border-b border-amber-300 px-3 py-1.5 text-left font-bold text-amber-950"
                           >
                             {row.holidayLabel}
                             {row.isCustomHoliday && (
-                              <span className="ml-2 text-[10px] font-medium text-amber-900">
+                              <span className="ml-2 text-[10px] font-medium text-[#b45309]">
                                 (Custom Holiday)
                               </span>
                             )}
@@ -2532,11 +3680,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                     return (
                       <tr
                         key={row.dateKey}
-                        className={isToday ? 'bg-blue-50/40' : 'bg-white hover:bg-slate-50/70'}
+                        className={isToday ? 'bg-[#eef3f8]/45' : 'bg-white hover:bg-[#f9fafc]'}
                       >
                         <td
-                          className={`sticky left-0 z-10 border-b border-r border-slate-300 px-3 py-1.5 font-semibold whitespace-nowrap ${
-                            isToday ? 'bg-blue-100 text-[#0F2942]' : 'bg-white text-slate-800'
+                          className={`sticky left-0 z-10 border-b border-r border-slate-200 px-3 py-1.5 font-semibold whitespace-nowrap ${
+                            isToday ? 'bg-[#eef3f8] text-[#0f2942]' : 'bg-white text-slate-800'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -2544,11 +3692,11 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                               type="button"
                               onClick={() => isAdmin && openHolidayEditorForDate(row.dateKey)}
                               title={isAdmin ? 'Click to mark this date as a holiday' : undefined}
-                              className={isAdmin ? 'cursor-pointer hover:text-[#C81E1E] text-left' : 'cursor-default text-left'}
+                              className={isAdmin ? 'cursor-pointer hover:text-[#c81e1e] text-left' : 'cursor-default text-left'}
                             >
                               {row.dateLabel}
                               {isToday && (
-                                <span className="ml-1.5 text-[9px] font-bold uppercase text-[#C81E1E]">
+                                <span className="ml-1.5 text-[9px] font-bold uppercase text-[#c81e1e]">
                                   Today
                                 </span>
                               )}
@@ -2565,7 +3713,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                             )}
                           </div>
                         </td>
-                        {visibleColumns.map((item) => {
+                        {visibleColumns.map((item, colIdx) => {
                           const cell = row.cellsByColumnId[item.column.columnId];
                           const editable = canEditColumn(item);
                           const isHighlighted = Boolean(cell?.highlighted);
@@ -2574,42 +3722,77 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                             : cell?.status === 'leave'
                             ? 'bg-slate-50'
                             : '';
+                          const flashClass = getCellFlashClass(row.dateKey, item.column.columnId);
+                          const isRovingActive =
+                            activeMatrixCell !== null
+                              ? activeMatrixCell.dateKey === row.dateKey &&
+                                activeMatrixCell.columnId === item.column.columnId
+                              : row.dateKey ===
+                                  (sheet.rows.find((r) => !r.isHoliday && r.dateKey === todayDateKey)?.dateKey ??
+                                    sheet.rows.find((r) => !r.isHoliday)?.dateKey) &&
+                                editable &&
+                                colIdx ===
+                                  visibleColumns.findIndex((vc) => canEditColumn(vc));
 
                           return (
                             <React.Fragment key={item.column.columnId}>
                               <td
-                                onClick={() =>
-                                  openCellEditor(item.column.columnId, row.dateKey)
-                                }
-                                title={
-                                  cell?.entry?.note
-                                    ? cell.entry.note
-                                    : editable
-                                    ? 'Click to edit'
-                                    : 'Read-only'
-                                }
-                                className={`border-b border-r border-slate-300 px-2 py-1.5 text-center font-medium ${cellBg} ${
-                                  editable
-                                    ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-[#0F2942]/40'
-                                    : ''
-                                } ${
+                                className={`border-b border-r border-slate-300 p-0 text-center font-medium ${cellBg} ${flashClass} ${
                                   cell?.status === 'leave'
                                     ? 'font-bold text-slate-700'
                                     : 'text-slate-900'
                                 }`}
                               >
-                                <span>{cell?.doneDisplay}</span>
-                                {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
-                                  <span className="ml-1 text-[9px] font-bold text-amber-800">
-                                    HD
-                                  </span>
+                                {editable ? (
+                                  <button
+                                    type="button"
+                                    data-cf-cell={`${row.dateKey}__${item.column.columnId}`}
+                                    tabIndex={isRovingActive ? 0 : -1}
+                                    onFocus={() =>
+                                      setActiveMatrixCell({
+                                        dateKey: row.dateKey,
+                                        columnId: item.column.columnId,
+                                      })
+                                    }
+                                    onClick={() =>
+                                      openCellEditor(item.column.columnId, row.dateKey)
+                                    }
+                                    onKeyDown={(e) =>
+                                      handleMatrixCellKeyDown(e, item.column.columnId, row.dateKey)
+                                    }
+                                    title={
+                                      cell?.entry?.note
+                                        ? `${cell.entry.note} · Arrows navigate · 0-9/+/-/L/H/F`
+                                        : 'Click or press Enter/0-9 · Arrows navigate · +/- nudge · L leave'
+                                    }
+                                    className="w-full h-full min-h-[28px] px-2 py-1.5 text-center cursor-pointer hover:bg-[#eef3f8]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F2942] transition-colors"
+                                  >
+                                    <span>{cell?.doneDisplay}</span>
+                                    {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
+                                      <span className="ml-1 text-[9px] font-bold text-amber-800">
+                                        HD
+                                      </span>
+                                    )}
+                                  </button>
+                                ) : (
+                                  <div
+                                    title={cell?.entry?.note || 'Read-only'}
+                                    className="px-2 py-1.5"
+                                  >
+                                    <span>{cell?.doneDisplay}</span>
+                                    {cell?.schedule.isTempHalfDay && cell?.status !== 'leave' && (
+                                      <span className="ml-1 text-[9px] font-bold text-amber-800">
+                                        HD
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </td>
                               <td
                                 onClick={() =>
                                   openCellEditor(item.column.columnId, row.dateKey)
                                 }
-                                className={`border-b border-r border-slate-300 px-2 py-1.5 text-center font-semibold ${cellBg} ${
+                                className={`border-b border-r border-slate-300 px-2 py-1.5 text-center font-semibold font-mono ${cellBg} ${
                                   editable
                                     ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-[#0F2942]/40'
                                     : ''
@@ -2617,8 +3800,8 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                                   cell?.status === 'leave'
                                     ? 'text-slate-700'
                                     : cell?.dailyShortfall && cell.dailyShortfall > 0
-                                    ? 'text-[#0F2942]'
-                                    : 'text-emerald-700'
+                                    ? 'text-[#C81E1E]'
+                                    : 'text-[#059669]'
                                 }`}
                               >
                                 {cell?.carryForwardDisplay}
@@ -2627,37 +3810,32 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
                           );
                         })}
                         {isAdmin && (() => {
-                          let rowDone = 0;
-                          let rowTarget = 0;
-                          let hasAny = false;
-                          for (const item of visibleColumns) {
-                            const c = row.cellsByColumnId[item.column.columnId];
-                            if (!c || c.status === 'holiday' || c.status === 'untracked') continue;
-                            if (c.status === 'leave') {
-                              rowTarget += c.effectiveTarget;
-                              hasAny = true;
-                              continue;
-                            }
-                            rowTarget += c.effectiveTarget;
-                            if (c.doneValue !== null) {
-                              rowDone += c.doneValue;
-                              hasAny = true;
-                            }
-                          }
-                          const isDayMet = rowTarget > 0 && rowDone >= rowTarget;
+                          const progress = computeDayFillProgress(row, visibleRawColumns);
+                          const hasAny = progress.loggedCount > 0 || progress.leaveCount > 0;
+                          const isDayMet = progress.rowTarget > 0 && progress.rowDone >= progress.rowTarget;
                           return (
                             <td
                               onClick={() => setPulseDateKey(row.dateKey)}
-                              title={`Click to inspect ${row.dateLabel} in Daily CV Pulse`}
+                              title={`Click to inspect ${row.dateLabel} · ${progress.loggedCount + progress.leaveCount}/${progress.totalTrackable} logged`}
                               className={`border-b border-slate-300 px-2.5 py-1.5 text-center font-bold cursor-pointer whitespace-nowrap hover:bg-blue-100/70 ${
                                 isToday ? 'bg-blue-100/70 text-[#0F2942]' : 'bg-slate-50 text-[#0F2942]'
                               }`}
                             >
                               {hasAny ? (
-                                <span className={isDayMet ? 'text-emerald-700' : 'text-[#0F2942]'}>
-                                  {rowDone}
-                                  <span className="font-medium text-slate-400"> / {rowTarget}</span>
-                                </span>
+                                <div className="space-y-1 min-w-[60px]">
+                                  <div className={`font-mono ${isDayMet ? 'text-[#059669]' : 'text-[#0F2942]'}`}>
+                                    {progress.rowDone}
+                                    <span className="font-medium text-slate-400"> / {progress.rowTarget}</span>
+                                  </div>
+                                  <div className="h-1 w-full rounded-full bg-slate-200 overflow-hidden">
+                                    <div
+                                      className={`h-full w-full origin-left rounded-full rk-bar-scale ${
+                                        progress.isComplete ? 'bg-[#059669]' : 'bg-[#0F2942]'
+                                      }`}
+                                      style={{ transform: `scaleX(${progress.ratio})` }}
+                                    />
+                                  </div>
+                                </div>
                               ) : (
                                 <span className="font-normal text-slate-400">—</span>
                               )}
@@ -2675,448 +3853,650 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
       )}
 
       {/* Cell Editor Modal */}
-      {editorTarget && activeEditorColumn && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 rk-backdrop-in"
-          onClick={() => !savingCell && setEditorTarget(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden rk-modal-in"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {editorTarget && activeEditorColumn && (
+          <motion.div
+            key="cf-cell-editor-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
+            onClick={() => !savingCell && setEditorTarget(null)}
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 bg-[#0F2942] text-white">
-              <div>
-                <h3 className="text-sm font-bold">{editorTarget.displayName}</h3>
-                <p className="text-xs text-slate-200 tabular-nums">
-                  {formatReadableDate(editorTarget.dateKey)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditorTarget(null)}
-                className="rounded p-1 text-white/80 hover:text-white"
-                aria-label="Close editor"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEditor} className="p-5 space-y-4">
-              {/* Status toggle */}
-              <div className="grid grid-cols-2 gap-2">
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cf-cell-editor-title"
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{
+                opacity: 0,
+                y: 8,
+                scale: 0.97,
+                transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+              }}
+              transition={EA_SPRING.drawer}
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white ea-shadow-float overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 bg-[#0f2942] text-white">
+                <div>
+                  <h3 id="cf-cell-editor-title" className="text-sm font-bold">
+                    {editorTarget.displayName}
+                  </h3>
+                  <p className="text-xs text-slate-200 tabular-nums">
+                    {formatReadableDate(editorTarget.dateKey)} · Target {activeEditorEffectiveTarget}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setEditStatus('logged')}
-                  className={`rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
-                    editStatus === 'logged'
-                      ? 'border-[#0F2942] bg-[#0F2942] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
+                  onClick={() => setEditorTarget(null)}
+                  className="rounded p-1 text-white/80 hover:text-white"
+                  aria-label="Close editor"
                 >
-                  CVs Done
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditStatus('leave')}
-                  className={`rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
-                    editStatus === 'leave'
-                      ? 'border-[#C81E1E] bg-[#C81E1E] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  Mark Leave (L)
+                  <X className="h-4 w-4" />
                 </button>
               </div>
 
-              {editStatus === 'logged' && (
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap gap-1.5">
-                    {[0, 1, 2, 3, 4, 5, 6].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => setEditDoneStr(String(n))}
-                        className={`h-9 w-9 rounded-lg border text-sm font-bold tabular-nums rk-press ${
-                          Number(editDoneStr) === n
-                            ? 'border-[#0F2942] bg-[#0F2942] text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-                        }`}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="block text-xs font-medium text-slate-700">
-                    CVs Completed
-                    <input
-                      type="number"
-                      min={0}
-                      max={VALIDATION_LIMITS.MAX_CF_TARGET}
-                      value={editDoneStr}
-                      onChange={(e) => setEditDoneStr(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#0F2942] focus:outline-none"
-                      required
-                    />
-                  </label>
-                </div>
-              )}
-
-              {/* Day Mode (Auto / Half / Full) */}
-              {editStatus === 'logged' && (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-slate-700">Shift for this day</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'half', label: `Half (${config.halfDayTarget})` },
-                        { id: 'full', label: `Full (${config.fullDayTarget})` },
-                      ] as Array<{ id: CarryForwardDayMode; label: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setEditDayMode(opt.id)}
-                        className={`rounded-md border px-2 py-1.5 text-xs font-semibold rk-press ${
-                          editDayMode === opt.id
-                            ? 'border-amber-500 bg-amber-50 text-amber-950'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <label className="block text-xs font-medium text-slate-700">
-                Note (optional)
-                <input
-                  type="text"
-                  maxLength={VALIDATION_LIMITS.MAX_CF_NOTE_LEN}
-                  placeholder="Optional context…"
-                  value={editNote}
-                  onChange={(e) => setEditNote(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2942] focus:outline-none"
-                />
-              </label>
-
-              {/* Admin-only overrides */}
-              {isAdmin && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                    Admin Overrides
-                  </div>
-                  <label className="block text-xs font-medium text-slate-700">
-                    Custom target override (leave blank for automatic)
-                    <input
-                      type="number"
-                      min={0}
-                      max={VALIDATION_LIMITS.MAX_CF_TARGET}
-                      placeholder="Auto"
-                      value={editTargetOverrideStr}
-                      onChange={(e) => setEditTargetOverrideStr(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums focus:border-[#0F2942] focus:outline-none"
-                    />
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editHighlighted}
-                      onChange={(e) => setEditHighlighted(e.target.checked)}
-                      className="rounded border-slate-300"
-                    />
-                    Highlight cell yellow (like temp half-day note)
-                  </label>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                {activeEditorExisting ? (
+              <form onSubmit={handleSaveEditor} className="p-5 space-y-4">
+                {/* Status toggle */}
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={savingCell}
-                    onClick={handleClearEditor}
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-[#C81E1E] hover:border-red-200"
+                    onClick={() => setEditStatus('logged')}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                      editStatus === 'logged'
+                        ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
                   >
-                    Clear Cell
+                    CVs Done
                   </button>
-                ) : (
-                  <span />
-                )}
-                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={savingCell}
-                    onClick={() => setEditorTarget(null)}
-                    className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    onClick={() => setEditStatus('leave')}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold rk-press ${
+                      editStatus === 'leave'
+                        ? 'border-[#C81E1E] bg-[#C81E1E] text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Mark Leave (L)
+                  </button>
+                </div>
+
+                {editStatus === 'logged' && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {editorQuickPresets.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setEditDoneStr(String(n))}
+                          className={`h-9 min-w-9 px-2 rounded-lg border text-sm font-bold font-mono tabular-nums rk-press ${
+                            Number(editDoneStr) === n
+                              ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                              : n === activeEditorEffectiveTarget && activeEditorEffectiveTarget > 0
+                              ? 'border-emerald-300 bg-[#ecfdf5] text-[#059669] hover:bg-emerald-100'
+                              : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      CVs Completed
+                      <input
+                        ref={editorDoneInputRef}
+                        type="number"
+                        min={0}
+                        max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                        value={editDoneStr}
+                        onChange={(e) => setEditDoneStr(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums focus:border-[#0F2942] focus:outline-none"
+                        required
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* Day Mode (Auto / Half / Full) */}
+                {editStatus === 'logged' && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium text-slate-700">Shift for this day</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'half', label: `Half (${config.halfDayTarget})` },
+                          { id: 'full', label: `Full (${config.fullDayTarget})` },
+                        ] as Array<{ id: CarryForwardDayMode; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setEditDayMode(opt.id)}
+                          className={`rounded-md border px-2 py-1.5 text-xs font-semibold rk-press ${
+                            editDayMode === opt.id
+                              ? 'border-amber-500 bg-amber-50 text-amber-950'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Note (optional)
+                  <input
+                    type="text"
+                    maxLength={VALIDATION_LIMITS.MAX_CF_NOTE_LEN}
+                    placeholder="Optional context…"
+                    value={editNote}
+                    onChange={(e) => setEditNote(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2942] focus:outline-none"
+                  />
+                </label>
+
+                {/* Admin-only overrides */}
+                {isAdmin && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                      Admin Overrides
+                    </div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Custom target override (leave blank for automatic)
+                      <input
+                        type="number"
+                        min={0}
+                        max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                        placeholder="Auto"
+                        value={editTargetOverrideStr}
+                        onChange={(e) => setEditTargetOverrideStr(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums focus:border-[#0F2942] focus:outline-none"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editHighlighted}
+                        onChange={(e) => setEditHighlighted(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      Highlight cell yellow (like temp half-day note)
+                    </label>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  {activeEditorExisting ? (
+                    <button
+                      type="button"
+                      disabled={savingCell}
+                      onClick={handleClearEditor}
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-[#C81E1E] hover:border-red-200"
+                    >
+                      Clear Cell
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingCell}
+                      onClick={() => setEditorTarget(null)}
+                      className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingCell}
+                      className="rounded-lg bg-[#0F2942] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
+                    >
+                      {savingCell ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Admin One-Click Fill Date Row Modal */}
+      <AnimatePresence>
+        {isAdmin && fillDateKey && (
+          <motion.div
+            key="cf-fill-date-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4"
+            onClick={() => !savingFillDate && setFillDateKey(null)}
+          >
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cf-fill-date-title"
+              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{
+                opacity: 0,
+                y: 8,
+                scale: 0.97,
+                transition: { duration: EA_DURATION.micro, ease: EA_EASE },
+              }}
+              transition={EA_SPRING.drawer}
+              className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white ea-shadow-float overflow-hidden flex flex-col max-h-[88vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 bg-[#f9fafc]">
+                <div>
+                  <h3 id="cf-fill-date-title" className="text-base font-bold text-[#0F2942]">
+                    Fill Date — {formatReadableDate(fillDateKey)}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Enter/Arrows jump rows · L toggles Leave and advances · Blank fields stay untouched.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    aria-label="Choose date to fill"
+                    value={fillDateKey}
+                    onChange={(e) => handleChangeFillDate(e.target.value)}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#0F2942] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setFillDateKey(null)}
+                    disabled={savingFillDate}
+                    aria-label="Close Fill Date modal"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {fillDateHolidayInfo?.isHoliday && (
+                <div className="bg-amber-50 border-b border-amber-200 px-5 py-2 text-xs text-amber-950 font-medium">
+                  This date is currently marked as a holiday ({fillDateHolidayInfo.label}). Daily target is 0.
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-slate-100 bg-white">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleMatchTargetFill}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-[#ecfdf5] px-2.5 py-1 text-[11px] font-semibold text-[#059669] hover:bg-emerald-100 rk-press"
+                  >
+                    <Target className="h-3 w-3" />
+                    Match Target
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyPrevDayFill}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-[#eef3f8] px-2.5 py-1 text-[11px] font-semibold text-[#0F2942] hover:bg-slate-200 rk-press"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy Prev Day
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFillBlanksAsZero}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 rk-press"
+                  >
+                    Fill Blanks → 0
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleMarkAllFillLeave}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 rk-press"
+                  >
+                    Mark All Leave (L)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFillRows(buildInitialFillRowsForDate(fillDateKey))}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    Reset
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {fillRowsToSave.length} {fillRowsToSave.length === 1 ? 'change' : 'changes'} ready
+                </span>
+              </div>
+
+              {/* Live Impact Preview Strip */}
+              {fillImpactPreview && !fillDateHolidayInfo?.isHoliday && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2 border-b border-slate-200 bg-[#f9fafc] text-[11px] font-mono tabular-nums">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="text-slate-600">
+                      Actual / Target:{' '}
+                      <strong className="text-[#0F2942]">
+                        <AnimatedNumber value={fillImpactPreview.projectedDone} durationMs={220} /> / {fillImpactPreview.totalTarget}
+                      </strong>{' '}
+                      <span className="text-slate-400">
+                        (
+                        <AnimatedNumber
+                          value={fillImpactPreview.projectedPct}
+                          formatter={(v) => `${Math.round(v)}%`}
+                          durationMs={220}
+                        />
+                        )
+                      </span>
+                    </span>
+                    <span className="text-slate-600">
+                      Remaining:{' '}
+                      <strong
+                        className={
+                          fillImpactPreview.remaining === 0 && fillImpactPreview.totalTarget > 0
+                            ? 'text-[#059669]'
+                            : 'text-[#0F2942]'
+                        }
+                      >
+                        <AnimatedNumber value={fillImpactPreview.remaining} durationMs={220} />
+                      </strong>
+                    </span>
+                    <span className="text-slate-500">
+                      {fillImpactPreview.completeCount}/{visibleRawColumns.length} accounted
+                    </span>
+                  </div>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 font-bold ${
+                      fillImpactPreview.deltaShortfall < 0
+                        ? 'border-emerald-200 bg-[#ecfdf5] text-[#059669]'
+                        : fillImpactPreview.deltaShortfall > 0
+                        ? 'border-red-200 bg-[#fef2f2] text-[#C81E1E]'
+                        : 'border-slate-200 bg-white text-slate-500'
+                    }`}
+                  >
+                    {fillImpactPreview.deltaShortfall > 0 ? `+${fillImpactPreview.deltaShortfall}` : fillImpactPreview.deltaShortfall} CF
+                  </span>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveFillDateSubmit} className="flex flex-col min-h-0 flex-1">
+                <div className="overflow-y-auto divide-y divide-slate-100 px-5 py-1 flex-1">
+                  {visibleColumns.map((item, rowIdx) => {
+                    const col = item.column;
+                    const draft = fillRows[col.columnId] || {
+                      status: 'logged' as CarryForwardEntryStatus,
+                      dayMode: 'auto' as CarryForwardDayMode,
+                      doneStr: '',
+                      dirty: false,
+                    };
+                    const existing = entryByDateCol.get(`${fillDateKey}__${col.columnId}`) || null;
+                    const simulatedEntry: CarryForwardEntry | null = {
+                      entryId: `${fillDateKey}__${col.columnId}`,
+                      boardId: col.boardId,
+                      dateKey: fillDateKey,
+                      columnId: col.columnId,
+                      status: draft.status,
+                      dayMode: draft.dayMode,
+                      doneCount:
+                        draft.status === 'leave'
+                          ? 0
+                          : Math.max(0, Math.round(Number(draft.doneStr) || 0)),
+                      targetOverride: existing?.targetOverride ?? -1,
+                      highlighted: existing?.highlighted ?? false,
+                      source: 'admin',
+                      note: existing?.note ?? '',
+                      updatedByAccountId: session.accountId,
+                      isShared: true,
+                      createdAt: existing?.createdAt as CarryForwardEntry['createdAt'],
+                      updatedAt: existing?.updatedAt as CarryForwardEntry['updatedAt'],
+                    };
+                    const resolved = resolveDayTarget({
+                      dateKey: fillDateKey,
+                      member: col,
+                      entry: simulatedEntry,
+                      config,
+                      isHoliday: Boolean(fillDateHolidayInfo?.isHoliday),
+                    });
+                    const previewCf =
+                      draft.status === 'leave'
+                        ? resolved.target > 0
+                          ? String(resolved.target)
+                          : 'L'
+                        : draft.doneStr.trim() === ''
+                        ? '—'
+                        : String(Math.max(0, resolved.target - Math.max(0, Math.round(Number(draft.doneStr) || 0))));
+
+                    return (
+                      <div
+                        key={col.columnId}
+                        className={`py-2.5 flex flex-wrap items-center justify-between gap-3 ${
+                          draft.dirty ? 'bg-blue-50/30 -mx-2 px-2 rounded-lg' : ''
+                        }`}
+                      >
+                        <div className="min-w-[140px] flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {col.displayName}
+                            </span>
+                            {!item.isAccountJoined && (
+                              <span title="Awaiting signup" className="text-slate-400">
+                                <EyeOff className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 tabular-nums">
+                            {resolved.label} · Target {resolved.target}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <select
+                            aria-label={`${col.displayName} day mode`}
+                            value={draft.dayMode}
+                            disabled={draft.status === 'leave'}
+                            onChange={(e) => {
+                              const nextMode = e.target.value as CarryForwardDayMode;
+                              setFillRows((prev) => ({
+                                ...prev,
+                                [col.columnId]: {
+                                  ...draft,
+                                  dayMode: nextMode,
+                                  dirty: isFillDraftDirty(draft.status, draft.doneStr),
+                                },
+                              }));
+                            }}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 disabled:opacity-40"
+                          >
+                            <option value="auto">Auto</option>
+                            <option value="full">Full ({config.fullDayTarget})</option>
+                            <option value="half">Half ({config.halfDayTarget})</option>
+                          </select>
+
+                          <input
+                            ref={(el) => {
+                              fillInputRefs.current[col.columnId] = el;
+                            }}
+                            type="number"
+                            min={0}
+                            max={VALIDATION_LIMITS.MAX_CF_TARGET}
+                            placeholder="Skip"
+                            disabled={draft.status === 'leave'}
+                            value={draft.status === 'leave' ? '' : draft.doneStr}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setFillRows((prev) => ({
+                                ...prev,
+                                [col.columnId]: {
+                                  ...draft,
+                                  status: 'logged',
+                                  doneStr: val,
+                                  dirty: isFillDraftDirty('logged', val),
+                                },
+                              }));
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                focusNextFillInput(rowIdx, 1);
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                focusNextFillInput(rowIdx, -1);
+                              } else if (e.key === 'l' || e.key === 'L') {
+                                e.preventDefault();
+                                setFillRows((prev) => ({
+                                  ...prev,
+                                  [col.columnId]: {
+                                    ...draft,
+                                    status: 'leave',
+                                    doneStr: '0',
+                                    dirty: true,
+                                  },
+                                }));
+                                focusNextFillInput(rowIdx, 1);
+                              }
+                            }}
+                            aria-label={`${col.displayName} CVs done`}
+                            className="w-[72px] rounded-md border border-slate-300 bg-white px-2 py-1.5 text-center text-sm font-bold font-mono text-slate-900 tabular-nums focus:border-[#0F2942] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextStatus: CarryForwardEntryStatus =
+                                draft.status === 'leave' ? 'logged' : 'leave';
+                              const nextDoneStr = nextStatus === 'leave' ? '0' : '';
+                              setFillRows((prev) => ({
+                                ...prev,
+                                [col.columnId]: {
+                                  ...draft,
+                                  status: nextStatus,
+                                  doneStr: nextDoneStr,
+                                  dirty: isFillDraftDirty(nextStatus, nextDoneStr),
+                                },
+                              }));
+                            }}
+                            className={`min-w-8 rounded-md border px-2 py-1.5 text-xs font-bold rk-press ${
+                              draft.status === 'leave'
+                                ? 'border-[#0F2942] bg-[#0F2942] text-white'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                            title="Toggle Leave (L)"
+                          >
+                            L
+                          </button>
+
+                          <div className="w-12 text-right font-mono tabular-nums">
+                            <div className="text-[9px] uppercase text-slate-400">CF</div>
+                            <div
+                              className={`text-xs font-bold ${
+                                previewCf !== '—' && previewCf !== 'L' && Number(previewCf) > 0
+                                  ? 'text-[#C81E1E]'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {previewCf}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
+                  <button
+                    type="button"
+                    disabled={savingFillDate}
+                    onClick={() => setFillDateKey(null)}
+                    className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    disabled={savingCell}
+                    disabled={savingFillDate || fillRowsToSave.length === 0}
                     className="rounded-lg bg-[#0F2942] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
                   >
-                    {savingCell ? 'Saving…' : 'Save'}
+                    {savingFillDate
+                      ? 'Saving…'
+                      : `Save ${fillRowsToSave.length} ${fillRowsToSave.length === 1 ? 'Entry' : 'Entries'}`}
                   </button>
                 </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Admin One-Click Fill Date Row Modal */}
-      {isAdmin && fillDateKey && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4"
-          onClick={() => !savingFillDate && setFillDateKey(null)}
-        >
-          <div
-            className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden flex flex-col max-h-[88vh]"
-            onClick={(e) => e.stopPropagation()}
+      {/* Bottom-right floating toast (matching App.tsx) */}
+      <AnimatePresence>
+        {feedback && (
+          <motion.div
+            key={`cf-toast-${feedback.id}`}
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.16, ease: EA_EASE }}
+            className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 flex flex-wrap items-center gap-2.5 max-w-[92vw] px-4 py-2.5 rounded-xl text-xs font-semibold ea-shadow-float border ${
+              feedback.type === 'err'
+                ? 'bg-[#C81E1E] text-white border-red-300/30'
+                : feedback.type === 'celebrate'
+                ? 'bg-[#059669] text-white border-emerald-200/40'
+                : 'bg-[#0F2942] text-white border-white/10'
+            }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 bg-slate-50">
-              <div>
-                <h3 className="text-base font-bold text-[#0F2942]">
-                  Fill Date — {formatReadableDate(fillDateKey)}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Update everyone for this day in one save. Blank fields stay untouched.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="date"
-                  aria-label="Choose date to fill"
-                  value={fillDateKey}
-                  onChange={(e) => handleChangeFillDate(e.target.value)}
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#0F2942] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setFillDateKey(null)}
-                  disabled={savingFillDate}
-                  aria-label="Close Fill Date modal"
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {fillDateHolidayInfo?.isHoliday && (
-              <div className="bg-amber-50 border-b border-amber-200 px-5 py-2 text-xs text-amber-950 font-medium">
-                This date is currently marked as a holiday ({fillDateHolidayInfo.label}). Daily target is 0.
-              </div>
+            <Check
+              className={`w-3.5 h-3.5 shrink-0 ${
+                feedback.type === 'err'
+                  ? 'hidden'
+                  : feedback.type === 'celebrate'
+                  ? 'text-white'
+                  : 'text-emerald-400'
+              }`}
+            />
+            <span>{feedback.text}</span>
+            {feedback.copyWaDateKey && (
+              <button
+                type="button"
+                onClick={() => void handleCopyWhatsAppForDate(feedback.copyWaDateKey!)}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/20 hover:bg-white/30 px-2 py-1 text-[11px] font-bold text-white transition-colors"
+              >
+                <Copy className="w-3 h-3" />
+                Copy WhatsApp
+              </button>
             )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-slate-100 bg-white">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleFillBlanksAsZero}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 rk-press"
-                >
-                  Fill Blanks → 0
-                </button>
-                <button
-                  type="button"
-                  onClick={handleMarkAllFillLeave}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 rk-press"
-                >
-                  Mark All Leave (L)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFillRows(buildInitialFillRowsForDate(fillDateKey))}
-                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
-                >
-                  Reset
-                </button>
-              </div>
-              <span className="text-[11px] text-slate-500 tabular-nums">
-                {fillRowsToSave.length} {fillRowsToSave.length === 1 ? 'change' : 'changes'} ready
-              </span>
-            </div>
-
-            <form onSubmit={handleSaveFillDateSubmit} className="flex flex-col min-h-0 flex-1">
-              <div className="overflow-y-auto divide-y divide-slate-100 px-5 py-1 flex-1">
-                {visibleColumns.map((item) => {
-                  const col = item.column;
-                  const draft = fillRows[col.columnId] || {
-                    status: 'logged' as CarryForwardEntryStatus,
-                    dayMode: 'auto' as CarryForwardDayMode,
-                    doneStr: '',
-                    dirty: false,
-                  };
-                  const existing = entryByDateCol.get(`${fillDateKey}__${col.columnId}`) || null;
-                  const simulatedEntry: CarryForwardEntry | null = {
-                    entryId: `${fillDateKey}__${col.columnId}`,
-                    boardId: col.boardId,
-                    dateKey: fillDateKey,
-                    columnId: col.columnId,
-                    status: draft.status,
-                    dayMode: draft.dayMode,
-                    doneCount:
-                      draft.status === 'leave'
-                        ? 0
-                        : Math.max(0, Math.round(Number(draft.doneStr) || 0)),
-                    targetOverride: existing?.targetOverride ?? -1,
-                    highlighted: existing?.highlighted ?? false,
-                    source: 'admin',
-                    note: existing?.note ?? '',
-                    updatedByAccountId: session.accountId,
-                    isShared: true,
-                    createdAt: existing?.createdAt as CarryForwardEntry['createdAt'],
-                    updatedAt: existing?.updatedAt as CarryForwardEntry['updatedAt'],
-                  };
-                  const resolved = resolveDayTarget({
-                    dateKey: fillDateKey,
-                    member: col,
-                    entry: simulatedEntry,
-                    config,
-                    isHoliday: Boolean(fillDateHolidayInfo?.isHoliday),
-                  });
-                  const previewCf =
-                    draft.status === 'leave'
-                      ? resolved.target > 0
-                        ? String(resolved.target)
-                        : 'L'
-                      : draft.doneStr.trim() === ''
-                      ? '—'
-                      : String(Math.max(0, resolved.target - Math.max(0, Math.round(Number(draft.doneStr) || 0))));
-
-                  return (
-                    <div
-                      key={col.columnId}
-                      className={`py-2.5 flex flex-wrap items-center justify-between gap-3 ${
-                        draft.dirty ? 'bg-blue-50/30 -mx-2 px-2 rounded-lg' : ''
-                      }`}
-                    >
-                      <div className="min-w-[140px] flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-sm font-semibold text-slate-900">
-                            {col.displayName}
-                          </span>
-                          {!item.isAccountJoined && (
-                            <span title="Awaiting signup" className="text-slate-400">
-                              <EyeOff className="h-3.5 w-3.5" />
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          {resolved.label} · Target {resolved.target}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <select
-                          aria-label={`${col.displayName} day mode`}
-                          value={draft.dayMode}
-                          disabled={draft.status === 'leave'}
-                          onChange={(e) => {
-                            const nextMode = e.target.value as CarryForwardDayMode;
-                            setFillRows((prev) => ({
-                              ...prev,
-                              [col.columnId]: { ...draft, dayMode: nextMode, dirty: true },
-                            }));
-                          }}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 disabled:opacity-40"
-                        >
-                          <option value="auto">Auto</option>
-                          <option value="full">Full ({config.fullDayTarget})</option>
-                          <option value="half">Half ({config.halfDayTarget})</option>
-                        </select>
-
-                        <input
-                          type="number"
-                          min={0}
-                          max={VALIDATION_LIMITS.MAX_CF_TARGET}
-                          placeholder="Skip"
-                          disabled={draft.status === 'leave'}
-                          value={draft.status === 'leave' ? '' : draft.doneStr}
-                          onChange={(e) =>
-                            setFillRows((prev) => ({
-                              ...prev,
-                              [col.columnId]: {
-                                ...draft,
-                                status: 'logged',
-                                doneStr: e.target.value,
-                                dirty: true,
-                              },
-                            }))
-                          }
-                          aria-label={`${col.displayName} CVs done`}
-                          className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-center text-sm font-bold text-slate-900 tabular-nums focus:border-[#0F2942] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                        />
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFillRows((prev) => ({
-                              ...prev,
-                              [col.columnId]: {
-                                ...draft,
-                                status: draft.status === 'leave' ? 'logged' : 'leave',
-                                doneStr: draft.status === 'leave' ? '' : '0',
-                                dirty: true,
-                              },
-                            }))
-                          }
-                          className={`min-w-8 rounded-md border px-2 py-1.5 text-xs font-bold rk-press ${
-                            draft.status === 'leave'
-                              ? 'border-[#0F2942] bg-[#0F2942] text-white'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                          title="Toggle Leave (L)"
-                        >
-                          L
-                        </button>
-
-                        <div className="w-12 text-right tabular-nums">
-                          <div className="text-[9px] uppercase text-slate-400">CF</div>
-                          <div
-                            className={`text-xs font-bold ${
-                              previewCf !== '—' && previewCf !== 'L' && Number(previewCf) > 0
-                                ? 'text-[#C81E1E]'
-                                : 'text-slate-700'
-                            }`}
-                          >
-                            {previewCf}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
-                <button
-                  type="button"
-                  disabled={savingFillDate}
-                  onClick={() => setFillDateKey(null)}
-                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingFillDate || fillRowsToSave.length === 0}
-                  className="rounded-lg bg-[#0F2942] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163A5F] disabled:opacity-50 rk-press"
-                >
-                  {savingFillDate
-                    ? 'Saving…'
-                    : `Save ${fillRowsToSave.length} ${fillRowsToSave.length === 1 ? 'Entry' : 'Entries'}`}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            {feedback.undoAction && undoStack.length > 0 && (
+              <button
+                type="button"
+                disabled={undoBusy}
+                onClick={() => void handleUndo()}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 hover:bg-white/25 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-50 transition-colors"
+              >
+                <Undo2 className="w-3 h-3" />
+                Undo
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Dismiss notification"
+              className="rounded p-0.5 text-white/75 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

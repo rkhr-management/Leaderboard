@@ -10,16 +10,25 @@ import type {
 } from '../src/types';
 import {
   buildCarryForwardCsv,
+  buildCopyPreviousDayDraft,
+  buildCustomHolidayMap,
+  buildMatchTargetDraft,
+  buildQuickPresets,
   buildWhatsAppDailySummary,
   buildWhatsAppMissingDatesSummary,
   computeCarryForwardSheet,
+  computeDayFillProgress,
+  computeFillDateImpactPreview,
   computeLiveTodaySummary,
   DEC_2026_SEED_COLUMNS,
   DEC_2026_SEED_ROWS,
   detectMissedWorkingDays,
   findMissingTeamMembersForCarryForward,
+  findNextEditableCell,
   findOrphanedCarryForwardColumns,
   getMissingPastWorkingDatesSummary,
+  popUndoSnapshot,
+  pushUndoSnapshot,
   resolveConfig,
   resolveVisibleCarryForwardMembers,
 } from '../src/utils/carryForward';
@@ -561,4 +570,405 @@ test('buildWhatsAppDailySummary and buildWhatsAppMissingDatesSummary format cris
   const missingText = buildWhatsAppMissingDatesSummary(['2026-12-23', '2026-12-24']);
   assert.match(missingText, /23-Dec-26, 24-Dec-26/);
   assert.equal(buildWhatsAppMissingDatesSummary([]), '');
+});
+
+test('buildQuickPresets returns compact sorted unique integer chips for all targets and edge inputs', () => {
+  const cases: Array<[number, number[]]> = [
+    [0, [0]],
+    [1, [0, 1]],
+    [2, [0, 1, 2]],
+    [3, [0, 1, 2, 3]],
+    [4, [0, 1, 2, 3, 4]],
+    [6, [0, 1, 2, 3, 4, 5, 6]],
+    [7, [0, 1, 2, 3, 4, 5, 6, 7]],
+    [8, [0, 2, 4, 6, 8]],
+    [12, [0, 2, 4, 6, 8, 10, 12]],
+    [-5, [0]],
+    [Number.NaN, [0]],
+    [Number.POSITIVE_INFINITY, [0]],
+    [2.6, [0, 1, 2, 3]],
+  ];
+
+  for (const [input, expected] of cases) {
+    const chips = buildQuickPresets(input);
+    assert.deepEqual(chips, expected, `target=${input}`);
+    assert.ok(chips.length <= 8, `target=${input} exceeded 8 chips`);
+    assert.ok(chips.includes(0), `target=${input} missing 0`);
+    if (Number.isFinite(input) && Math.round(input) > 0) {
+      assert.ok(chips.includes(Math.round(input)), `target=${input} missing rounded target`);
+    }
+    for (let i = 0; i < chips.length; i += 1) {
+      assert.ok(Number.isInteger(chips[i]), `target=${input} non-integer chip`);
+      if (i > 0) assert.ok(chips[i] > chips[i - 1], `target=${input} not strictly ascending`);
+    }
+  }
+});
+
+test('findNextEditableCell skips holidays, clamps bounds, and handles missing/empty/single-row inputs', () => {
+  const cols = [
+    makeMember({ columnId: 'cf-a', displayName: 'A', sortOrder: 1 }),
+    makeMember({ columnId: 'cf-b', displayName: 'B', sortOrder: 2 }),
+    makeMember({ columnId: 'cf-c', displayName: 'C', sortOrder: 3 }),
+  ];
+  const sheet = computeCarryForwardSheet({
+    year: 2026,
+    monthFilter: 12,
+    columns: cols,
+    entries: [],
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' },
+    todayDateKey: '2026-12-15',
+  });
+
+  // Dec 11 (Fri) -> Dec 12 (2nd Sat holiday) & Dec 13 (Sun holiday) -> Dec 14 (Mon)
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-11', columnId: 'cf-b' }, 'down'),
+    { dateKey: '2026-12-14', columnId: 'cf-b' }
+  );
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-14', columnId: 'cf-b' }, 'up'),
+    { dateKey: '2026-12-11', columnId: 'cf-b' }
+  );
+
+  // Horizontal moves + clamping
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-01', columnId: 'cf-a' }, 'right'),
+    { dateKey: '2026-12-01', columnId: 'cf-b' }
+  );
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-01', columnId: 'cf-a' }, 'left'),
+    { dateKey: '2026-12-01', columnId: 'cf-a' }
+  );
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-01', columnId: 'cf-c' }, 'right'),
+    { dateKey: '2026-12-01', columnId: 'cf-c' }
+  );
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-01', columnId: 'cf-a' }, 'up'),
+    { dateKey: '2026-12-01', columnId: 'cf-a' }
+  );
+  assert.deepEqual(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-31', columnId: 'cf-c' }, 'down'),
+    { dateKey: '2026-12-31', columnId: 'cf-c' }
+  );
+
+  // Missing current / holiday current / empty rows / empty columns
+  assert.equal(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-13', columnId: 'cf-a' }, 'down'),
+    null
+  );
+  assert.equal(
+    findNextEditableCell(sheet.rows, cols, { dateKey: '2026-12-01', columnId: 'missing' }, 'right'),
+    null
+  );
+  assert.equal(findNextEditableCell([], cols, { dateKey: '2026-12-01', columnId: 'cf-a' }, 'down'), null);
+  assert.equal(findNextEditableCell(sheet.rows, [], { dateKey: '2026-12-01', columnId: 'cf-a' }, 'right'), null);
+
+  // Single editable row surrounded by holidays clamps on up/down
+  const singleRowSlice = sheet.rows.filter((r) => ['2026-12-13', '2026-12-14', '2026-12-20'].includes(r.dateKey));
+  const origin = { dateKey: '2026-12-14', columnId: 'cf-a' };
+  const moved = findNextEditableCell(singleRowSlice, cols, origin, 'down');
+  assert.deepEqual(moved, origin);
+  assert.notEqual(moved, origin);
+});
+
+test('computeDayFillProgress handles holidays, empty columns, partial/complete mixed rows, untracked, and zero target', () => {
+  const cols = [
+    makeMember({ columnId: 'cf-a', displayName: 'A', sortOrder: 1 }),
+    makeMember({ columnId: 'cf-b', displayName: 'B', sortOrder: 2 }),
+    makeMember({ columnId: 'cf-c', displayName: 'C', sortOrder: 3 }),
+    makeMember({ columnId: 'cf-late', displayName: 'Late', sortOrder: 4, trackingStartDate: '2026-12-10' }),
+  ];
+  const entries = [
+    makeEntry({ dateKey: '2026-12-01', columnId: 'cf-a', doneCount: 4 }),
+    makeEntry({ dateKey: '2026-12-01', columnId: 'cf-b', status: 'leave' }),
+    // cf-c pending, cf-late untracked
+    makeEntry({ dateKey: '2026-12-02', columnId: 'cf-a', doneCount: 6 }),
+    makeEntry({ dateKey: '2026-12-02', columnId: 'cf-b', status: 'leave' }),
+    makeEntry({ dateKey: '2026-12-02', columnId: 'cf-c', doneCount: 3 }),
+    // zero-target day (all leave with leaveTarget=0)
+    makeEntry({ dateKey: '2026-12-03', columnId: 'cf-a', status: 'leave' }),
+    makeEntry({ dateKey: '2026-12-03', columnId: 'cf-b', status: 'leave' }),
+    makeEntry({ dateKey: '2026-12-03', columnId: 'cf-c', status: 'leave' }),
+  ];
+  const sheet = computeCarryForwardSheet({
+    year: 2026,
+    monthFilter: 12,
+    columns: cols,
+    entries,
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' },
+    todayDateKey: '2026-12-05',
+  });
+  const byDate = new Map(sheet.rows.map((r) => [r.dateKey, r]));
+
+  // Partial mixed row (Dec 1)
+  const partial = computeDayFillProgress(byDate.get('2026-12-01')!, cols);
+  assert.equal(partial.loggedCount, 1);
+  assert.equal(partial.leaveCount, 1);
+  assert.equal(partial.pendingCount, 1);
+  assert.equal(partial.totalTrackable, 3);
+  assert.equal(partial.isComplete, false);
+  assert.equal(partial.rowDone, 4);
+  assert.equal(partial.rowTarget, 12);
+  assert.ok(Math.abs(partial.ratio - 2 / 3) < 1e-9);
+
+  // Complete mixed row (Dec 2)
+  const complete = computeDayFillProgress(byDate.get('2026-12-02')!, cols);
+  assert.deepEqual(complete, {
+    loggedCount: 2,
+    leaveCount: 1,
+    pendingCount: 0,
+    totalTrackable: 3,
+    isComplete: true,
+    rowDone: 9,
+    rowTarget: 12,
+    ratio: 1,
+  });
+
+  // Zero-target complete row (Dec 3)
+  const zeroTarget = computeDayFillProgress(byDate.get('2026-12-03')!, cols);
+  assert.deepEqual(zeroTarget, {
+    loggedCount: 0,
+    leaveCount: 3,
+    pendingCount: 0,
+    totalTrackable: 3,
+    isComplete: true,
+    rowDone: 0,
+    rowTarget: 0,
+    ratio: 1,
+  });
+
+  // Holiday row (Sunday Dec 6) & empty columns
+  assert.deepEqual(computeDayFillProgress(byDate.get('2026-12-06')!, cols), {
+    loggedCount: 0,
+    leaveCount: 0,
+    pendingCount: 0,
+    totalTrackable: 0,
+    isComplete: false,
+    rowDone: 0,
+    rowTarget: 0,
+    ratio: 0,
+  });
+  assert.deepEqual(computeDayFillProgress(byDate.get('2026-12-01')!, []), {
+    loggedCount: 0,
+    leaveCount: 0,
+    pendingCount: 0,
+    totalTrackable: 0,
+    isComplete: false,
+    rowDone: 0,
+    rowTarget: 0,
+    ratio: 0,
+  });
+});
+
+test('buildCopyPreviousDayDraft copies from latest non-holiday row with entries and skips blanks', () => {
+  const cols = [
+    makeMember({ columnId: 'cf-a', displayName: 'A', sortOrder: 1 }),
+    makeMember({ columnId: 'cf-b', displayName: 'B', sortOrder: 2 }),
+    makeMember({ columnId: 'cf-c', displayName: 'C', sortOrder: 3 }),
+  ];
+  const entries = [
+    // Dec 11 (Fri): has 2 entries (A logged half, B leave, C blank)
+    makeEntry({ dateKey: '2026-12-11', columnId: 'cf-a', status: 'logged', dayMode: 'half', doneCount: 3 }),
+    makeEntry({ dateKey: '2026-12-11', columnId: 'cf-b', status: 'leave', dayMode: 'auto', doneCount: 0 }),
+    // Dec 12 Sat (holiday), Dec 13 Sun (holiday), Dec 14 Mon (completely empty -> must be skipped!)
+  ];
+  const sheet = computeCarryForwardSheet({
+    year: 2026,
+    monthFilter: 12,
+    columns: cols,
+    entries,
+    settings: { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' },
+    todayDateKey: '2026-12-16',
+  });
+
+  // Unsorted input order still picks latest dateKey < targetDateKey
+  const reversedRows = [...sheet.rows].reverse();
+  const draft = buildCopyPreviousDayDraft(reversedRows, '2026-12-15', cols);
+  assert.deepEqual(draft, [
+    { columnId: 'cf-a', status: 'logged', dayMode: 'half', doneCount: 3 },
+    { columnId: 'cf-b', status: 'leave', dayMode: 'auto', doneCount: 0 },
+  ]);
+
+  // No previous row with entries
+  assert.deepEqual(buildCopyPreviousDayDraft(sheet.rows, '2026-12-11', cols), []);
+  // Target date itself is a holiday
+  assert.deepEqual(buildCopyPreviousDayDraft(sheet.rows, '2026-12-13', cols), []);
+  // Empty columns
+  assert.deepEqual(buildCopyPreviousDayDraft(sheet.rows, '2026-12-15', []), []);
+});
+
+test('buildMatchTargetDraft fills only blank eligible cells with effectiveTarget and skips holidays', () => {
+  const fullCol = makeMember({ columnId: 'cf-full', displayName: 'Full' });
+  const permHalf = makeMember({ columnId: 'cf-half', displayName: 'Half', scheduleMode: 'half' });
+  const tempHalf = makeMember({
+    columnId: 'cf-temp',
+    displayName: 'Temp',
+    tempHalfDayRanges: [{ startDate: '2026-12-15', endDate: '2026-12-16', note: 'Exam' }],
+  });
+  const customCol = makeMember({ columnId: 'cf-custom', displayName: 'Custom', customDailyTarget: 5 });
+  const alreadyLogged = makeMember({ columnId: 'cf-done', displayName: 'Done' });
+  const onLeave = makeMember({ columnId: 'cf-leave', displayName: 'Leave' });
+  const notStarted = makeMember({ columnId: 'cf-future', displayName: 'Future', trackingStartDate: '2026-12-20' });
+
+  const cols = [fullCol, permHalf, tempHalf, customCol, alreadyLogged, onLeave, notStarted];
+  const entries = [
+    makeEntry({ dateKey: '2026-12-15', columnId: 'cf-done', status: 'logged', doneCount: 1 }),
+    makeEntry({ dateKey: '2026-12-15', columnId: 'cf-leave', status: 'leave' }),
+  ];
+  const customHolidayMap = buildCustomHolidayMap([
+    {
+      dateKey: '2026-12-25',
+      boardId: 'team-main',
+      label: 'Christmas',
+      updatedByAccountId: 'acct-admin',
+      isShared: true,
+      createdAt: mockTs,
+      updatedAt: mockTs,
+    },
+  ]);
+  const settings = { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' };
+
+  const draft = buildMatchTargetDraft('2026-12-15', cols, entries, settings, customHolidayMap);
+  assert.deepEqual(draft, [
+    { columnId: 'cf-full', doneCount: 6 },
+    { columnId: 'cf-half', doneCount: 3 },
+    { columnId: 'cf-temp', doneCount: 3 },
+    { columnId: 'cf-custom', doneCount: 5 },
+  ]);
+
+  // Built-in Sunday & custom holiday return []
+  assert.deepEqual(buildMatchTargetDraft('2026-12-13', cols, entries, settings, customHolidayMap), []);
+  assert.deepEqual(buildMatchTargetDraft('2026-12-25', cols, entries, settings, customHolidayMap), []);
+});
+
+test('computeFillDateImpactPreview calculates exact deltas with non-compounding daily shortfall', () => {
+  const alice = makeMember({ columnId: 'cf-alice', displayName: 'Alice' });
+  const bob = makeMember({ columnId: 'cf-bob', displayName: 'Bob' });
+  const cara = makeMember({ columnId: 'cf-cara', displayName: 'Cara' });
+  const dana = makeMember({ columnId: 'cf-dana', displayName: 'Dana' });
+  const cols = [alice, bob, cara, dana];
+  const settings = { fullDayTarget: 6, halfDayTarget: 3, leaveTarget: 0, trackingStartDate: '2026-12-01' };
+
+  const entries = [
+    // Prior day shortfall must NOT compound into Dec 15 preview
+    makeEntry({ dateKey: '2026-12-14', columnId: 'cf-bob', doneCount: 0 }),
+    // Current Dec 15 state: Alice already logged 8 (surplus 2 -> shortfall 0), others blank
+    makeEntry({ dateKey: '2026-12-15', columnId: 'cf-alice', doneCount: 8 }),
+  ];
+
+  const sheet = computeCarryForwardSheet({
+    year: 2026,
+    monthFilter: 12,
+    columns: cols,
+    entries,
+    settings,
+    todayDateKey: '2026-12-16',
+  });
+
+  const preview = computeFillDateImpactPreview({
+    rows: sheet.rows,
+    targetDateKey: '2026-12-15',
+    columns: cols,
+    draftValues: {
+      'cf-alice': { status: 'logged', dayMode: 'auto', doneStr: '8' },
+      'cf-bob': { status: 'logged', dayMode: 'auto', doneStr: '2' }, // shortfall = 4 (Alice's surplus does NOT cancel!)
+      'cf-cara': { status: 'leave', dayMode: 'auto', doneStr: '' }, // target 0, shortfall 0, complete
+      'cf-dana': { status: 'logged', dayMode: 'half', doneStr: '' }, // blank -> pending (stays unlogged; dayMode ignored until numeric)
+    },
+    config: settings,
+  });
+
+  assert.deepEqual(preview, {
+    currentDone: 8,
+    projectedDone: 10,
+    deltaDone: 2,
+    currentShortfall: 0,
+    projectedShortfall: 4,
+    deltaShortfall: 4,
+    totalTarget: 18, // 6 (Alice) + 6 (Bob) + 0 (Cara leave) + 6 (Dana unlogged full default)
+    remaining: 8,
+    projectedPct: 56, // Math.round(10 / 18 * 100)
+    completeCount: 3,
+  });
+
+  // Invalid numeric strings clamp cleanly to 0, and dayMode='half' updates target live when numeric is entered
+  const halfPreview = computeFillDateImpactPreview({
+    rows: sheet.rows,
+    targetDateKey: '2026-12-15',
+    columns: [bob, dana],
+    draftValues: {
+      'cf-bob': { status: 'logged', dayMode: 'auto', doneStr: '-3' },
+      'cf-dana': { status: 'logged', dayMode: 'half', doneStr: 'abc' },
+    },
+    config: settings,
+  });
+  assert.deepEqual(halfPreview, {
+    currentDone: 0,
+    projectedDone: 0,
+    deltaDone: 0,
+    currentShortfall: 0,
+    projectedShortfall: 9, // 6 + 3
+    deltaShortfall: 9,
+    totalTarget: 9,
+    remaining: 9,
+    projectedPct: 0,
+    completeCount: 2,
+  });
+
+  // Holiday returns all zeros
+  assert.deepEqual(
+    computeFillDateImpactPreview({
+      rows: sheet.rows,
+      targetDateKey: '2026-12-13',
+      columns: cols,
+      draftValues: {},
+      config: settings,
+    }),
+    {
+      currentDone: 0,
+      projectedDone: 0,
+      deltaDone: 0,
+      currentShortfall: 0,
+      projectedShortfall: 0,
+      deltaShortfall: 0,
+      totalTarget: 0,
+      remaining: 0,
+      projectedPct: 0,
+      completeCount: 0,
+    }
+  );
+});
+
+test('pushUndoSnapshot and popUndoSnapshot are immutable and enforce bounded stack size', () => {
+  const initial: string[] = [];
+  const s1 = pushUndoSnapshot(initial, 'a', 3);
+  const s2 = pushUndoSnapshot(s1, 'b', 3);
+  const s3 = pushUndoSnapshot(s2, 'c', 3);
+  const s4 = pushUndoSnapshot(s3, 'd', 3);
+
+  // Immutability checks
+  assert.deepEqual(initial, []);
+  assert.deepEqual(s1, ['a']);
+  assert.deepEqual(s3, ['a', 'b', 'c']);
+  // Bounded drop-oldest check
+  assert.deepEqual(s4, ['b', 'c', 'd']);
+
+  // Default maxSize = 20
+  let big: number[] = [];
+  for (let i = 1; i <= 25; i += 1) {
+    big = pushUndoSnapshot(big, i);
+  }
+  assert.equal(big.length, 20);
+  assert.equal(big[0], 6);
+  assert.equal(big[19], 25);
+
+  // Pop non-empty does not mutate
+  const popped = popUndoSnapshot(s4);
+  assert.deepEqual(popped, { item: 'd', rest: ['b', 'c'] });
+  assert.deepEqual(s4, ['b', 'c', 'd']);
+
+  // Pop empty
+  assert.deepEqual(popUndoSnapshot([]), { item: null, rest: [] });
+  // Zero maxSize
+  assert.deepEqual(pushUndoSnapshot(['a'], 'b', 0), []);
 });

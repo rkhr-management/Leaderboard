@@ -1461,3 +1461,420 @@ export function buildWhatsAppMissingDatesSummary(missingDateKeys: string[]): str
   const labels = missingDateKeys.map(formatShortSheetDate).join(', ');
   return `*RK HR Carry Forward Reminder*\nUnlogged working ${missingDateKeys.length === 1 ? 'date' : 'dates'}: *${labels}*\nPlease open the Carry Forward tab and log your CVs or mark Leave (L).`;
 }
+
+export type MatrixNavDirection = 'up' | 'down' | 'left' | 'right';
+
+export interface MatrixCellCoords {
+  dateKey: string;
+  columnId: string;
+}
+
+export interface DayFillProgress {
+  loggedCount: number;
+  leaveCount: number;
+  pendingCount: number;
+  totalTrackable: number;
+  isComplete: boolean;
+  rowDone: number;
+  rowTarget: number;
+  /** Completion ratio of filled entries (logged + leave) / totalTrackable in [0, 1]. */
+  ratio: number;
+}
+
+export interface CopyPreviousDayDraftItem {
+  columnId: string;
+  status: 'logged' | 'leave';
+  dayMode: CarryForwardDayMode;
+  doneCount: number;
+}
+
+export interface MatchTargetDraftItem {
+  columnId: string;
+  doneCount: number;
+}
+
+export interface FillDateDraftValue {
+  status: 'logged' | 'leave';
+  dayMode: CarryForwardDayMode;
+  doneStr: string;
+}
+
+export interface FillDateImpactPreview {
+  currentDone: number;
+  projectedDone: number;
+  deltaDone: number;
+  currentShortfall: number;
+  projectedShortfall: number;
+  deltaShortfall: number;
+  totalTarget: number;
+  remaining: number;
+  projectedPct: number;
+  /** Count of trackable recruiters accounted for after commit (logged + leave). */
+  completeCount: number;
+}
+
+/**
+ * Target-aware quick-entry preset chips: sorted unique ascending integers,
+ * always containing 0 and rounded target (when > 0), capped at <= 8 items.
+ */
+export function buildQuickPresets(target: number): number[] {
+  const safeTarget =
+    typeof target === 'number' && Number.isFinite(target)
+      ? Math.max(0, Math.round(target))
+      : 0;
+  if (safeTarget === 0) return [0];
+  if (safeTarget <= 7) {
+    return Array.from({ length: safeTarget + 1 }, (_, i) => i);
+  }
+  const step = Math.ceil(safeTarget / 6);
+  const chips: number[] = [];
+  for (let v = 0; v < safeTarget; v += step) {
+    chips.push(v);
+  }
+  chips.push(safeTarget);
+  return chips;
+}
+
+/**
+ * Moves focus within the carry-forward matrix while skipping holiday rows
+ * and clamping cleanly to row/column bounds.
+ */
+export function findNextEditableCell(
+  rows: ReadonlyArray<Pick<ComputedSheetRow, 'dateKey' | 'isHoliday'>>,
+  columns: ReadonlyArray<Pick<CarryForwardMember, 'columnId'>>,
+  current: MatrixCellCoords,
+  dir: MatrixNavDirection
+): MatrixCellCoords | null {
+  const editableRows = rows.filter((r) => !r.isHoliday);
+  if (editableRows.length === 0 || columns.length === 0) return null;
+
+  const rowIdx = editableRows.findIndex((r) => r.dateKey === current.dateKey);
+  const colIdx = columns.findIndex((c) => c.columnId === current.columnId);
+  if (rowIdx === -1 || colIdx === -1) return null;
+
+  if (dir === 'up') {
+    return { dateKey: editableRows[Math.max(0, rowIdx - 1)].dateKey, columnId: columns[colIdx].columnId };
+  }
+  if (dir === 'down') {
+    return {
+      dateKey: editableRows[Math.min(editableRows.length - 1, rowIdx + 1)].dateKey,
+      columnId: columns[colIdx].columnId,
+    };
+  }
+  if (dir === 'left') {
+    return { dateKey: editableRows[rowIdx].dateKey, columnId: columns[Math.max(0, colIdx - 1)].columnId };
+  }
+  return {
+    dateKey: editableRows[rowIdx].dateKey,
+    columnId: columns[Math.min(columns.length - 1, colIdx + 1)].columnId,
+  };
+}
+
+/**
+ * Summarizes fill progress and totals for a single sheet row across visible columns.
+ */
+export function computeDayFillProgress(
+  row: ComputedSheetRow,
+  columns: ReadonlyArray<Pick<CarryForwardMember, 'columnId'>>
+): DayFillProgress {
+  if (row.isHoliday || columns.length === 0) {
+    return {
+      loggedCount: 0,
+      leaveCount: 0,
+      pendingCount: 0,
+      totalTrackable: 0,
+      isComplete: false,
+      rowDone: 0,
+      rowTarget: 0,
+      ratio: 0,
+    };
+  }
+
+  let loggedCount = 0;
+  let leaveCount = 0;
+  let pendingCount = 0;
+  let totalTrackable = 0;
+  let rowDone = 0;
+  let rowTarget = 0;
+
+  for (const col of columns) {
+    const cell = row.cellsByColumnId[col.columnId];
+    if (!cell || cell.status === 'holiday' || cell.status === 'untracked') continue;
+    totalTrackable += 1;
+    rowTarget += cell.effectiveTarget;
+    if (cell.status === 'logged') {
+      loggedCount += 1;
+      rowDone += Math.max(0, cell.doneValue ?? 0);
+    } else if (cell.status === 'leave') {
+      leaveCount += 1;
+    } else {
+      pendingCount += 1;
+    }
+  }
+
+  return {
+    loggedCount,
+    leaveCount,
+    pendingCount,
+    totalTrackable,
+    isComplete: totalTrackable > 0 && pendingCount === 0,
+    rowDone,
+    rowTarget,
+    ratio: totalTrackable > 0 ? Math.min(1, (loggedCount + leaveCount) / totalTrackable) : 0,
+  };
+}
+
+/**
+ * Copies logged/leave entries from the latest working non-holiday row strictly
+ * before targetDateKey that contains at least one recorded entry.
+ */
+export function buildCopyPreviousDayDraft(
+  rows: ReadonlyArray<ComputedSheetRow>,
+  targetDateKey: string,
+  columns: ReadonlyArray<Pick<CarryForwardMember, 'columnId'>>
+): CopyPreviousDayDraftItem[] {
+  if (columns.length === 0) return [];
+  const targetRow = rows.find((r) => r.dateKey === targetDateKey);
+  if (targetRow?.isHoliday) return [];
+
+  const candidates = rows
+    .filter((r) => !r.isHoliday && r.dateKey < targetDateKey)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
+  for (const row of candidates) {
+    const draft: CopyPreviousDayDraftItem[] = [];
+    for (const col of columns) {
+      const cell = row.cellsByColumnId[col.columnId];
+      if (!cell) continue;
+      if (cell.status === 'leave') {
+        draft.push({
+          columnId: col.columnId,
+          status: 'leave',
+          dayMode: cell.entry?.dayMode ?? 'auto',
+          doneCount: 0,
+        });
+      } else if (cell.status === 'logged') {
+        draft.push({
+          columnId: col.columnId,
+          status: 'logged',
+          dayMode: cell.entry?.dayMode ?? 'auto',
+          doneCount: Math.max(0, cell.doneValue ?? cell.entry?.doneCount ?? 0),
+        });
+      }
+    }
+    if (draft.length > 0) return draft;
+  }
+
+  return [];
+}
+
+/**
+ * Generates target-matching doneCount drafts ONLY for blank, non-leave, eligible
+ * cells on a working date. Never overwrites existing logged or leave entries.
+ */
+export function buildMatchTargetDraft(
+  targetDateKey: string,
+  columns: ReadonlyArray<CarryForwardMember>,
+  entries: ReadonlyArray<CarryForwardEntry>,
+  config: Partial<CarryForwardSettings> | CarryForwardConfigLite | null,
+  holidayMap?: Map<string, string>
+): MatchTargetDraftItem[] {
+  if (columns.length === 0 || getHolidayInfo(targetDateKey, holidayMap).isHoliday) {
+    return [];
+  }
+  const resolvedConfig = resolveConfig(config);
+  const entryByCol = new Map<string, CarryForwardEntry>();
+  for (const e of entries) {
+    if (e.dateKey === targetDateKey) {
+      entryByCol.set(e.columnId, e);
+    }
+  }
+
+  const draft: MatchTargetDraftItem[] = [];
+  for (const col of columns) {
+    const existing = entryByCol.get(col.columnId) || null;
+    if (existing?.status === 'logged' || existing?.status === 'leave') continue;
+    const colStart = col.trackingStartDate || resolvedConfig.trackingStartDate;
+    if (targetDateKey < colStart) continue;
+    const schedule = resolveDayTarget({
+      dateKey: targetDateKey,
+      member: col,
+      entry: existing,
+      config: resolvedConfig,
+      isHoliday: false,
+    });
+    draft.push({
+      columnId: col.columnId,
+      doneCount: Math.max(0, schedule.target),
+    });
+  }
+  return draft;
+}
+
+function buildSimulatedEntry(
+  targetDateKey: string,
+  member: CarryForwardMember,
+  existing: CarryForwardEntry | null,
+  status: 'logged' | 'leave',
+  dayMode: CarryForwardDayMode,
+  doneCount: number
+): CarryForwardEntry {
+  return {
+    entryId: existing?.entryId ?? `${targetDateKey}__${member.columnId}`,
+    boardId: existing?.boardId ?? member.boardId,
+    dateKey: targetDateKey,
+    columnId: member.columnId,
+    status,
+    dayMode,
+    doneCount,
+    targetOverride: existing?.targetOverride ?? -1,
+    highlighted: existing?.highlighted ?? false,
+    source: existing?.source ?? 'admin',
+    note: existing?.note ?? '',
+    updatedByAccountId: existing?.updatedByAccountId ?? '',
+    isShared: true,
+    createdAt: existing?.createdAt as CarryForwardEntry['createdAt'],
+    updatedAt: existing?.updatedAt as CarryForwardEntry['updatedAt'],
+  };
+}
+
+/**
+ * Pure non-compounding daily delta preview for the Fill Date modal before commit.
+ */
+export function computeFillDateImpactPreview(params: {
+  rows: ReadonlyArray<ComputedSheetRow>;
+  targetDateKey: string;
+  columns: ReadonlyArray<CarryForwardMember>;
+  draftValues: Readonly<Record<string, FillDateDraftValue | undefined>>;
+  config: Partial<CarryForwardSettings> | CarryForwardConfigLite | null;
+  holidayMap?: Map<string, string>;
+}): FillDateImpactPreview {
+  const { rows, targetDateKey, columns, draftValues, config, holidayMap } = params;
+  if (columns.length === 0 || getHolidayInfo(targetDateKey, holidayMap).isHoliday) {
+    return {
+      currentDone: 0,
+      projectedDone: 0,
+      deltaDone: 0,
+      currentShortfall: 0,
+      projectedShortfall: 0,
+      deltaShortfall: 0,
+      totalTarget: 0,
+      remaining: 0,
+      projectedPct: 0,
+      completeCount: 0,
+    };
+  }
+
+  const resolvedConfig = resolveConfig(config);
+  const targetRow = rows.find((r) => r.dateKey === targetDateKey);
+
+  let currentDone = 0;
+  let projectedDone = 0;
+  let currentShortfall = 0;
+  let projectedShortfall = 0;
+  let totalTarget = 0;
+  let completeCount = 0;
+
+  for (const col of columns) {
+    const existingCell = targetRow?.cellsByColumnId[col.columnId];
+    const existingEntry = existingCell?.entry ?? null;
+
+    if (existingCell?.status === 'logged') {
+      currentDone += Math.max(0, existingCell.doneValue ?? 0);
+      currentShortfall += Math.max(0, existingCell.dailyShortfall ?? 0);
+    } else if (existingCell?.status === 'leave') {
+      currentShortfall += Math.max(0, existingCell.dailyShortfall ?? 0);
+    }
+
+    const draft = draftValues[col.columnId];
+    const hasDraft = Boolean(draft && (draft.status === 'leave' || draft.doneStr.trim() !== ''));
+    const colStart = col.trackingStartDate || resolvedConfig.trackingStartDate;
+    if (targetDateKey < colStart && !existingEntry && !hasDraft) continue;
+
+    if (hasDraft && draft) {
+      if (draft.status === 'leave') {
+        const schedule = resolveDayTarget({
+          dateKey: targetDateKey,
+          member: col,
+          entry: buildSimulatedEntry(targetDateKey, col, existingEntry, 'leave', draft.dayMode, 0),
+          config: resolvedConfig,
+          isHoliday: false,
+        });
+        totalTarget += schedule.target;
+        projectedShortfall += Math.max(0, schedule.target);
+        completeCount += 1;
+      } else {
+        const rawNum = Number(draft.doneStr);
+        const done = Number.isFinite(rawNum) ? Math.max(0, Math.round(rawNum)) : 0;
+        const schedule = resolveDayTarget({
+          dateKey: targetDateKey,
+          member: col,
+          entry: buildSimulatedEntry(targetDateKey, col, existingEntry, 'logged', draft.dayMode, done),
+          config: resolvedConfig,
+          isHoliday: false,
+        });
+        totalTarget += schedule.target;
+        projectedDone += done;
+        projectedShortfall += Math.max(0, schedule.target - done);
+        completeCount += 1;
+      }
+      continue;
+    }
+
+    if (existingCell?.status === 'logged') {
+      totalTarget += existingCell.effectiveTarget;
+      projectedDone += Math.max(0, existingCell.doneValue ?? 0);
+      projectedShortfall += Math.max(0, existingCell.dailyShortfall ?? 0);
+      completeCount += 1;
+    } else if (existingCell?.status === 'leave') {
+      totalTarget += existingCell.effectiveTarget;
+      projectedShortfall += Math.max(0, existingCell.dailyShortfall ?? 0);
+      completeCount += 1;
+    } else {
+      const schedule = resolveDayTarget({
+        dateKey: targetDateKey,
+        member: col,
+        entry: null,
+        config: resolvedConfig,
+        isHoliday: false,
+      });
+      totalTarget += schedule.target;
+    }
+  }
+
+  return {
+    currentDone,
+    projectedDone,
+    deltaDone: projectedDone - currentDone,
+    currentShortfall,
+    projectedShortfall,
+    deltaShortfall: projectedShortfall - currentShortfall,
+    totalTarget,
+    remaining: Math.max(0, totalTarget - projectedDone),
+    projectedPct: totalTarget > 0 ? Math.min(100, Math.round((projectedDone / totalTarget) * 100)) : 0,
+    completeCount,
+  };
+}
+
+/**
+ * Immutable bounded undo stack push (drops oldest entries beyond maxSize).
+ */
+export function pushUndoSnapshot<T>(stack: ReadonlyArray<T>, item: T, maxSize = 20): T[] {
+  const limit = Number.isFinite(maxSize) ? Math.max(0, Math.floor(maxSize)) : 20;
+  if (limit === 0) return [];
+  const next = [...stack, item];
+  return next.length > limit ? next.slice(next.length - limit) : next;
+}
+
+/**
+ * Immutable undo stack pop.
+ */
+export function popUndoSnapshot<T>(stack: ReadonlyArray<T>): { item: T | null; rest: T[] } {
+  if (stack.length === 0) {
+    return { item: null, rest: [] };
+  }
+  return {
+    item: stack[stack.length - 1],
+    rest: stack.slice(0, -1),
+  };
+}

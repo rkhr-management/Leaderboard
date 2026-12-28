@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { EA_DURATION, EA_EASE } from '../utils/motion';
 import {
   Copy,
   Check,
@@ -97,9 +99,18 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   const [boardErrorMsg, setBoardErrorMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const [resolvingResetId, setResolvingResetId] = useState<string | null>(null);
   const [resetErrorMsg, setResetErrorMsg] = useState<string | null>(null);
   const [resetNoticeMsg, setResetNoticeMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const pendingResets = passwordResetRequests.filter((r) => r.status === 'pending');
   const recentResolvedResets = passwordResetRequests
@@ -151,7 +162,13 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
     } catch {
       // Clipboard fallback ignored
     }
@@ -301,12 +318,12 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      <div className="lg:col-span-7 space-y-6">
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+      <div className="lg:col-span-7 space-y-5">
+        <div className="ea-card rounded-2xl overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-[#f9fafc] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-[#0F2942] shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-900 truncate">
+              <ShieldCheck className="w-4 h-4 text-[#0f2942] shrink-0" />
+              <h2 className="text-sm font-bold text-[#0f2942] truncate">
                 Board Admins ({1 + delegatedAdmins.length + offBoardAdmins.length})
               </h2>
             </div>
@@ -315,7 +332,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 type="button"
                 disabled={joiningSelf}
                 onClick={handleJoinSelf}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f2942] rounded-xl hover:bg-[#163a5f] disabled:opacity-60 whitespace-nowrap shrink-0 rk-press"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>{joiningSelf ? 'Adding...' : 'Add Myself to Board'}</span>
@@ -326,15 +343,15 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
             <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <p className="text-sm font-medium text-slate-900 truncate">
+                  <p className="text-sm font-semibold text-slate-900 truncate">
                     {primaryAdminMember?.name || (isPrimaryAdmin && currentUserName) || 'Primary Admin'}
                   </p>
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#0F2942] rounded">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-white bg-[#0f2942] rounded-full">
                     <ShieldCheck className="w-2.5 h-2.5" />
                     <span>Primary Admin</span>
                   </span>
                   {isPrimaryAdmin && (
-                    <span className="text-xs font-medium text-[#C81E1E]">· You</span>
+                    <span className="text-xs font-semibold text-[#c81e1e]">· You</span>
                   )}
                 </div>
                 <p className="text-xs text-slate-500 truncate">
@@ -343,7 +360,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 </p>
               </div>
               {!primaryAdminMember && isPrimaryAdmin && onJoinBoard && (
-                <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded shrink-0">
+                <span className="text-[11px] font-semibold text-[#b45309] bg-[#fef3c7] border border-amber-200 px-2.5 py-0.5 rounded-full shrink-0">
                   Admin active · Hidden from board
                 </span>
               )}
@@ -356,8 +373,8 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="text-sm font-medium text-slate-900 truncate">{admin.name}</p>
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                    <p className="text-sm font-semibold text-slate-900 truncate">{admin.name}</p>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-full">
                       <ShieldCheck className="w-2.5 h-2.5" />
                       <span>Admin</span>
                     </span>
@@ -374,8 +391,8 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="text-sm font-medium text-slate-900 truncate">{admin.name}</p>
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                    <p className="text-sm font-semibold text-slate-900 truncate">{admin.name}</p>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-full">
                       <ShieldCheck className="w-2.5 h-2.5" />
                       <span>Admin</span>
                     </span>
@@ -395,10 +412,10 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="ea-card rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 bg-[#f9fafc] flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-bold text-[#0f2942]">
               Board Teammates ({members.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -407,14 +424,21 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           </div>
         </div>
 
-        {errorMsg && !adding && (
-          <div
-            role="alert"
-            className="mx-5 mt-4 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-          >
-            {errorMsg}
-          </div>
-        )}
+        <AnimatePresence>
+          {errorMsg && !adding && (
+            <motion.div
+              key="team-error-banner"
+              role="alert"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+              className="mx-5 mt-4 p-2.5 rounded-xl bg-[#fef2f2] border border-red-200 text-xs text-red-800"
+            >
+              {errorMsg}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {members.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">
@@ -438,34 +462,34 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               return (
                 <div
                   key={member.id}
-                  className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
+                  className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[#f9fafc] transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0"
-                      style={{ backgroundColor: member.avatarColor || '#0F2942' }}
+                      className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 ring-1 ring-black/5"
+                      style={{ backgroundColor: member.avatarColor || '#0f2942' }}
                     >
                       {getInitials(member.name)}
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-medium text-slate-900 truncate">
+                        <p className="text-sm font-semibold text-slate-900 truncate">
                           {member.name}
                         </p>
                         {isRowPrimaryAdmin && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#0F2942] rounded">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-white bg-[#0f2942] rounded-full">
                             <ShieldCheck className="w-2.5 h-2.5" />
                             <span>Primary Admin</span>
                           </span>
                         )}
                         {isDelegatedAdmin && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-full">
                             <ShieldCheck className="w-2.5 h-2.5" />
                             <span>Admin</span>
                           </span>
                         )}
                         {currentAccountId && member.linkedAccountId === currentAccountId && (
-                          <span className="text-xs font-medium text-[#C81E1E]">· You</span>
+                          <span className="text-xs font-semibold text-[#c81e1e]">· You</span>
                         )}
                       </div>
                       <p className="text-xs text-slate-500 truncate">
@@ -504,7 +528,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 
                     {canDelete && (
                       isConfirming ? (
-                        <div className="flex flex-col items-end gap-1">
+                        <div className="flex flex-col items-end gap-1 rk-collapse-in">
                           {(isRowPrimaryAdmin || isDelegatedAdmin) && (
                             <span className="text-[11px] font-medium text-amber-800">
                               {isRowPrimaryAdmin
@@ -552,9 +576,9 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
         </div>
 
         {offBoardProfiles.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200">
-              <h2 className="text-sm font-semibold text-slate-900">
+          <div className="ea-card rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-[#f9fafc]">
+              <h2 className="text-sm font-bold text-[#0f2942]">
                 Signed-In Accounts · Off Leaderboard ({offBoardProfiles.length})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -575,31 +599,31 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 return (
                   <div
                     key={profile.accountId}
-                    className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
+                    className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[#f9fafc] transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-semibold shrink-0">
+                      <div className="w-9 h-9 rounded-xl bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold shrink-0">
                         {getInitials(profile.name)}
                       </div>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="text-sm font-medium text-slate-900 truncate">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
                             {profile.name}
                           </p>
                           {isProfilePrimary && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#0F2942] rounded">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-white bg-[#0f2942] rounded-full">
                               <ShieldCheck className="w-2.5 h-2.5" />
                               <span>Primary Admin</span>
                             </span>
                           )}
                           {isProfileAdmin && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2942] bg-slate-100 border border-slate-300 rounded">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 rounded-full">
                               <ShieldCheck className="w-2.5 h-2.5" />
                               <span>Admin</span>
                             </span>
                           )}
                           {isSelf && (
-                            <span className="text-xs font-medium text-[#C81E1E]">· You</span>
+                            <span className="text-xs font-semibold text-[#c81e1e]">· You</span>
                           )}
                         </div>
                         <p className="text-xs text-slate-500 truncate">
@@ -614,10 +638,10 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                           type="button"
                           disabled={isTogglingAdmin}
                           onClick={() => handleToggleProfileAdmin(profile)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-60 ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-60 ${
                             isProfileAdmin
-                              ? 'text-slate-700 bg-white border-slate-300 hover:bg-slate-100'
-                              : 'text-[#0F2942] bg-slate-50 border-slate-300 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942]'
+                              ? 'text-slate-700 bg-white border-slate-200 hover:bg-slate-100'
+                              : 'text-[#0f2942] bg-[#eef3f8] border-slate-200 hover:bg-[#0f2942] hover:text-white hover:border-[#0f2942]'
                           }`}
                         >
                           {isProfileAdmin ? (
@@ -639,7 +663,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => handleRestoreProfile(profile)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-slate-50 border border-slate-300 hover:bg-[#0F2942] hover:text-white hover:border-[#0F2942] rounded-md transition-colors disabled:opacity-60 shrink-0"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#0f2942] bg-[#eef3f8] border border-slate-200 hover:bg-[#0f2942] hover:text-white hover:border-[#0f2942] rounded-lg transition-colors disabled:opacity-60 shrink-0"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
                           <span>{busy ? 'Adding...' : 'Add to Board'}</span>
@@ -648,7 +672,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 
                       {canRemove && (
                         isConfirming ? (
-                          <div className="flex flex-col items-end gap-1">
+                          <div className="flex flex-col items-end gap-1 rk-collapse-in">
                             <span className="text-[11px] font-medium text-amber-800">
                               Deletes account from directory{isProfileAdmin ? ' & revokes Admin' : ''}.
                             </span>
@@ -657,7 +681,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                                 type="button"
                                 disabled={isRemoving}
                                 onClick={() => setConfirmRemoveProfileId(null)}
-                                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
                               >
                                 Cancel
                               </button>
@@ -665,7 +689,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                                 type="button"
                                 disabled={isRemoving}
                                 onClick={() => handleConfirmRemoveProfile(profile)}
-                                className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                                className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#c81e1e] rounded-lg hover:bg-[#a61717] disabled:opacity-60"
                               >
                                 {isRemoving ? 'Removing...' : 'Confirm Remove'}
                               </button>
@@ -676,7 +700,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                             type="button"
                             aria-label={`Remove ${profile.name}`}
                             onClick={() => setConfirmRemoveProfileId(profile.accountId)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#c81e1e] bg-[#fef2f2] border border-red-200 hover:bg-red-100 rounded-lg transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Remove</span>
@@ -691,10 +715,10 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           </div>
         )}
 
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-4 sm:px-5 py-4 border-b border-slate-200">
-            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <FolderKanban className="w-4 h-4 text-[#0F2942]" />
+        <div className="ea-card rounded-2xl overflow-hidden">
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-200 bg-[#f9fafc]">
+            <h2 className="text-base font-bold text-[#0f2942] flex items-center gap-2">
+              <FolderKanban className="w-4 h-4 text-[#0f2942]" />
               <span>All Scoreboards ({boards.length})</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -704,14 +728,21 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
             </p>
           </div>
 
-          {boardErrorMsg && (
-            <div
-              role="alert"
-              className="mx-4 sm:mx-5 mt-4 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-            >
-              {boardErrorMsg}
-            </div>
-          )}
+          <AnimatePresence>
+            {boardErrorMsg && (
+              <motion.div
+                key="board-error-banner"
+                role="alert"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                className="mx-4 sm:mx-5 mt-4 p-2.5 rounded-xl bg-[#fef2f2] border border-red-200 text-xs text-red-800"
+              >
+                {boardErrorMsg}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {boards.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
@@ -727,20 +758,20 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 return (
                   <div
                     key={b.id}
-                    className={`px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      isActive ? 'bg-slate-50/80' : 'hover:bg-slate-50/50'
+                    className={`px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                      isActive ? 'bg-[#eef3f8]/60' : 'hover:bg-[#f9fafc]'
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-semibold text-slate-900 truncate">{b.name}</p>
                         {isActive && (
-                          <span className="px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded">
+                          <span className="px-2 py-0.5 text-[10px] font-semibold text-[#059669] bg-[#ecfdf5] border border-emerald-200 rounded-full">
                             Open
                           </span>
                         )}
                         {isDefault && (
-                          <span className="px-1.5 py-0.5 text-[10px] font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded">
+                          <span className="px-2 py-0.5 text-[10px] font-medium text-slate-600 bg-[#f1f5f9] border border-slate-200 rounded-full">
                             Default
                           </span>
                         )}
@@ -753,7 +784,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onSwitchBoard(b.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#0f2942] bg-white border border-slate-200 rounded-lg hover:bg-[#eef3f8] transition-colors"
                         >
                           <ExternalLink className="w-3 h-3" />
                           <span>Open</span>
@@ -762,12 +793,12 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 
                       {isPrimaryAdmin &&
                         (isConfirmingBoard ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 rk-collapse-in">
                             <button
                               type="button"
                               disabled={isDeletingBoard}
                               onClick={() => setConfirmDeleteBoardId(null)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
                             >
                               Cancel
                             </button>
@@ -775,7 +806,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                               type="button"
                               disabled={isDeletingBoard}
                               onClick={() => handleConfirmDeleteBoard(b.id)}
-                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-md hover:bg-[#A61717] disabled:opacity-60"
+                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#c81e1e] rounded-lg hover:bg-[#a61717] disabled:opacity-60"
                             >
                               {isDeletingBoard ? 'Deleting...' : 'Confirm Delete'}
                             </button>
@@ -788,7 +819,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                               setConfirmDeleteBoardId(b.id);
                               setBoardErrorMsg(null);
                             }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-md transition-colors"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#c81e1e] bg-[#fef2f2] border border-red-200 hover:bg-red-100 rounded-lg transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Delete</span>
@@ -803,41 +834,55 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
         </div>
       </div>
 
-      <div className="lg:col-span-5 space-y-6">
+      <div className="lg:col-span-5 space-y-5">
         {isPrimaryAdmin && (
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div className="ea-card rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 bg-[#f9fafc] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <KeyRound className="w-4 h-4 text-[#C81E1E] shrink-0" />
-                <h3 className="text-base font-semibold text-slate-900 truncate">
+                <KeyRound className="w-4 h-4 text-[#c81e1e] shrink-0" />
+                <h3 className="text-base font-bold text-[#0f2942] truncate">
                   Password Reset Requests
                 </h3>
               </div>
               {pendingResets.length > 0 && (
-                <span className="px-2 py-0.5 text-xs font-semibold text-white bg-[#C81E1E] rounded-full tabular-nums shrink-0">
+                <span className="px-2 py-0.5 text-xs font-semibold text-white bg-[#c81e1e] rounded-full tabular-nums shrink-0">
                   {pendingResets.length}
                 </span>
               )}
             </div>
 
             <div className="p-4 sm:p-5 space-y-3">
-              {resetErrorMsg && (
-                <div
-                  role="alert"
-                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-                >
-                  {resetErrorMsg}
-                </div>
-              )}
+              <AnimatePresence>
+                {resetErrorMsg && (
+                  <motion.div
+                    key="reset-error-banner"
+                    role="alert"
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                    className="p-2.5 rounded-xl bg-[#fef2f2] border border-red-200 text-xs text-red-800"
+                  >
+                    {resetErrorMsg}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-              {resetNoticeMsg && (
-                <div
-                  role="status"
-                  className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800"
-                >
-                  {resetNoticeMsg}
-                </div>
-              )}
+              <AnimatePresence>
+                {resetNoticeMsg && (
+                  <motion.div
+                    key="reset-notice-banner"
+                    role="status"
+                    initial={{ opacity: 0, y: -4, scale: 0.99 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                    transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                    className="p-2.5 rounded-xl bg-[#ecfdf5] border border-emerald-200 text-xs text-emerald-900"
+                  >
+                    {resetNoticeMsg}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {pendingResets.length === 0 ? (
                 <p className="text-xs text-slate-500">
@@ -850,7 +895,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                     return (
                       <div
                         key={req.requestId}
-                        className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5"
+                        className="p-3.5 rounded-xl bg-[#f9fafc] border border-slate-200 space-y-2.5"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -859,7 +904,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                             </p>
                             <p className="text-[11px] text-slate-500">{formatResetTime(req)}</p>
                           </div>
-                          <span className="text-[11px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                          <span className="text-[10px] font-semibold text-[#b45309] bg-[#fef3c7] border border-amber-200 px-2 py-0.5 rounded-full">
                             Pending
                           </span>
                         </div>
@@ -873,7 +918,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                             type="button"
                             disabled={busy}
                             onClick={() => handleDismissReset(req)}
-                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-60"
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 disabled:opacity-60"
                           >
                             Dismiss
                           </button>
@@ -881,7 +926,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                             type="button"
                             disabled={busy}
                             onClick={() => handleApproveReset(req)}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2942] rounded-md hover:bg-[#163A5F] disabled:opacity-60"
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0f2942] rounded-lg hover:bg-[#163a5f] disabled:opacity-60 rk-press"
                           >
                             {busy ? 'Updating...' : 'Approve (Unlock)'}
                           </button>
@@ -904,8 +949,8 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                     >
                       <span className="truncate">{req.requesterName}</span>
                       <span
-                        className={`text-[11px] font-medium shrink-0 ${
-                          req.status === 'approved' ? 'text-emerald-700' : 'text-slate-500'
+                        className={`text-[11px] font-semibold shrink-0 ${
+                          req.status === 'approved' ? 'text-[#059669]' : 'text-slate-500'
                         }`}
                       >
                         {req.status === 'approved' ? 'Unlocked' : 'Dismissed'}
@@ -921,27 +966,43 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
         {isAdmin ? (
           <form
             onSubmit={handleSubmit}
-            className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+            className="ea-card rounded-2xl p-5 space-y-4"
           >
             <div className="flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-[#0F2942]" />
-              <h3 className="text-base font-semibold text-slate-900">Add Teammate (Admin)</h3>
+              <UserPlus className="w-4 h-4 text-[#0f2942]" />
+              <h3 className="text-base font-bold text-[#0f2942]">Add Teammate (Admin)</h3>
             </div>
 
-            {errorMsg && (
-              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-                {errorMsg}
-              </div>
-            )}
+            <AnimatePresence>
+              {errorMsg && (
+                <motion.div
+                  key="add-member-error"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                  className="p-2.5 rounded-xl bg-[#fef2f2] border border-red-200 text-xs text-red-800"
+                >
+                  {errorMsg}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-            {addNoticeMsg && (
-              <div
-                role="status"
-                className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800"
-              >
-                {addNoticeMsg}
-              </div>
-            )}
+            <AnimatePresence>
+              {addNoticeMsg && (
+                <motion.div
+                  key="add-member-notice"
+                  role="status"
+                  initial={{ opacity: 0, y: -4, scale: 0.99 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                  transition={{ duration: EA_DURATION.micro, ease: EA_EASE }}
+                  className="p-2.5 rounded-xl bg-[#ecfdf5] border border-emerald-200 text-xs text-emerald-900"
+                >
+                  {addNoticeMsg}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div>
               <label htmlFor="team-member-email" className="block text-xs font-medium text-slate-700 mb-1">
@@ -954,7 +1015,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="e.g. teammate@rkhrm.com"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0f2942]/20 focus:border-[#0f2942]"
               />
               <p className="text-[11px] text-slate-500 mt-1">
                 Enter a signed-in teammate&apos;s email to restore them and enable Make Admin.
@@ -963,7 +1024,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
 
             <div>
               <label htmlFor="team-member-name" className="block text-xs font-medium text-slate-700 mb-1">
-                Teammate Name {email.trim() ? <span className="text-slate-400 font-normal">(optional)</span> : <span className="text-red-600">*</span>}
+                Teammate Name {email.trim() ? <span className="text-slate-400 font-normal">(optional)</span> : <span className="text-[#c81e1e]">*</span>}
               </label>
               <input
                 id="team-member-name"
@@ -973,7 +1034,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Rohan Mehta"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0f2942]/20 focus:border-[#0f2942]"
               />
             </div>
 
@@ -988,35 +1049,35 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
                 placeholder="e.g. Executive Search, Pharma & GCC Desk"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0f2942]/20 focus:border-[#0f2942]"
               />
             </div>
 
             <button
               type="submit"
               disabled={adding}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#163A5F] disabled:opacity-60 transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0f2942] rounded-xl hover:bg-[#163a5f] disabled:opacity-60 transition-colors rk-press"
             >
               <Plus className="w-4 h-4" />
               <span>{adding ? 'Adding...' : email.trim() ? 'Link & Add to Board' : 'Add to Board'}</span>
             </button>
           </form>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
-            <div className="flex items-center gap-2 text-slate-900">
+          <div className="ea-card rounded-2xl p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[#0f2942]">
               <Shield className="w-4 h-4 text-slate-500" />
-              <h3 className="text-sm font-semibold">Team Permissions</h3>
+              <h3 className="text-sm font-bold">Team Permissions</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               Teammates are added automatically when they sign in with their email and name.
-              Only <span className="font-mono text-slate-900">{ADMIN_EMAIL}</span> can grant or
+              Only <span className="font-mono text-[#0f2942]">{ADMIN_EMAIL}</span> can grant or
               revoke Admin access and delete boards.
             </p>
           </div>
         )}
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900">Share Board Link</h3>
+        <div className="ea-card rounded-2xl p-5 space-y-3">
+          <h3 className="text-sm font-bold text-[#0f2942]">Share Board Link</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
             Anyone with this link can view the live leaderboard, top 3 rankings, and day-wise
             scores immediately—and sign in with their name and email to track their own score.
@@ -1027,14 +1088,14 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
               readOnly
               value={shareUrl}
               aria-label="Shareable board URL"
-              className="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+              className="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-[#f9fafc] border border-slate-200 rounded-xl text-slate-700"
             />
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0f2942] bg-white border border-slate-200 rounded-xl hover:bg-[#eef3f8] transition-colors whitespace-nowrap shrink-0 rk-press"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-[#059669]" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>

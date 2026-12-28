@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -13,6 +14,7 @@ import {
   formatSignedPts,
   ScoreReplayPayload,
 } from '../utils/engagement';
+import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import { BadgeMedallion } from './BadgeIcons';
 
 interface ScoreReplayCardProps {
@@ -55,13 +57,13 @@ export const ScoreReplayCard: React.FC<ScoreReplayCardProps> = ({
     return () => window.clearTimeout(timer);
   }, [hasNewBadges, isPaused, onDismiss, phase, replay.id]);
 
-  const cardBorderClass = replay.isDeduction
-    ? 'border-red-200 bg-white'
+  const cardAccentClass = replay.isDeduction
+    ? 'border-red-200 bg-gradient-to-br from-red-50/40 via-white to-white'
     : reachedFirst
-      ? 'border-amber-300 bg-amber-50/25'
+      ? 'border-amber-300 ea-shadow-podium-gold bg-gradient-to-br from-amber-50/55 via-white to-white'
       : hasNewBadges || climbed
-        ? 'border-emerald-200 bg-emerald-50/20'
-        : 'border-slate-200 bg-white';
+        ? 'border-emerald-200 bg-gradient-to-br from-emerald-50/45 via-white to-white'
+        : 'border-[var(--color-ea-border)] bg-white';
 
   const statusText = (() => {
     if (phase === 'holding') return 'Saved — updating standings...';
@@ -91,71 +93,82 @@ export const ScoreReplayCard: React.FC<ScoreReplayCardProps> = ({
         : Minus;
 
   const rankAccentClass = replay.isDeduction || dropped
-    ? 'text-[#C81E1E]'
+    ? 'text-[var(--color-ea-crimson)]'
     : reachedFirst
-      ? 'text-amber-700'
+      ? 'text-[var(--color-ea-gold)]'
       : climbed
-        ? 'text-emerald-700'
-        : 'text-[#0F2942]';
+        ? 'text-[var(--color-ea-emerald)]'
+        : 'text-[var(--color-ea-navy)]';
 
   const showBadges = hasNewBadges && (phase === 'sliding' || phase === 'settled');
 
   return (
-    <section
+    <motion.section
       role="status"
       aria-live="polite"
       aria-label="Score update replay summary"
+      initial={{ opacity: 0, y: -8, scale: 0.99 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -6, scale: 0.985, transition: { duration: EA_DURATION.micro, ease: EA_EASE } }}
+      transition={{ duration: EA_DURATION.standard, ease: EA_EASE }}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
-      className={`border rounded-xl p-4 sm:p-5 space-y-3.5 shadow-sm rk-collapse-in ${cardBorderClass}`}
+      className={`ea-card relative overflow-hidden rounded-2xl p-4 sm:p-5 space-y-3.5 ${cardAccentClass}`}
     >
-      <div className="flex items-start justify-between gap-3">
+      {reachedFirst && (
+        <div aria-hidden="true" className="rk-sheen-overlay">
+          <div className="rk-sheen-beam" />
+        </div>
+      )}
+
+      <div className="relative flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
           <div
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0"
+            className={`w-10 h-10 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-xs ring-2 ${
+              reachedFirst
+                ? 'ring-amber-400/70'
+                : climbed
+                  ? 'ring-emerald-400/50'
+                  : 'ring-white'
+            }`}
             style={{ backgroundColor: replay.avatarColor }}
           >
             {getInitials(replay.memberName)}
           </div>
 
-          <div className="min-w-0 space-y-0.5">
-            <p className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug">
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-x-2 gap-y-1 leading-snug font-display">
               <span className={`inline-flex items-center gap-1 ${rankAccentClass}`}>
                 <RankIcon className={`w-4 h-4 shrink-0 ${reachedFirst ? 'rk-crown-settle' : ''}`} />
                 <span>{statusText}</span>
               </span>
               {replay.rankDelta !== 0 && (
-                <span className="font-mono tabular-nums text-xs font-bold text-slate-700">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[var(--color-ea-surface)] border border-[var(--color-ea-border)] font-mono tabular-nums text-[11px] font-bold text-[var(--color-ea-navy)]">
                   #{replay.before.rank} → #{replay.after.rank}
                 </span>
               )}
             </p>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
               <span
-                className={`font-mono tabular-nums font-semibold ${
-                  replay.isDeduction ? 'text-[#C81E1E]' : 'text-emerald-700'
+                className={`inline-flex items-center px-2 py-0.5 rounded-md border font-mono tabular-nums text-[11px] font-bold ${
+                  replay.isDeduction
+                    ? 'bg-[var(--color-ea-crimson-soft)] border-red-200 text-[var(--color-ea-crimson)]'
+                    : 'bg-[var(--color-ea-emerald-soft)] border-emerald-200 text-[var(--color-ea-emerald)]'
                 }`}
               >
                 {formatSignedPts(replay.deltaPoints)} pts
               </span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="font-mono tabular-nums text-slate-700">
-                {formatPtsPlain(replay.before.totalPoints)} → {formatPtsPlain(replay.after.totalPoints)} pts
+              <span className="font-mono tabular-nums text-slate-700 text-[11px]">
+                {formatPtsPlain(replay.before.totalPoints)} →{' '}
+                <strong className="text-slate-900">{formatPtsPlain(replay.after.totalPoints)} pts</strong>
               </span>
               {replay.crossedMilestone !== null && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300">
-                    ·
-                  </span>
-                  <span className="font-semibold text-amber-700">
-                    Passed {replay.crossedMilestone.toLocaleString()} pts milestone
-                  </span>
-                </>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--color-ea-gold-soft)] border border-[var(--color-ea-gold)]/25 text-[11px] font-semibold text-amber-800">
+                  Passed {replay.crossedMilestone.toLocaleString()} pts milestone
+                </span>
               )}
             </div>
 
@@ -167,84 +180,105 @@ export const ScoreReplayCard: React.FC<ScoreReplayCardProps> = ({
           </div>
         </div>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.92 }}
           aria-label="Dismiss update summary"
           onClick={onDismiss}
-          className="p-1.5 -mr-1 -mt-1 text-slate-400 hover:text-slate-700 rounded-lg rk-press shrink-0"
+          className="p-1.5 -mr-1 -mt-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
         >
           <X className="w-4 h-4" />
-        </button>
+        </motion.button>
       </div>
 
-      {showBadges && (
-        <div className="pt-3 border-t border-slate-200/80 space-y-2.5 rk-collapse-in">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-              <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>
-                {replay.newlyEarnedBadges.length === 1
-                  ? 'New badge earned'
-                  : `${replay.newlyEarnedBadges.length} new badges earned`}
-              </span>
-            </p>
-            {onViewBadges && (
-              <button
-                type="button"
-                onClick={onViewBadges}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F2942] hover:text-[#C81E1E] rk-press whitespace-nowrap"
-              >
-                <span>View Badges</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+      <div
+        className="rk-panel-collapse"
+        data-open={showBadges ? 'true' : 'false'}
+        aria-hidden={!showBadges}
+      >
+        <div className="rk-panel-collapse-inner">
+          <div className="pt-3 border-t border-[var(--color-ea-border)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[var(--color-ea-navy)] flex items-center gap-1.5 font-display">
+                <span className="w-5 h-5 rounded-md bg-[var(--color-ea-gold-soft)] border border-[var(--color-ea-gold)]/25 flex items-center justify-center shrink-0">
+                  <Award className="w-3 h-3 text-[var(--color-ea-gold)]" />
+                </span>
+                <span>
+                  {replay.newlyEarnedBadges.length === 1
+                    ? 'New badge earned'
+                    : `${replay.newlyEarnedBadges.length} new badges earned`}
+                </span>
+              </p>
+              {onViewBadges && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={onViewBadges}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-ea-navy)] hover:text-[var(--color-ea-crimson)] whitespace-nowrap transition-colors"
+                >
+                  <span>View Badges</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </motion.button>
+              )}
+            </div>
 
-          <div className="divide-y divide-slate-200/70">
-            {replay.newlyEarnedBadges.map((badge) => (
-              <div
-                key={badge.id}
-                className="py-2.5 first:pt-1 last:pb-0 flex items-start gap-3"
-              >
-                <BadgeMedallion badgeId={badge.id} size={46} className="shrink-0 rk-pop-tick" />
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="text-sm font-bold text-slate-900 font-display">
-                      {badge.label}
-                    </span>
-                    <span className="text-[11px] font-medium text-slate-500">
-                      {badge.isMilestone ? 'Milestone' : 'Sole Leader'} · {badge.categoryLabel}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-700 leading-snug">
-                    {badge.earnedReason}
-                  </p>
-                  {badge.previousHolderName && (
-                    <p className="text-[11px] font-medium text-amber-800 leading-snug">
-                      Taken from {badge.previousHolderName}
+            <div className="grid grid-cols-1 gap-2">
+              {replay.newlyEarnedBadges.map((badge, idx) => (
+                <motion.div
+                  key={badge.id}
+                  initial={false}
+                  animate={
+                    showBadges
+                      ? { opacity: 1, y: 0, scale: 1 }
+                      : { opacity: 0, y: 6, scale: 0.98 }
+                  }
+                  transition={{
+                    ...EA_SPRING.pop,
+                    delay: showBadges ? idx * 0.05 : 0,
+                  }}
+                  className="p-2.5 rounded-xl bg-[var(--color-ea-surface)] border border-[var(--color-ea-border)] flex items-start gap-3"
+                >
+                  <BadgeMedallion badgeId={badge.id} size={46} className="shrink-0" />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-bold text-slate-900 font-display">
+                        {badge.label}
+                      </span>
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-white border border-[var(--color-ea-border)] text-[10px] font-semibold text-slate-500">
+                        {badge.isMilestone ? 'Milestone' : 'Sole Leader'} · {badge.categoryLabel}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-700 leading-snug">
+                      {badge.earnedReason}
                     </p>
-                  )}
-                  <p className="text-[11px] text-emerald-700 font-medium leading-snug">
-                    {badge.triggeredByLabel}
-                  </p>
-                </div>
-              </div>
-            ))}
+                    {badge.previousHolderName && (
+                      <p className="text-[11px] font-semibold text-amber-800 leading-snug">
+                        Taken from {badge.previousHolderName}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-[var(--color-ea-emerald)] font-medium leading-snug">
+                      {badge.triggeredByLabel}
+                    </p>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
           </div>
         </div>
-      )}
+      </div>
 
       {phase === 'settled' && (
-        <div className="flex items-center justify-end gap-2 pt-0.5">
-          <button
+        <div className="relative flex items-center justify-end gap-2 pt-0.5">
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
             onClick={onDismiss}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 rk-press"
+            className="px-3.5 py-1.5 text-xs font-semibold text-[var(--color-ea-navy)] bg-white border border-[var(--color-ea-border)] rounded-lg hover:bg-[var(--color-ea-surface)] hover:border-[var(--color-ea-border-strong)] transition-colors"
           >
             Got it
-          </button>
+          </motion.button>
         </div>
       )}
-    </section>
+    </motion.section>
   );
 };

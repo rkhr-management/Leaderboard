@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -37,6 +37,7 @@ import {
   toLocalDateKey,
 } from '../utils/carryForward';
 import { formatShortMonthLabel } from '../utils/dateUtils';
+import { AnimatedNumber } from './AnimatedNumber';
 
 interface CarryForwardInsightsSectionProps {
   selectedMonth: string; // YYYY-MM
@@ -70,8 +71,8 @@ function RecruiterCfTooltip({
   if (!active || !payload || payload.length === 0) return null;
   const meta = payload[0]?.payload;
   return (
-    <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1">
-      <p className="font-semibold text-slate-900">{label}</p>
+    <div className="bg-white border border-slate-200 rounded-xl ea-shadow-float px-3.5 py-2.5 text-xs space-y-1">
+      <p className="font-semibold text-[#0f2942]">{label}</p>
       {payload.map((entry) => (
         <div key={entry.dataKey || entry.name} className="flex items-center justify-between gap-4">
           <span className="flex items-center gap-1.5 text-slate-600">
@@ -114,8 +115,8 @@ function DailyPaceTooltip({
   if (!active || !payload || payload.length === 0) return null;
   const meta = payload[0]?.payload;
   return (
-    <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs space-y-1">
-      <p className="font-semibold text-slate-900">
+    <div className="bg-white border border-slate-200 rounded-xl ea-shadow-float px-3.5 py-2.5 text-xs space-y-1">
+      <p className="font-semibold text-[#0f2942]">
         {meta?.dateLabel}
         {meta?.holidayLabel ? ` · ${meta.holidayLabel}` : ''}
       </p>
@@ -152,6 +153,18 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
 }) => {
   const todayDateKey = useMemo(() => toLocalDateKey(new Date()), []);
   const config = useMemo(() => resolveConfig(settings), [settings]);
+  const [prefersReduced, setPrefersReduced] = useState<boolean>(() =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setPrefersReduced(e.matches);
+    setPrefersReduced(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   const [year, monthNum] = useMemo(() => {
     const [yStr, mStr] = selectedMonth.split('-');
@@ -321,13 +334,15 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
       className="space-y-4 pt-2 border-t border-slate-200"
     >
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="ea-card rounded-2xl px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-[#0F2942] font-display flex items-center gap-2">
-            <Table2 className="w-4 h-4 text-[#0F2942] shrink-0" />
+          <h2 className="text-sm font-bold text-[#0f2942] font-display flex items-center gap-2">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#eef3f8] text-[#0f2942] shrink-0">
+              <Table2 className="w-4 h-4" />
+            </span>
             <span>CV Tracker &amp; Carry Forward · {formatShortMonthLabel(selectedMonth)}</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-500 mt-1">
             Live daily CV pulse, monthly shortfall balance, leave days, and Leave Check-In popup status.
           </p>
         </div>
@@ -335,7 +350,7 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
         <button
           type="button"
           onClick={onOpenSheet}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2942] px-3 py-2 text-xs font-semibold text-white hover:bg-[#163A5F] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0f2942] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#163a5f] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto rk-press"
         >
           <span>Open Carry Forward</span>
           <ArrowRight className="w-3.5 h-3.5" />
@@ -346,9 +361,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
       {(unreadAlertsCount > 0 || missingPastDates.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {unreadAlertsCount > 0 && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 flex items-center justify-between gap-3 text-xs">
+            <div className="rounded-2xl border border-amber-200 bg-[#fef3c7]/60 px-4 py-3 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-start gap-2 text-amber-950 min-w-0">
-                <Bell className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <Bell className="w-4 h-4 text-[#d97706] shrink-0 mt-0.5" />
                 <p className="leading-snug">
                   <strong>
                     {unreadAlertsCount} unread leave check-in{' '}
@@ -368,13 +383,13 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
           )}
 
           {missingPastDates.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3 text-xs">
+            <div className="ea-card-elevated rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-start gap-2 text-slate-700 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-4 h-4 text-[#d97706] shrink-0 mt-0.5" />
                 <p className="leading-snug">
                   Unlogged past working{' '}
                   {missingPastDates.length === 1 ? 'day' : 'days'}:{' '}
-                  <strong className="text-slate-900 tabular-nums">
+                  <strong className="text-[#0f2942] tabular-nums">
                     {missingPastDates.map(formatShortSheetDate).join(', ')}
                   </strong>
                   .
@@ -383,7 +398,7 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
               <button
                 type="button"
                 onClick={onOpenSheet}
-                className="text-xs font-semibold text-[#0F2942] hover:text-[#C81E1E] shrink-0"
+                className="text-xs font-semibold text-[#0f2942] hover:text-[#c81e1e] shrink-0"
               >
                 Update
               </button>
@@ -393,18 +408,24 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
       )}
 
       {/* 4-Metric KPI Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4">
-        <div className="p-3.5 sm:px-5 sm:py-4 border-b border-r lg:border-b-0 border-slate-200 min-w-0">
+      <div className="ea-card rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4">
+        <div className="p-4 sm:px-5 sm:py-4 border-b border-r lg:border-b-0 border-slate-200/80 min-w-0">
           <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
-            <Radio className="w-3 h-3 text-emerald-600 shrink-0" />
+            <Radio className="w-3 h-3 text-[#059669] shrink-0" />
             <span>Today&apos;s Live CV Pulse</span>
           </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0F2942] truncate">
-            {!cfLoaded
-              ? '—'
-              : liveToday.isHoliday
-              ? 'Holiday'
-              : `${liveToday.teamActual} / ${liveToday.teamTarget}`}
+          <p className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#0f2942] truncate">
+            {!cfLoaded ? (
+              '—'
+            ) : liveToday.isHoliday ? (
+              'Holiday'
+            ) : (
+              <>
+                <AnimatedNumber value={liveToday.teamActual} pulseOnChange />
+                <span> / </span>
+                <AnimatedNumber value={liveToday.teamTarget} />
+              </>
+            )}
           </p>
           <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
             {!cfLoaded
@@ -415,10 +436,18 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
           </p>
         </div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 border-b lg:border-b-0 lg:border-r border-slate-200 min-w-0">
+        <div className="p-4 sm:px-5 sm:py-4 border-b lg:border-b-0 lg:border-r border-slate-200/80 min-w-0">
           <p className="text-[11px] font-medium text-slate-500 truncate">Month CVs Delivered</p>
-          <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-700 truncate">
-            {!cfLoaded ? '—' : `${monthTotals.totalDone} / ${monthTotals.totalTarget}`}
+          <p className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-[#059669] truncate">
+            {!cfLoaded ? (
+              '—'
+            ) : (
+              <>
+                <AnimatedNumber value={monthTotals.totalDone} pulseOnChange />
+                <span> / </span>
+                <AnimatedNumber value={monthTotals.totalTarget} />
+              </>
+            )}
           </p>
           <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
             {!cfLoaded
@@ -427,14 +456,14 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
           </p>
         </div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 border-r border-slate-200 min-w-0">
+        <div className="p-4 sm:px-5 sm:py-4 border-r border-slate-200/80 min-w-0">
           <p className="text-[11px] font-medium text-slate-500 truncate">Carry Forward Shortfall</p>
           <p
-            className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
-              monthTotals.totalShortfall > 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+            className={`mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
+              monthTotals.totalShortfall > 0 ? 'text-[#c81e1e]' : 'text-[#059669]'
             }`}
           >
-            {!cfLoaded ? '—' : monthTotals.totalShortfall}
+            {!cfLoaded ? '—' : <AnimatedNumber value={monthTotals.totalShortfall} pulseOnChange />}
           </p>
           <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 truncate">
             {!cfLoaded
@@ -443,14 +472,14 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
           </p>
         </div>
 
-        <div className="p-3.5 sm:px-5 sm:py-4 min-w-0">
+        <div className="p-4 sm:px-5 sm:py-4 min-w-0">
           <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5 truncate">
             <CalendarOff className="w-3 h-3 text-slate-400 shrink-0" />
             <span>Check-In Popup &amp; Holidays</span>
           </p>
           <p
-            className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
-              config.leaveCheckInEnabled ? 'text-emerald-700' : 'text-slate-600'
+            className={`mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums truncate ${
+              config.leaveCheckInEnabled ? 'text-[#059669]' : 'text-slate-600'
             }`}
           >
             {!cfLoaded ? '—' : config.leaveCheckInEnabled ? 'Popup ON' : 'Popup OFF'}
@@ -465,9 +494,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="lg:col-span-6 ea-card rounded-2xl p-4 sm:p-5 space-y-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold text-[#0f2942]">
               CVs Delivered vs Shortfall by Recruiter
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -528,6 +557,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                     fill="#059669"
                     radius={[3, 3, 0, 0]}
                     maxBarSize={24}
+                    isAnimationActive={!prefersReduced}
+                    animationDuration={450}
+                    animationEasing="ease-out"
                   />
                   <Bar
                     dataKey="shortfall"
@@ -535,6 +567,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                     fill="#C81E1E"
                     radius={[3, 3, 0, 0]}
                     maxBarSize={24}
+                    isAnimationActive={!prefersReduced}
+                    animationDuration={450}
+                    animationEasing="ease-out"
                   />
                 </BarChart>
               </ResponsiveContainer>
@@ -542,9 +577,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
           )}
         </div>
 
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="lg:col-span-6 ea-card rounded-2xl p-4 sm:p-5 space-y-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold text-[#0f2942]">
               Daily Team CV Pace · {formatShortMonthLabel(selectedMonth)}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -553,17 +588,17 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-slate-600">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#0F2942]" />
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#0f2942]" />
               <span>Team CVs Done</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-amber-600" />
+              <span className="w-3 h-0.5 bg-[#d97706]" />
               <span>Daily Target</span>
             </span>
           </div>
 
           {!hasDailyChartData ? (
-            <div className="h-56 flex items-center justify-center text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/60 px-4">
+            <div className="h-56 flex items-center justify-center text-center border border-dashed border-slate-200 rounded-xl bg-[#f9fafc] px-4">
               <p className="text-xs text-slate-500">
                 Daily CV pace will appear once working days are logged in this month.
               </p>
@@ -595,6 +630,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                     fill="#0F2942"
                     radius={[3, 3, 0, 0]}
                     maxBarSize={22}
+                    isAnimationActive={!prefersReduced}
+                    animationDuration={450}
+                    animationEasing="ease-out"
                   />
                   <Line
                     type="monotone"
@@ -604,6 +642,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                     strokeWidth={2}
                     dot={{ r: 2, fill: '#D97706' }}
                     activeDot={{ r: 4 }}
+                    isAnimationActive={!prefersReduced}
+                    animationDuration={450}
+                    animationEasing="ease-out"
                   />
                 </ComposedChart>
               </ResponsiveContainer>
@@ -613,9 +654,9 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
       </div>
 
       {/* Per-Recruiter Carry Forward Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100">
-          <h3 className="text-sm font-bold text-slate-900">
+      <div className="ea-card rounded-2xl overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-[#f9fafc]">
+          <h3 className="text-sm font-bold text-[#0f2942]">
             Recruiter Carry Forward Summary ({recruiterRows.length})
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -644,14 +685,16 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                       </p>
                     </div>
                     <span
-                      className={`font-mono tabular-nums text-xs font-bold shrink-0 ${
-                        row.totalShortfall > 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                      className={`font-mono tabular-nums text-[11px] font-bold shrink-0 px-2 py-0.5 rounded-full border ${
+                        row.totalShortfall > 0
+                          ? 'text-[#c81e1e] bg-[#fef2f2] border-red-200'
+                          : 'text-[#059669] bg-[#ecfdf5] border-emerald-200'
                       }`}
                     >
                       CF {row.totalShortfall}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1 text-center bg-slate-50 border border-slate-100 rounded-lg p-2 text-[11px]">
+                  <div className="grid grid-cols-4 gap-1 text-center bg-[#f9fafc] border border-slate-200/80 rounded-xl p-2 text-[11px]">
                     <div>
                       <p className="text-[10px] text-slate-500">Done</p>
                       <p className="font-mono tabular-nums font-semibold text-slate-900">
@@ -660,7 +703,7 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                     </div>
                     <div>
                       <p className="text-[10px] text-slate-500">Met</p>
-                      <p className="font-mono tabular-nums font-semibold text-[#0F2942]">
+                      <p className="font-mono tabular-nums font-semibold text-[#0f2942]">
                         {row.attainment !== null ? `${row.attainment}%` : '—'}
                       </p>
                     </div>
@@ -688,11 +731,11 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto ea-scroll">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/70 border-b border-slate-200 text-xs font-semibold text-slate-500">
-                    <th className="py-2.5 pl-5 pr-3">Recruiter</th>
+                  <tr className="bg-[#eef3f8]/80 border-b border-slate-200 text-xs font-semibold text-[#0f2942]">
+                    <th className="sticky left-0 z-10 bg-[#eef3f8] py-2.5 pl-5 pr-3">Recruiter</th>
                     <th className="py-2.5 px-3">Schedule</th>
                     <th className="py-2.5 px-3 text-right">CVs / Target</th>
                     <th className="py-2.5 px-3 text-right">Attainment</th>
@@ -705,8 +748,8 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {recruiterRows.map((row) => (
-                    <tr key={row.columnId} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-2.5 pl-5 pr-3">
+                    <tr key={row.columnId} className="group hover:bg-[#f9fafc] transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-[#f9fafc] py-2.5 pl-5 pr-3 transition-colors">
                         <p className="font-semibold text-slate-900">{row.displayName}</p>
                         {!row.isAccountJoined && (
                           <p className="text-[11px] text-slate-400">Not joined yet</p>
@@ -718,12 +761,12 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-slate-800 whitespace-nowrap">
                         {row.totalDone} / {row.totalTarget}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-semibold text-[#0F2942] whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-semibold text-[#0f2942] whitespace-nowrap">
                         {row.attainment !== null ? `${row.attainment}%` : '—'}
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-mono tabular-nums text-xs font-bold whitespace-nowrap ${
-                          row.totalShortfall > 0 ? 'text-[#C81E1E]' : 'text-emerald-700'
+                          row.totalShortfall > 0 ? 'text-[#c81e1e]' : 'text-[#059669]'
                         }`}
                       >
                         {row.totalShortfall}
@@ -736,16 +779,16 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                       </td>
                       <td
                         className={`py-2.5 px-2 text-right font-mono tabular-nums text-xs ${
-                          row.missedDays > 0 ? 'text-amber-700 font-semibold' : 'text-slate-400'
+                          row.missedDays > 0 ? 'text-[#d97706] font-semibold' : 'text-slate-400'
                         }`}
                       >
                         {row.missedDays}
                       </td>
                       <td className="py-2.5 pl-3 pr-5 text-right font-mono tabular-nums text-xs whitespace-nowrap">
                         {!row.live || row.live.status === 'holiday' ? (
-                          <span className="text-amber-700">Holiday</span>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#b45309] text-[11px] font-semibold">Holiday</span>
                         ) : row.live.status === 'leave' ? (
-                          <span className="text-slate-500">Leave</span>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#f1f5f9] text-slate-600 text-[11px] font-semibold">Leave</span>
                         ) : row.live.status === 'untracked' ? (
                           <span className="text-slate-400">—</span>
                         ) : row.live.status === 'pending' ? (
@@ -756,8 +799,8 @@ export const CarryForwardInsightsSection: React.FC<CarryForwardInsightsSectionPr
                           <span
                             className={
                               row.live.isMet
-                                ? 'font-semibold text-emerald-700'
-                                : 'font-semibold text-[#0F2942]'
+                                ? 'font-semibold text-[#059669]'
+                                : 'font-semibold text-[#0f2942]'
                             }
                           >
                             {row.live.doneCount} / {row.live.effectiveTarget}
