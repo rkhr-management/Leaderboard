@@ -14,7 +14,11 @@ import { AppShell, type AppShellUser } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginModal } from './components/LoginModal';
 import { AccountModal } from './components/AccountModal';
-import { hasQuickScoreDraft, QuickScoreStrip } from './components/QuickScoreStrip';
+import {
+  clearQuickScoreDraft,
+  hasQuickScoreDraft,
+  QuickScoreStrip,
+} from './components/QuickScoreStrip';
 import { LeaderboardView } from './components/LeaderboardView';
 import { BadgesShowcaseView } from './components/BadgesShowcaseView';
 import { HowToUseView } from './components/HowToUseView';
@@ -200,6 +204,7 @@ function MainApp() {
   const [editingEntry, setEditingEntry] = useState<ScoreEntry | null>(null);
   const [showScoreModal, setShowScoreModal] = useState(false);
   const [quickScoreExpandSeq, setQuickScoreExpandSeq] = useState(0);
+  const [draftClearSeq, setDraftClearSeq] = useState(0);
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
   const [addingMemberModal, setAddingMemberModal] = useState(false);
@@ -980,6 +985,7 @@ function MainApp() {
                   onQuickLogBatch={handleQuickLogBatch}
                   onOpenCustomScore={(memberId) => openLogScoreFlow(memberId)}
                   expandRequestSeq={quickScoreExpandSeq}
+                  draftClearSeq={draftClearSeq}
                 />
               }
             />
@@ -1582,6 +1588,11 @@ function MainApp() {
                 newPassword,
               });
               setSession(updated);
+            }}
+            onClearDraft={() => {
+              clearQuickScoreDraft(boardId, session.accountId);
+              setDraftClearSeq((n) => n + 1);
+              showToast('Quick Log draft cleared.');
             }}
             onSignOut={handleSignOut}
             onDeleteAccount={handleDeleteAccount}

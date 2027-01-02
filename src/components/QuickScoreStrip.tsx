@@ -67,6 +67,7 @@ interface QuickScoreStripProps {
   }) => Promise<void>;
   onOpenCustomScore: (memberId?: string) => void;
   expandRequestSeq?: number;
+  draftClearSeq?: number;
 }
 
 const DRAFT_STORAGE_PREFIX = 'pointledger_quick_draft_v1:';
@@ -124,7 +125,7 @@ function loadQuickScoreDraft(boardId: string, accountId: string | null): QuickSc
   }
 }
 
-function clearQuickScoreDraft(boardId: string, accountId: string | null): void {
+export function clearQuickScoreDraft(boardId: string, accountId: string | null): void {
   if (!accountId) return;
   try {
     localStorage.removeItem(getDraftStorageKey(boardId, accountId));
@@ -169,12 +170,12 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
   onQuickLogBatch,
   onOpenCustomScore,
   expandRequestSeq = 0,
+  draftClearSeq = 0,
 }) => {
   const ownMemberId = currentAccountId ? `member-${currentAccountId}` : '';
   const [adminTargetId, setAdminTargetId] = useState<string>('');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [candidateNote, setCandidateNote] = useState('');
-  const [draftRestored, setDraftRestored] = useState(false);
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
@@ -196,7 +197,6 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       setQuantities({});
       setAdminTargetId('');
       setCandidateNote('');
-      setDraftRestored(false);
       setHydratedKey(null);
       return;
     }
@@ -206,12 +206,10 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       setQuantities(saved.quantities);
       setAdminTargetId(saved.adminTargetId);
       setCandidateNote(saved.candidateNote);
-      setDraftRestored(true);
     } else {
       setQuantities({});
       setAdminTargetId('');
       setCandidateNote('');
-      setDraftRestored(false);
     }
     setHydratedKey(key);
   }, [boardId, currentAccountId]);
@@ -235,9 +233,16 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       }
     } else {
       clearQuickScoreDraft(boardId, currentAccountId);
-      setDraftRestored(false);
     }
   }, [adminTargetId, boardId, candidateNote, currentAccountId, hydratedKey, quantities]);
+
+  // Clear in-memory draft when cleared from Account Settings
+  useEffect(() => {
+    if (draftClearSeq <= 0) return;
+    setQuantities({});
+    setCandidateNote('');
+    clearQuickScoreDraft(boardId, currentAccountId);
+  }, [draftClearSeq, boardId, currentAccountId]);
 
   useEffect(() => {
     if (expandRequestSeq > 0) {
@@ -431,7 +436,6 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
       setFlashMsg(`${signedXp} pts logged for ${effectiveMember.name}`);
       setQuantities({});
       setCandidateNote('');
-      setDraftRestored(false);
       clearQuickScoreDraft(boardId, currentAccountId);
       setExpanded(false);
       const flashTimer = window.setTimeout(() => setFlashMsg(null), 3000);
@@ -798,40 +802,6 @@ export const QuickScoreStrip: React.FC<QuickScoreStripProps> = ({
         >
           <Check className="w-4 h-4 shrink-0 rk-pop-tick" />
           <span>{flashMsg}</span>
-        </div>
-      )}
-
-      {draftRestored && !flashMsg && (
-        <div
-          role="status"
-          className="mt-2.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2"
-        >
-          <span>
-            <strong>Draft restored</strong> — your unsaved scores are still here.
-          </span>
-          <div className="flex items-center gap-2">
-            {!expanded && (
-              <button
-                type="button"
-                onClick={() => setExpanded(true)}
-                className="font-semibold text-[#0F2942] hover:underline"
-              >
-                Open
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setQuantities({});
-                setCandidateNote('');
-                setDraftRestored(false);
-                clearQuickScoreDraft(boardId, currentAccountId);
-              }}
-              className="font-medium text-amber-800 hover:text-amber-950 hover:underline"
-            >
-              Clear
-            </button>
-          </div>
         </div>
       )}
 
