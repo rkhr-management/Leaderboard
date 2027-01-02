@@ -1391,7 +1391,10 @@ export function buildCarryForwardCsv(params: {
 /**
  * Generates a clean, WhatsApp-ready daily CV status summary from LiveTodaySummary.
  */
-export function buildWhatsAppDailySummary(liveToday: LiveTodaySummary): string {
+export function buildWhatsAppDailySummary(
+  liveToday: LiveTodaySummary,
+  sheetUrl?: string
+): string {
   const header = `*RK HR Daily CV Update — ${liveToday.dateLabel}*`;
 
   if (liveToday.isHoliday) {
@@ -1445,9 +1448,16 @@ export function buildWhatsAppDailySummary(liveToday: LiveTodaySummary): string {
     );
   }
 
+  const cleanUrl = sheetUrl?.trim();
   if (pendingRows.length > 0) {
     lines.push('');
     lines.push('Please update your CVs in the Carry Forward sheet before end of day.');
+    if (cleanUrl) {
+      lines.push(cleanUrl);
+    }
+  } else if (inProgressRows.length > 0 && cleanUrl) {
+    lines.push('');
+    lines.push(`Open Carry Forward: ${cleanUrl}`);
   }
 
   return lines.join('\n');
@@ -1456,10 +1466,15 @@ export function buildWhatsAppDailySummary(liveToday: LiveTodaySummary): string {
 /**
  * Generates a short WhatsApp reminder listing unlogged past working dates.
  */
-export function buildWhatsAppMissingDatesSummary(missingDateKeys: string[]): string {
+export function buildWhatsAppMissingDatesSummary(
+  missingDateKeys: string[],
+  sheetUrl?: string
+): string {
   if (missingDateKeys.length === 0) return '';
   const labels = missingDateKeys.map(formatShortSheetDate).join(', ');
-  return `*RK HR Carry Forward Reminder*\nUnlogged working ${missingDateKeys.length === 1 ? 'date' : 'dates'}: *${labels}*\nPlease open the Carry Forward tab and log your CVs or mark Leave (L).`;
+  const base = `*RK HR Carry Forward Reminder*\nUnlogged working ${missingDateKeys.length === 1 ? 'date' : 'dates'}: *${labels}*\nPlease open the Carry Forward tab and log your CVs or mark Leave (L).`;
+  const cleanUrl = sheetUrl?.trim();
+  return cleanUrl ? `${base}\n${cleanUrl}` : base;
 }
 
 export type MatrixNavDirection = 'up' | 'down' | 'left' | 'right';

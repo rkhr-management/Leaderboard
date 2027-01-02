@@ -148,6 +148,7 @@ interface CarryForwardViewProps {
   onSyncTeamMembers: () => Promise<number>;
   soundEnabled?: boolean;
   onToggleSound?: () => void;
+  sheetUrl?: string;
 }
 
 interface EditorTarget {
@@ -256,6 +257,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   onSyncTeamMembers,
   soundEnabled = false,
   onToggleSound,
+  sheetUrl,
 }) => {
   const todayDateKey = useMemo(() => toLocalDateKey(new Date()), []);
   const nowDate = useMemo(() => new Date(), []);
@@ -1581,7 +1583,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
             settings,
             customHolidays: holidays,
           });
-    const text = buildWhatsAppDailySummary(summary);
+    const text = buildWhatsAppDailySummary(summary, sheetUrl);
     const ok = await copyTextToClipboard(text);
     if (ok) {
       if (dateKey === pulseDateKey) {
@@ -1603,7 +1605,7 @@ export const CarryForwardView: React.FC<CarryForwardViewProps> = ({
   };
 
   const handleCopyMissingWhatsApp = async () => {
-    const text = buildWhatsAppMissingDatesSummary(missingPastDates);
+    const text = buildWhatsAppMissingDatesSummary(missingPastDates, sheetUrl);
     if (!text) return;
     const ok = await copyTextToClipboard(text);
     if (ok) {

@@ -570,6 +570,20 @@ test('buildWhatsAppDailySummary and buildWhatsAppMissingDatesSummary format cris
   const missingText = buildWhatsAppMissingDatesSummary(['2026-12-23', '2026-12-24']);
   assert.match(missingText, /23-Dec-26, 24-Dec-26/);
   assert.equal(buildWhatsAppMissingDatesSummary([]), '');
+
+  const cfUrl = 'https://rkhr-management.github.io/Leaderboard/?tab=carry-forward';
+  const missingWithUrl = buildWhatsAppMissingDatesSummary(
+    ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01'],
+    cfUrl
+  );
+  assert.equal(
+    missingWithUrl,
+    `*RK HR Carry Forward Reminder*\nUnlogged working dates: *28-Dec-26, 29-Dec-26, 30-Dec-26, 31-Dec-26, 1-Jan-27*\nPlease open the Carry Forward tab and log your CVs or mark Leave (L).\n${cfUrl}`
+  );
+
+  const dailyWithUrl = buildWhatsAppDailySummary(live, cfUrl);
+  assert.ok(dailyWithUrl.endsWith(`\n${cfUrl}`));
+  assert.equal(buildWhatsAppDailySummary({ ...live, isHoliday: true, holidayLabel: 'Sunday' }, cfUrl).includes(cfUrl), false);
 });
 
 test('buildQuickPresets returns compact sorted unique integer chips for all targets and edge inputs', () => {

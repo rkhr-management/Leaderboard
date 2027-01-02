@@ -199,6 +199,91 @@ export function getMobileNavItems(isAdmin: boolean): {
   return { primary, more };
 }
 
+export const TAB_URL_SLUGS: Record<AppTabId, string> = {
+  leaderboard: '',
+  activity: 'activity',
+  badges: 'badges',
+  sheet: 'carry-forward',
+  insights: 'insights',
+  guide: 'guide',
+  manage: 'manage',
+};
+
+const TAB_URL_ALIASES: Record<string, AppTabId> = {
+  leaderboard: 'leaderboard',
+  board: 'leaderboard',
+  activity: 'activity',
+  feed: 'activity',
+  badges: 'badges',
+  trophies: 'badges',
+  'carry-forward': 'sheet',
+  carryforward: 'sheet',
+  sheet: 'sheet',
+  cf: 'sheet',
+  insights: 'insights',
+  analytics: 'insights',
+  guide: 'guide',
+  'how-to-use': 'guide',
+  help: 'guide',
+  manage: 'manage',
+  rules: 'manage',
+  team: 'manage',
+  'rules-and-team': 'manage',
+};
+
+export function getTabSlug(tabId: AppTabId): string {
+  return TAB_URL_SLUGS[tabId] ?? '';
+}
+
+function normalizeTabSlug(raw: string | null | undefined): AppTabId | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^#\/?/, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return null;
+  return TAB_URL_ALIASES[cleaned] ?? null;
+}
+
+export function parseTabFromUrl(search: string, hash = ''): AppTabId | null {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const fromQuery = normalizeTabSlug(params.get('tab'));
+  if (fromQuery) return fromQuery;
+
+  const trimmedHash = hash.trim();
+  if (!trimmedHash) return null;
+  return normalizeTabSlug(trimmedHash);
+}
+
+export function buildTabUrl(
+  baseHref: string,
+  tabId: AppTabId,
+  options?: { boardId?: string; defaultBoardId?: string }
+): string {
+  const url = new URL(baseHref);
+  url.hash = '';
+
+  if (options && 'boardId' in options) {
+    const cleanBoardId = options.boardId?.trim();
+    const defaultBoardId = options.defaultBoardId?.trim();
+    if (cleanBoardId && cleanBoardId !== defaultBoardId) {
+      url.searchParams.set('board', cleanBoardId);
+    } else {
+      url.searchParams.delete('board');
+    }
+  }
+
+  const slug = getTabSlug(tabId);
+  if (slug) {
+    url.searchParams.set('tab', slug);
+  } else {
+    url.searchParams.delete('tab');
+  }
+
+  return url.toString();
+}
+
 export function getRoleLabel(role: DemoRole): string {
   const match = DEMO_ROLE_OPTIONS.find((opt) => opt.role === role);
   return match ? match.label : 'Viewer';

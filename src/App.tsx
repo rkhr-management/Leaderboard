@@ -145,12 +145,38 @@ import {
   resolveTabAfterRoleSwitch,
   writeStoredDemoRole,
 } from './utils/demoRoleState';
-import type { DemoRole } from './utils/navConfig';
+import {
+  buildTabUrl,
+  type DemoRole,
+  parseTabFromUrl,
+} from './utils/navConfig';
 
 function readBoardIdFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
   const raw = params.get('board');
   return raw ? sanitizeId(raw) : DEFAULT_BOARD_ID;
+}
+
+function readTabFromUrl(): ActiveTab {
+  return parseTabFromUrl(window.location.search, window.location.hash) ?? 'leaderboard';
+}
+
+function syncUrlForTab(
+  tab: ActiveTab,
+  targetBoardId: string,
+  mode: 'push' | 'replace' = 'push'
+): void {
+  if (typeof window === 'undefined') return;
+  const nextUrl = buildTabUrl(window.location.href, tab, {
+    boardId: targetBoardId,
+    defaultBoardId: DEFAULT_BOARD_ID,
+  });
+  if (nextUrl === window.location.href) return;
+  if (mode === 'replace') {
+    window.history.replaceState({}, '', nextUrl);
+  } else {
+    window.history.pushState({}, '', nextUrl);
+  }
 }
 
 type ManageSection = 'rules' | 'team';
@@ -222,7 +248,7 @@ function MainApp() {
   const canManageRules = adminPermissions.rulesAndSettings;
   const canDeleteEntries = adminPermissions.deleteEntries;
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('leaderboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => readTabFromUrl());
   const [manageSection, setManageSection] = useState<ManageSection>('rules');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -290,6 +316,7 @@ function MainApp() {
 
       setActiveReplay(payload);
       setActiveTab('leaderboard');
+      syncUrlForTab('leaderboard', boardId, 'push');
       setSelectedMonth(payload.monthKey);
 
       if (payload.isDeduction) {
@@ -344,7 +371,7 @@ function MainApp() {
         }, 1140);
       }
     },
-    []
+    [boardId]
   );
 
   const handleClearReplay = useCallback(() => {
@@ -364,8 +391,9 @@ function MainApp() {
         setQuickScoreExpandSeq(0);
       }
       setActiveTab(tab);
+      syncUrlForTab(tab, boardId, 'push');
     },
-    [handleClearReplay]
+    [boardId, handleClearReplay]
   );
 
   useEffect(() => {
@@ -391,10 +419,18 @@ function MainApp() {
   };
 
   useEffect(() => {
-    const onPopState = () => setBoardId(readBoardIdFromUrl());
+    const onPopState = () => {
+      setBoardId(readBoardIdFromUrl());
+      const nextTab = readTabFromUrl();
+      if (nextTab !== 'leaderboard') {
+        handleClearReplay();
+        setQuickScoreExpandSeq(0);
+      }
+      setActiveTab(nextTab);
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [handleClearReplay]);
 
   useEffect(() => {
     if (!session) return;
@@ -793,11 +829,17 @@ function MainApp() {
       setDemoRole(nextRole);
       const nextSession = switchDemoRole(nextRole);
       setSession(nextSession);
-      setActiveTab((prev) => resolveTabAfterRoleSwitch(prev, nextRole));
+      setActiveTab((prev) => {
+        const nextTab = resolveTabAfterRoleSwitch(prev, nextRole);
+        if (nextTab !== prev) {
+          syncUrlForTab(nextTab, boardId, 'replace');
+        }
+        return nextTab;
+      });
       const matched = getDemoAccounts().find((a) => a.role === nextRole);
       showToast(`Switched to ${matched?.label ?? nextRole}`);
     },
-    [showToast]
+    [boardId, showToast]
   );
 
   const handleResetDemoData = useCallback(() => {
@@ -821,21 +863,38 @@ function MainApp() {
       return;
     }
     const clean = sanitizeId(nextId);
-    const url = new URL(window.location.href);
-    url.searchParams.set('board', clean);
-    window.history.pushState({}, '', url.toString());
+    syncUrlForTab('leaderboard', clean, 'push');
     handleClearReplay();
     setBoardId(clean);
     setActiveTab('leaderboard');
   };
 
-  const shareUrl = useMemo(() => {
-    const url = new URL(window.location.href);
-    url.search = '';
-    url.hash = '';
-    url.searchParams.set('board', boardId);
-    return url.toString();
-  }, [boardId]);
+  const boardShareUrl = useMemo(
+    () =>
+      buildTabUrl(window.location.href, 'leaderboard', {
+        boardId,
+        defaultBoardId: DEFAULT_BOARD_ID,
+      }),
+    [boardId]
+  );
+
+  const shareUrl = useMemo(
+    () =>
+      buildTabUrl(window.location.href, activeTab, {
+        boardId,
+        defaultBoardId: DEFAULT_BOARD_ID,
+      }),
+    [activeTab, boardId]
+  );
+
+  const carryForwardShareUrl = useMemo(
+    () =>
+      buildTabUrl(window.location.href, 'sheet', {
+        boardId,
+        defaultBoardId: DEFAULT_BOARD_ID,
+      }),
+    [boardId]
+  );
 
   const handleCopyShareLink = async () => {
     try {
@@ -1036,9 +1095,10 @@ function MainApp() {
 
   useEffect(() => {
     if (activeTab === 'insights' && !canViewInsights) {
+      syncUrlForTab('leaderboard', boardId, 'replace');
       setActiveTab('leaderboard');
     }
-  }, [activeTab, canViewInsights]);
+  }, [activeTab, boardId, canViewInsights]);
 
   const pendingResetCount = useMemo(
     () => (canManageTeam ? passwordResetRequests.filter((r) => r.status === 'pending').length : 0),
@@ -1246,7 +1306,7 @@ function MainApp() {
                   </option>
                 </select>
               }
-              shareUrl={shareUrl}
+              shareUrl={boardShareUrl}
               members={members}
               entries={entries}
               loading={boardInitializing}
@@ -1309,6 +1369,7 @@ function MainApp() {
               seedError={cfSeedError}
               soundEnabled={soundEnabled}
               onToggleSound={handleToggleSound}
+              sheetUrl={carryForwardShareUrl}
               onRetrySeed={() => {
                 cfSeedTriggeredRef.current.add(boardId);
                 runDec2026Seed();
@@ -1428,7 +1489,7 @@ function MainApp() {
               cfSettings={cfSettings}
               currentAccountId={session?.accountId || null}
               isAdmin={isAdmin}
-              onNavigate={(tab) => setActiveTab(tab)}
+              onNavigate={(tab) => handleNavigateTab(tab)}
               onRequireLogin={(reason) => requireLogin(reason)}
             />
           </div>
@@ -1451,7 +1512,7 @@ function MainApp() {
               cfLoaded={cfLoaded}
               workspaceProfiles={workspaceProfiles}
               currentAccountId={session?.accountId || null}
-              onOpenSheet={() => setActiveTab('sheet')}
+              onOpenSheet={() => handleNavigateTab('sheet')}
             />
           </div>
         )}
@@ -1582,7 +1643,7 @@ function MainApp() {
                 isCurrentUserOnBoard={isCurrentUserOnBoard}
                 isAdmin={canManageTeam}
                 isPrimaryAdmin={isPrimary}
-                shareUrl={shareUrl}
+                shareUrl={boardShareUrl}
                 passwordResetRequests={passwordResetRequests}
                 onApproveResetRequest={async (req) => {
                   if (!session || !canManageTeam) return;

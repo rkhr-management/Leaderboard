@@ -1,115 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEMO_ROLE_OPTIONS,
-  NAV_GROUPS,
-  NAV_ITEMS,
-  getMobileNavItems,
-  getNavGroups,
-  getRoleLabel,
-  getTabMeta,
+  buildTabUrl,
+  getTabSlug,
+  parseTabFromUrl,
+  TAB_URL_SLUGS,
   type AppTabId,
-  type DemoRole,
 } from '../src/utils/navConfig';
 
-const ALL_TAB_IDS: AppTabId[] = [
-  'leaderboard',
-  'sheet',
-  'badges',
-  'guide',
-  'insights',
-  'activity',
-  'manage',
-];
+test('getTabSlug maps leaderboard to empty string and all other tabs to stable slugs', () => {
+  const expected: Record<AppTabId, string> = {
+    leaderboard: '',
+    activity: 'activity',
+    badges: 'badges',
+    sheet: 'carry-forward',
+    insights: 'insights',
+    guide: 'guide',
+    manage: 'manage',
+  };
 
-test('NAV_ITEMS covers all 7 PointLedger tabs uniquely with complete metadata', () => {
-  assert.equal(NAV_ITEMS.length, 7);
-  const ids = NAV_ITEMS.map((item) => item.id);
-  assert.equal(new Set(ids).size, 7);
-  for (const expectedId of ALL_TAB_IDS) {
-    assert.ok(ids.includes(expectedId), `Missing tab: ${expectedId}`);
-  }
-  for (const item of NAV_ITEMS) {
-    assert.ok(item.label.trim().length > 0, `Empty label for ${item.id}`);
-    assert.ok(item.title.trim().length > 0, `Empty title for ${item.id}`);
-    assert.ok(item.subtitle.trim().length > 0, `Empty subtitle for ${item.id}`);
-    assert.ok(item.icon.trim().length > 0, `Empty icon key for ${item.id}`);
+  assert.deepEqual(TAB_URL_SLUGS, expected);
+  for (const [tabId, slug] of Object.entries(expected) as Array<[AppTabId, string]>) {
+    assert.equal(getTabSlug(tabId), slug);
   }
 });
 
-test('getNavGroups returns Core, Operations, and System groups with admin gating on Insights', () => {
-  assert.equal(NAV_GROUPS.length, 3);
+test('parseTabFromUrl handles ?tab slugs, aliases, hash fallbacks, and invalid values', () => {
+  assert.equal(parseTabFromUrl('?tab=carry-forward'), 'sheet');
+  assert.equal(parseTabFromUrl('?tab=sheet'), 'sheet');
+  assert.equal(parseTabFromUrl('?tab=carryforward'), 'sheet');
+  assert.equal(parseTabFromUrl('?tab=cf'), 'sheet');
+  assert.equal(parseTabFromUrl('?tab=activity'), 'activity');
+  assert.equal(parseTabFromUrl('?tab=badges'), 'badges');
+  assert.equal(parseTabFromUrl('?tab=insights'), 'insights');
+  assert.equal(parseTabFromUrl('?tab=guide'), 'guide');
+  assert.equal(parseTabFromUrl('?tab=how-to-use'), 'guide');
+  assert.equal(parseTabFromUrl('?tab=manage'), 'manage');
+  assert.equal(parseTabFromUrl('?tab=rules-and-team'), 'manage');
+  assert.equal(parseTabFromUrl('?tab=leaderboard'), 'leaderboard');
+  assert.equal(parseTabFromUrl('?board=sales&tab=CARRY-FORWARD'), 'sheet');
 
-  const adminGroups = getNavGroups(true);
-  assert.deepEqual(
-    adminGroups.map((g) => g.label),
-    ['Core', 'Operations', 'System']
-  );
-  assert.deepEqual(
-    adminGroups.map((g) => g.items.map((i) => i.id)),
-    [
-      ['leaderboard', 'activity', 'badges'],
-      ['sheet', 'insights'],
-      ['guide', 'manage'],
-    ]
-  );
+  // Hash fallbacks for shared links
+  assert.equal(parseTabFromUrl('', '#carry-forward'), 'sheet');
+  assert.equal(parseTabFromUrl('', '#/badges'), 'badges');
+  assert.equal(parseTabFromUrl('', '#insights'), 'insights');
 
-  const memberGroups = getNavGroups(false);
-  assert.deepEqual(
-    memberGroups.map((g) => g.items.map((i) => i.id)),
-    [
-      ['leaderboard', 'activity', 'badges'],
-      ['sheet'],
-      ['guide', 'manage'],
-    ]
-  );
+  // Query param wins over hash
+  assert.equal(parseTabFromUrl('?tab=activity', '#carry-forward'), 'activity');
+
+  // Missing or invalid values return null
+  assert.equal(parseTabFromUrl(''), null);
+  assert.equal(parseTabFromUrl('?board=team-main'), null);
+  assert.equal(parseTabFromUrl('?tab=unknown-tab'), null);
+  assert.equal(parseTabFromUrl('', '#not-a-tab'), null);
 });
 
-test('getMobileNavItems splits primary and overflow tabs with no overlap or omission', () => {
-  for (const isAdmin of [true, false]) {
-    const { primary, more } = getMobileNavItems(isAdmin);
-    assert.equal(primary.length, 4, `Expected 4 primary tabs for isAdmin=${isAdmin}`);
+test('buildTabUrl builds clean GitHub Pages URLs and preserves non-default boards', () => {
+  const ghBase = 'https://rkhr-management.github.io/Leaderboard/';
 
-    const primaryIds = primary.map((i) => i.id);
-    const moreIds = more.map((i) => i.id);
-    const combined = [...primaryIds, ...moreIds];
-
-    assert.equal(new Set(combined).size, combined.length, 'Primary and more tabs must not overlap');
-    assert.ok(primaryIds.includes('leaderboard'), 'Leaderboard must be primary on mobile');
-    assert.ok(primaryIds.includes('sheet'), 'Carry Forward must be primary on mobile');
-
-    if (isAdmin) {
-      assert.equal(combined.length, 7);
-      assert.ok(combined.includes('insights'));
-    } else {
-      assert.equal(combined.length, 6);
-      assert.ok(!combined.includes('insights'));
-    }
-  }
-});
-
-test('getTabMeta returns metadata for every tab and preserves badge keys', () => {
-  for (const id of ALL_TAB_IDS) {
-    const meta = getTabMeta(id);
-    assert.equal(meta.id, id);
-    assert.ok(meta.title.length > 0);
-    assert.ok(meta.subtitle.length > 0);
-  }
-  assert.equal(getTabMeta('insights').adminOnly, true);
-  assert.equal(getTabMeta('sheet').badgeKey, 'alerts');
-  assert.equal(getTabMeta('manage').badgeKey, 'resets');
-});
-
-test('DEMO_ROLE_OPTIONS and getRoleLabel support admin, recruiter, and viewer', () => {
-  const roles: DemoRole[] = ['admin', 'recruiter', 'viewer'];
-  assert.deepEqual(
-    DEMO_ROLE_OPTIONS.map((r) => r.role),
-    roles
+  assert.equal(
+    buildTabUrl(ghBase, 'leaderboard', { boardId: 'team-main', defaultBoardId: 'team-main' }),
+    'https://rkhr-management.github.io/Leaderboard/'
   );
-  assert.equal(getRoleLabel('admin'), 'Admin');
-  assert.equal(getRoleLabel('recruiter'), 'Recruiter');
-  assert.equal(getRoleLabel('viewer'), 'Viewer');
-  for (const option of DEMO_ROLE_OPTIONS) {
-    assert.ok(option.description.trim().length > 0);
-  }
+  assert.equal(
+    buildTabUrl(ghBase, 'sheet', { boardId: 'team-main', defaultBoardId: 'team-main' }),
+    'https://rkhr-management.github.io/Leaderboard/?tab=carry-forward'
+  );
+  assert.equal(
+    buildTabUrl(
+      'https://rkhr-management.github.io/Leaderboard/?board=team-main&tab=activity#old',
+      'sheet',
+      { boardId: 'team-main', defaultBoardId: 'team-main' }
+    ),
+    'https://rkhr-management.github.io/Leaderboard/?tab=carry-forward'
+  );
+  assert.equal(
+    buildTabUrl(ghBase, 'sheet', { boardId: 'sales-q1', defaultBoardId: 'team-main' }),
+    'https://rkhr-management.github.io/Leaderboard/?board=sales-q1&tab=carry-forward'
+  );
+  assert.equal(
+    buildTabUrl(
+      'https://rkhr-management.github.io/Leaderboard/?board=sales-q1&tab=insights',
+      'leaderboard',
+      { boardId: 'sales-q1', defaultBoardId: 'team-main' }
+    ),
+    'https://rkhr-management.github.io/Leaderboard/?board=sales-q1'
+  );
 });
