@@ -14,7 +14,6 @@ import {
   deleteScoreEntry,
   logScoreEntry,
   subscribeToBoard,
-  subscribeToCarryForwardAlerts,
   subscribeToEntries,
   subscribeToMembers,
   subscribeToMetrics,
@@ -191,17 +190,4 @@ test('boardService routes subscriptions and CRUD to demoStore in demo mode', asy
   });
   assert.equal(profileCount, 8);
   unsubProfiles();
-
-  let alertCount = 0;
-  const unsubAlerts = subscribeToCarryForwardAlerts(
-    'team-main',
-    (alerts) => {
-      alertCount = alerts.length;
-    },
-    (err) => {
-      throw err;
-    }
-  );
-  assert.ok(alertCount >= 2);
-  unsubAlerts();
 });

@@ -55,7 +55,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
-  const [department, setDepartment] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetNote, setResetNote] = useState('');
@@ -92,7 +91,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setLookup(info);
       setEmail(info.email);
       setName(info.name);
-      setDepartment(info.department);
 
       const adminStatus = info.isAdminEmail ? await getAdminPasswordStatus() : null;
       setStep(
@@ -161,7 +159,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       await onLogin({
         name: name.trim() || lookup.name,
         email: lookup.email,
-        department: department.trim(),
+        department: lookup.department || '',
         password,
         mode,
       });
@@ -327,6 +325,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 placeholder="e.g. priya@rkhrm.com"
                 className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
               />
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                Only <span className="font-mono">@rkhrm.com</span> and{' '}
+                <span className="font-mono">@rkhrm.in</span> emails can create new accounts.
+              </p>
               {typoSuggestion && (
                 <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
                   <span className="inline-flex items-start gap-1.5 leading-snug">
@@ -400,20 +402,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Priya Sharma"
-                    className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="login-dept" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Desk or Role <span className="text-slate-400 font-normal">(optional)</span>
-                  </label>
-                  <input
-                    id="login-dept"
-                    type="text"
-                    maxLength={VALIDATION_LIMITS.MAX_DEPARTMENT_LEN}
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="e.g. Executive Search, GCC Hiring"
                     className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
                   />
                 </div>

@@ -347,11 +347,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
     const queryLower = searchQuery.trim().toLowerCase();
     const visible = queryLower
-      ? sortedForRank.filter(
-          (r) =>
-            r.member.name.toLowerCase().includes(queryLower) ||
-            r.member.role.toLowerCase().includes(queryLower)
-        )
+      ? sortedForRank.filter((r) => r.member.name.toLowerCase().includes(queryLower))
       : sortedForRank;
 
     if (sortMode === 'entries_desc') {
@@ -502,10 +498,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     const trimmedQuery = searchQuery.trim().toLowerCase();
     if (trimmedQuery) {
       const targetMember = members.find((m) => m.id === activeReplay.memberId);
-      const matches =
-        targetMember &&
-        (targetMember.name.toLowerCase().includes(trimmedQuery) ||
-          targetMember.role.toLowerCase().includes(trimmedQuery));
+      const matches = targetMember && targetMember.name.toLowerCase().includes(trimmedQuery);
       if (!matches) {
         setSearchQuery('');
       }
@@ -1416,12 +1409,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         >
                           {item.member.name}
                         </p>
-
-                        {item.member.role && (
-                          <p className="hidden sm:block text-[11px] text-slate-500 truncate max-w-full mt-0.5">
-                            {item.member.role}
-                          </p>
-                        )}
                       </div>
                     </div>
 
@@ -2133,9 +2120,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                     : `${formatSignedPts(activeReplay.deltaPoints)} pts`}
                               </span>
                             )}
-                          </p>
-                          <p className="text-xs text-slate-500 truncate">
-                            {row.member.role || 'Teammate'}
                           </p>
                           {badgesByMember[row.member.id]?.length > 0 && (
                             <div className="mt-1">
@@ -3054,7 +3038,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   </h3>
                   <p className="text-xs text-slate-500 truncate">
                     Rank #{inspectedMember.rank} · {formatShortMonthLabel(selectedMonth)}
-                    {inspectedMember.member.role ? ` · ${inspectedMember.member.role}` : ''}
                   </p>
                 </div>
               </div>

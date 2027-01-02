@@ -6,6 +6,7 @@ import {
   getAccountForgotPasswordMode,
   getEmailTypoSuggestion,
   hashPasswordWithSalt,
+  isAllowedCompanyEmail,
   shouldPromptAddPassword,
   validateAccountPasswordChange,
   validatePasswordInput,
@@ -25,6 +26,23 @@ test('getEmailTypoSuggestion catches rkhrm.com typos and ignores valid domains',
   assert.equal(getEmailTypoSuggestion('priya@rkhrm.com'), null);
   assert.equal(getEmailTypoSuggestion('priya@gmail.com'), null);
   assert.equal(getEmailTypoSuggestion('priya@rkhrm.in'), null);
+});
+
+test('isAllowedCompanyEmail permits only @rkhrm.com and @rkhrm.in addresses', () => {
+  assert.equal(isAllowedCompanyEmail('priya@rkhrm.com'), true);
+  assert.equal(isAllowedCompanyEmail('admin@rkhrm.in'), true);
+  assert.equal(isAllowedCompanyEmail('  Teammate@RKHRM.COM  '), true);
+  assert.equal(isAllowedCompanyEmail('Teammate@Rkhrm.In'), true);
+
+  assert.equal(isAllowedCompanyEmail('user@gmail.com'), false);
+  assert.equal(isAllowedCompanyEmail('user@yahoo.com'), false);
+  assert.equal(isAllowedCompanyEmail('user@evilrkhrm.com'), false);
+  assert.equal(isAllowedCompanyEmail('user@rkhrm.com.evil.com'), false);
+  assert.equal(isAllowedCompanyEmail('user@rkhrm.co'), false);
+  assert.equal(isAllowedCompanyEmail('user@sub.rkhrm.com'), false);
+  assert.equal(isAllowedCompanyEmail(''), false);
+  assert.equal(isAllowedCompanyEmail('@rkhrm.com'), false);
+  assert.equal(isAllowedCompanyEmail('rkhrm.com'), false);
 });
 
 test('hashPasswordWithSalt and verifyPasswordHash verify salted PBKDF2 hashes safely', async () => {

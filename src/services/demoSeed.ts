@@ -6,11 +6,6 @@ import {
   ALL_STARTER_METRICS,
   type BoardMember,
   type BoardMetric,
-  type CarryForwardAlert,
-  type CarryForwardEntry,
-  type CarryForwardHoliday,
-  type CarryForwardMember,
-  type CarryForwardSettings,
   DEFAULT_BOARD_ID,
   MEMBER_COLOR_PALETTE,
   type PasswordResetRequest,
@@ -19,7 +14,6 @@ import {
   VALIDATION_LIMITS,
   type WorkspaceProfile,
 } from '../types';
-import { normalizeNameKey, toLocalDateKey } from '../utils/carryForward';
 
 export interface DemoTimestampLike {
   seconds: number;
@@ -56,11 +50,6 @@ export interface DemoDataset {
   accounts: Record<string, AccountRecord>;
   workspaceProfiles: Record<string, WorkspaceProfile>;
   passwordResetRequests: Record<string, PasswordResetRequest>;
-  carryForwardSettings: Record<string, CarryForwardSettings>;
-  carryForwardMembers: Record<string, Record<string, CarryForwardMember>>;
-  carryForwardEntries: Record<string, Record<string, CarryForwardEntry>>;
-  carryForwardHolidays: Record<string, Record<string, CarryForwardHoliday>>;
-  carryForwardAlerts: Record<string, Record<string, CarryForwardAlert>>;
 }
 
 export const DEMO_ADMIN_EMAIL = ADMIN_EMAIL;
@@ -248,10 +237,6 @@ function isSecondOrFourthSaturday(date: Date): boolean {
   if (date.getDay() !== 6) return false;
   const day = date.getDate();
   return (day >= 8 && day <= 14) || (day >= 22 && day <= 28);
-}
-
-function isWorkingDay(date: Date): boolean {
-  return !isSunday(date) && !isSecondOrFourthSaturday(date);
 }
 
 function pad2(n: number): string {
@@ -531,199 +516,6 @@ export function generateDemoDataset(seed: number = DEFAULT_DEMO_SEED): DemoDatas
     },
   };
 
-  // Carry-Forward data for the current month
-  const trackingStartDate = `${currentYear}-${pad2(currentMonth + 1)}-01`;
-  const cfSettingsTs = createDemoTimestamp(new Date(currentYear, currentMonth, 1, 9, 0, 0).getTime());
-
-  const carryForwardSettings: Record<string, CarryForwardSettings> = {
-    [DEFAULT_BOARD_ID]: {
-      boardId: DEFAULT_BOARD_ID,
-      fullDayTarget: VALIDATION_LIMITS.DEFAULT_CF_FULL_DAY_TARGET,
-      halfDayTarget: VALIDATION_LIMITS.DEFAULT_CF_HALF_DAY_TARGET,
-      leaveTarget: VALIDATION_LIMITS.DEFAULT_CF_LEAVE_TARGET,
-      trackingStartDate,
-      seededDec2026: true,
-      leaveCheckInEnabled: true,
-      updatedByAccountId: DEMO_ADMIN_ACCOUNT_ID,
-      isShared: true,
-      createdAt: cfSettingsTs,
-      updatedAt: createDemoTimestamp(nowMs),
-    },
-    'team-exec': {
-      boardId: 'team-exec',
-      fullDayTarget: 4,
-      halfDayTarget: 2,
-      leaveTarget: 0,
-      trackingStartDate,
-      seededDec2026: true,
-      leaveCheckInEnabled: true,
-      updatedByAccountId: DEMO_ADMIN_ACCOUNT_ID,
-      isShared: true,
-      createdAt: cfSettingsTs,
-      updatedAt: createDemoTimestamp(nowMs),
-    },
-  };
-
-  const carryForwardMembers: Record<string, Record<string, CarryForwardMember>> = {
-    [DEFAULT_BOARD_ID]: {},
-    'team-exec': {},
-  };
-  const carryForwardEntries: Record<string, Record<string, CarryForwardEntry>> = {
-    [DEFAULT_BOARD_ID]: {},
-    'team-exec': {},
-  };
-  const carryForwardHolidays: Record<string, Record<string, CarryForwardHoliday>> = {
-    [DEFAULT_BOARD_ID]: {},
-    'team-exec': {},
-  };
-  const carryForwardAlerts: Record<string, Record<string, CarryForwardAlert>> = {
-    [DEFAULT_BOARD_ID]: {},
-    'team-exec': {},
-  };
-
-  const nonAdminRecruiters = SEED_RECRUITERS.filter((r) => !r.isAdmin);
-  nonAdminRecruiters.forEach((r, idx) => {
-    const colId = `cf-${r.accountId}`;
-    const firstName = r.name.split(' ')[0];
-    const tempRanges =
-      idx === 2
-        ? [
-            {
-              startDate: `${currentYear}-${pad2(currentMonth + 1)}-10`,
-              endDate: `${currentYear}-${pad2(currentMonth + 1)}-12`,
-              note: 'University campus drive travel',
-            },
-          ]
-        : [];
-    carryForwardMembers[DEFAULT_BOARD_ID][colId] = {
-      columnId: colId,
-      boardId: DEFAULT_BOARD_ID,
-      displayName: firstName,
-      matchKey: normalizeNameKey(r.name),
-      linkedAccountId: r.accountId,
-      sortOrder: idx + 1,
-      trackingStartDate,
-      scheduleMode: r.scheduleMode,
-      customDailyTarget: -1,
-      tempHalfDayRanges: tempRanges,
-      updatedByAccountId: DEMO_ADMIN_ACCOUNT_ID,
-      isShared: true,
-      createdAt: cfSettingsTs,
-      updatedAt: createDemoTimestamp(nowMs),
-    };
-
-    if (r.onExecBoard) {
-      carryForwardMembers['team-exec'][colId] = {
-        ...carryForwardMembers[DEFAULT_BOARD_ID][colId],
-        boardId: 'team-exec',
-      };
-    }
-  });
-
-  // Sample holidays in current month
-  const sampleHolidayDay = currentMonth === 11 ? 25 : 15;
-  const holidayDateKey = `${currentYear}-${pad2(currentMonth + 1)}-${pad2(sampleHolidayDay)}`;
-  const holidayLabel = currentMonth === 11 ? 'Christmas Day' : 'Company Offsite';
-  carryForwardHolidays[DEFAULT_BOARD_ID][holidayDateKey] = {
-    dateKey: holidayDateKey,
-    boardId: DEFAULT_BOARD_ID,
-    label: holidayLabel,
-    updatedByAccountId: DEMO_ADMIN_ACCOUNT_ID,
-    isShared: true,
-    createdAt: cfSettingsTs,
-    updatedAt: cfSettingsTs,
-  };
-
-  // Populate carry-forward entries for working days from day 1 up to today
-  const daysToPopulate = Math.max(1, currentDay);
-  for (let day = 1; day <= daysToPopulate; day++) {
-    const dt = new Date(currentYear, currentMonth, day, 18, 0, 0);
-    if (!isWorkingDay(dt)) continue;
-    const dateKey = toLocalDateKey(dt);
-    if (dateKey === holidayDateKey) continue;
-
-    nonAdminRecruiters.forEach((r, idx) => {
-      const colId = `cf-${r.accountId}`;
-      const entryId = `${dateKey}__${colId}`;
-      const isLeave = rand() < 0.08 && day < currentDay;
-      const baseTarget = r.scheduleMode === 'half' ? 3 : 6;
-      const doneCount = isLeave
-        ? 0
-        : Math.max(0, Math.min(14, Math.round(baseTarget + (rand() * 4 - 1.5))));
-      const entryTs = createDemoTimestamp(Math.min(dt.getTime(), nowMs - idx * 60_000));
-      carryForwardEntries[DEFAULT_BOARD_ID][entryId] = {
-        entryId,
-        boardId: DEFAULT_BOARD_ID,
-        dateKey,
-        columnId: colId,
-        status: isLeave ? 'leave' : 'logged',
-        dayMode: 'auto',
-        doneCount,
-        targetOverride: -1,
-        highlighted: !isLeave && doneCount >= baseTarget + 3,
-        source: day === currentDay ? 'manual' : 'seed',
-        note: isLeave ? 'Planned leave' : '',
-        updatedByAccountId: isLeave ? DEMO_ADMIN_ACCOUNT_ID : r.accountId,
-        isShared: true,
-        createdAt: entryTs,
-        updatedAt: entryTs,
-      };
-    });
-  }
-
-  // 3 sample carry-forward alerts (2 unread, 1 read)
-  const alertDate1 = toLocalDateKey(new Date(currentYear, currentMonth, Math.max(1, currentDay - 1)));
-  const alertDate2 = toLocalDateKey(new Date(currentYear, currentMonth, Math.max(1, currentDay - 2)));
-  const alertDate3 = toLocalDateKey(new Date(currentYear, currentMonth, Math.max(1, currentDay - 4)));
-
-  carryForwardAlerts[DEFAULT_BOARD_ID] = {
-    'alert-demo-01': {
-      alertId: 'alert-demo-01',
-      boardId: DEFAULT_BOARD_ID,
-      columnId: `cf-${SEED_RECRUITERS[1].accountId}`,
-      memberName: SEED_RECRUITERS[1].name,
-      dateKey: alertDate1,
-      reportedStatus: 'full',
-      doneCount: 7,
-      note: 'Cleared backlog with 7 quality profiles submitted.',
-      status: 'unread',
-      createdByAccountId: SEED_RECRUITERS[1].accountId,
-      isShared: true,
-      createdAt: createDemoTimestamp(nowMs - 4 * 3600_000),
-      updatedAt: createDemoTimestamp(nowMs - 4 * 3600_000),
-    },
-    'alert-demo-02': {
-      alertId: 'alert-demo-02',
-      boardId: DEFAULT_BOARD_ID,
-      columnId: `cf-${SEED_RECRUITERS[4].accountId}`,
-      memberName: SEED_RECRUITERS[4].name,
-      dateKey: alertDate2,
-      reportedStatus: 'leave',
-      doneCount: 0,
-      note: 'Medical appointment — back online next morning.',
-      status: 'unread',
-      createdByAccountId: SEED_RECRUITERS[4].accountId,
-      isShared: true,
-      createdAt: createDemoTimestamp(nowMs - 26 * 3600_000),
-      updatedAt: createDemoTimestamp(nowMs - 26 * 3600_000),
-    },
-    'alert-demo-03': {
-      alertId: 'alert-demo-03',
-      boardId: DEFAULT_BOARD_ID,
-      columnId: `cf-${SEED_RECRUITERS[5].accountId}`,
-      memberName: SEED_RECRUITERS[5].name,
-      dateKey: alertDate3,
-      reportedStatus: 'half',
-      doneCount: 4,
-      note: 'Half-day schedule approved.',
-      status: 'read',
-      createdByAccountId: SEED_RECRUITERS[5].accountId,
-      isShared: true,
-      createdAt: createDemoTimestamp(nowMs - 72 * 3600_000),
-      updatedAt: createDemoTimestamp(nowMs - 48 * 3600_000),
-    },
-  };
-
   return {
     boards,
     metrics,
@@ -732,10 +524,5 @@ export function generateDemoDataset(seed: number = DEFAULT_DEMO_SEED): DemoDatas
     accounts,
     workspaceProfiles,
     passwordResetRequests,
-    carryForwardSettings,
-    carryForwardMembers,
-    carryForwardEntries,
-    carryForwardHolidays,
-    carryForwardAlerts,
   };
 }

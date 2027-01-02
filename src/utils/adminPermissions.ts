@@ -2,7 +2,6 @@ import type { AccountSession, BoardMember, WorkspaceProfile } from '../types';
 import { ADMIN_ACCOUNT_ID, ADMIN_EMAIL } from '../types';
 
 export type AdminPermissionKey =
-  | 'carryForward'
   | 'leaderboardScoring'
   | 'insights'
   | 'teamManagement'
@@ -10,7 +9,6 @@ export type AdminPermissionKey =
   | 'deleteEntries';
 
 export interface AdminPermissions {
-  carryForward: boolean;
   leaderboardScoring: boolean;
   insights: boolean;
   teamManagement: boolean;
@@ -26,7 +24,6 @@ export interface AdminPermissionOption {
 }
 
 export const ADMIN_PERMISSION_KEYS: readonly AdminPermissionKey[] = [
-  'carryForward',
   'leaderboardScoring',
   'insights',
   'teamManagement',
@@ -35,12 +32,6 @@ export const ADMIN_PERMISSION_KEYS: readonly AdminPermissionKey[] = [
 ] as const;
 
 export const ADMIN_PERMISSION_OPTIONS: readonly AdminPermissionOption[] = [
-  {
-    key: 'carryForward',
-    label: 'Carry Forward',
-    shortLabel: 'Carry Forward',
-    description: 'Edit all teammates’ CV counts, targets, schedules, holidays, Fill Date, alerts & check-in setting.',
-  },
   {
     key: 'leaderboardScoring',
     label: 'Leaderboard Scoring',
@@ -74,7 +65,6 @@ export const ADMIN_PERMISSION_OPTIONS: readonly AdminPermissionOption[] = [
 ] as const;
 
 export const DEFAULT_ADMIN_PERMISSIONS: AdminPermissions = {
-  carryForward: true,
   leaderboardScoring: true,
   insights: false,
   teamManagement: false,
@@ -83,7 +73,6 @@ export const DEFAULT_ADMIN_PERMISSIONS: AdminPermissions = {
 };
 
 export const FULL_ADMIN_PERMISSIONS: AdminPermissions = {
-  carryForward: true,
   leaderboardScoring: true,
   insights: true,
   teamManagement: true,
@@ -92,7 +81,6 @@ export const FULL_ADMIN_PERMISSIONS: AdminPermissions = {
 };
 
 export const EMPTY_ADMIN_PERMISSIONS: AdminPermissions = {
-  carryForward: false,
   leaderboardScoring: false,
   insights: false,
   teamManagement: false,
@@ -112,8 +100,6 @@ export function normalizeAdminPermissions(
     return { ...fallback };
   }
   return {
-    carryForward:
-      typeof raw.carryForward === 'boolean' ? raw.carryForward : false,
     leaderboardScoring:
       typeof raw.leaderboardScoring === 'boolean' ? raw.leaderboardScoring : false,
     insights:
@@ -227,7 +213,7 @@ export function summarizeAdminPermissions(
   const count = countGrantedPermissions(perms);
   if (count === 0) return 'No admin access';
   if (count === ADMIN_PERMISSION_KEYS.length) {
-    return options?.isLegacy ? 'Full access · Legacy' : 'Full access (6/6)';
+    return options?.isLegacy ? 'Full access · Legacy' : `Full access (${ADMIN_PERMISSION_KEYS.length}/${ADMIN_PERMISSION_KEYS.length})`;
   }
   const labels = ADMIN_PERMISSION_OPTIONS.filter((opt) => perms[opt.key]).map(
     (opt) => opt.shortLabel

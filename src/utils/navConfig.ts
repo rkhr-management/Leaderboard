@@ -1,6 +1,5 @@
 export type AppTabId =
   | 'leaderboard'
-  | 'sheet'
   | 'badges'
   | 'guide'
   | 'insights'
@@ -81,16 +80,6 @@ export const NAV_ITEMS: NavItemConfig[] = [
     group: 'core',
   },
   {
-    id: 'sheet',
-    label: 'Carry Forward',
-    shortLabel: 'Sheet',
-    title: 'Carry Forward Sheet',
-    subtitle: 'Monthly pacing, targets, holidays & alerts',
-    icon: 'table',
-    group: 'operations',
-    badgeKey: 'alerts',
-  },
-  {
     id: 'insights',
     label: 'Insights',
     shortLabel: 'Insights',
@@ -130,7 +119,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
   {
     id: 'operations',
     label: 'Operations',
-    itemIds: ['sheet', 'insights'],
+    itemIds: ['insights'],
   },
   {
     id: 'system',
@@ -144,8 +133,8 @@ const NAV_ITEM_MAP = new Map<AppTabId, NavItemConfig>(
 );
 
 const MOBILE_PRIMARY_IDS: Record<'admin' | 'member', AppTabId[]> = {
-  admin: ['leaderboard', 'sheet', 'insights', 'manage'],
-  member: ['leaderboard', 'sheet', 'badges', 'manage'],
+  admin: ['leaderboard', 'activity', 'insights', 'manage'],
+  member: ['leaderboard', 'activity', 'badges', 'manage'],
 };
 
 export const DEMO_ROLE_OPTIONS: DemoRoleOption[] = [
@@ -157,7 +146,7 @@ export const DEMO_ROLE_OPTIONS: DemoRoleOption[] = [
   {
     role: 'recruiter',
     label: 'Recruiter',
-    description: 'Log scores, view badges & carry forward',
+    description: 'Log scores & view badges',
   },
   {
     role: 'viewer',
@@ -203,7 +192,6 @@ export const TAB_URL_SLUGS: Record<AppTabId, string> = {
   leaderboard: '',
   activity: 'activity',
   badges: 'badges',
-  sheet: 'carry-forward',
   insights: 'insights',
   guide: 'guide',
   manage: 'manage',
@@ -216,10 +204,6 @@ const TAB_URL_ALIASES: Record<string, AppTabId> = {
   feed: 'activity',
   badges: 'badges',
   trophies: 'badges',
-  'carry-forward': 'sheet',
-  carryforward: 'sheet',
-  sheet: 'sheet',
-  cf: 'sheet',
   insights: 'insights',
   analytics: 'insights',
   guide: 'guide',

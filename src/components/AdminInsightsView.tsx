@@ -27,15 +27,8 @@ import {
 import {
   BoardMember,
   BoardMetric,
-  CarryForwardAlert,
-  CarryForwardEntry,
-  CarryForwardHoliday,
-  CarryForwardMember,
-  CarryForwardSettings,
   ScoreEntry,
-  WorkspaceProfile,
 } from '../types';
-import { CarryForwardInsightsSection } from './CarryForwardInsightsSection';
 import { AnimatedNumber } from './AnimatedNumber';
 import { EA_DURATION, EA_EASE, EA_SPRING } from '../utils/motion';
 import {
@@ -65,15 +58,6 @@ interface AdminInsightsViewProps {
   selectedMonth: string;
   onChangeMonth: (nextMonth: string) => void;
   loading: boolean;
-  cfSettings: CarryForwardSettings | null;
-  cfMembers: CarryForwardMember[];
-  cfEntries: CarryForwardEntry[];
-  cfAlerts: CarryForwardAlert[];
-  cfHolidays: CarryForwardHoliday[];
-  cfLoaded: boolean;
-  workspaceProfiles: WorkspaceProfile[];
-  currentAccountId: string | null;
-  onOpenSheet: () => void;
 }
 
 type TrendMode = 'daily' | 'monthly';
@@ -295,15 +279,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
   selectedMonth,
   onChangeMonth,
   loading,
-  cfSettings,
-  cfMembers,
-  cfEntries,
-  cfAlerts,
-  cfHolidays,
-  cfLoaded,
-  workspaceProfiles,
-  currentAccountId,
-  onOpenSheet,
 }) => {
   const [trendMode, setTrendMode] = useState<TrendMode>('daily');
   const [compareSort, setCompareSort] = useState<CompareSort>('net_desc');
@@ -1648,8 +1623,8 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                         {row.member.name}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
-                        {row.member.role || 'Teammate'} · {row.activeDays} active{' '}
-                        {row.activeDays === 1 ? 'day' : 'days'} · Top: {row.topSource}
+                        {row.activeDays} active {row.activeDays === 1 ? 'day' : 'days'} · Top:{' '}
+                        {row.topSource}
                       </p>
                     </div>
                     <span
@@ -1726,9 +1701,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
                     <tr key={row.member.id} className="group hover:bg-[#f9fafc] transition-colors">
                       <td className="sticky left-0 z-10 bg-white group-hover:bg-[#f9fafc] py-2.5 pl-5 pr-3 transition-colors">
                         <p className="font-semibold text-slate-900">{row.member.name}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {row.member.role || 'Teammate'}
-                        </p>
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
@@ -1782,20 +1754,6 @@ export const AdminInsightsView: React.FC<AdminInsightsViewProps> = ({
           </>
         )}
       </section>
-
-      <CarryForwardInsightsSection
-        selectedMonth={selectedMonth}
-        settings={cfSettings}
-        cfMembers={cfMembers}
-        cfEntries={cfEntries}
-        cfAlerts={cfAlerts}
-        cfHolidays={cfHolidays}
-        cfLoaded={cfLoaded}
-        workspaceProfiles={workspaceProfiles}
-        boardMembers={members}
-        currentAccountId={currentAccountId}
-        onOpenSheet={onOpenSheet}
-      />
     </div>
   );
 };

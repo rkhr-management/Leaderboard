@@ -121,25 +121,8 @@ test('generateDemoDataset creates 180+ valid ScoreEntry records populating Hall 
   assert.equal(hall[0].winners.length, 3);
 });
 
-test('generateDemoDataset creates carry-forward data, workspace profiles, and 1 sample password reset request', () => {
+test('generateDemoDataset creates workspace profiles and 1 sample password reset request', () => {
   const ds = generateDemoDataset(7);
-  const settings = ds.carryForwardSettings['team-main'];
-  assert.ok(settings, 'Expected carryForwardSettings for team-main');
-  assert.equal(settings.fullDayTarget, 6);
-  assert.equal(settings.halfDayTarget, 3);
-  assert.equal(settings.leaveTarget, 0);
-
-  const cfMembers = Object.values(ds.carryForwardMembers['team-main']);
-  assert.ok(cfMembers.length >= 5, 'Expected carry-forward member columns');
-
-  const cfEntries = Object.values(ds.carryForwardEntries['team-main']);
-  assert.ok(cfEntries.length >= 20, 'Expected carry-forward entries for current month');
-
-  const holidays = Object.values(ds.carryForwardHolidays['team-main']);
-  assert.ok(holidays.length >= 1, 'Expected sample holidays');
-
-  const alerts = Object.values(ds.carryForwardAlerts['team-main']);
-  assert.ok(alerts.length >= 2 && alerts.length <= 4, `Expected 2-3 alerts, got ${alerts.length}`);
 
   const profiles = Object.values(ds.workspaceProfiles);
   assert.equal(profiles.length, 8);

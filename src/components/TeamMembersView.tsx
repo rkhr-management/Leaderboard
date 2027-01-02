@@ -97,7 +97,6 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
   onDeleteBoard,
 }) => {
   const [name, setName] = useState('');
-  const [role, setRole] = useState('');
   const [email, setEmail] = useState('');
   const [adding, setAdding] = useState(false);
   const [joiningSelf, setJoiningSelf] = useState(false);
@@ -273,9 +272,8 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
     setErrorMsg(null);
     setAddNoticeMsg(null);
     try {
-      const added = await onAddMember(cleanName, role.trim(), cleanEmail || undefined);
+      const added = await onAddMember(cleanName, '', cleanEmail || undefined);
       setName('');
-      setRole('');
       setEmail('');
       setAddNoticeMsg(
         cleanEmail
@@ -351,7 +349,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           const isLegacy = hasLegacyFullAdminAccess(m.isAdmin === true, rawMap);
           return {
             name: m.name,
-            subtitle: m.role || 'Teammate',
+            subtitle: m.isAdmin === true ? 'Admin access' : 'Board teammate',
             isCurrentlyAdmin: m.isAdmin === true,
             isLegacyFullAccess: isLegacy,
             initialPermissions:
@@ -369,7 +367,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
           const isLegacy = hasLegacyFullAdminAccess(p.isAdmin === true, p.adminPermissions);
           return {
             name: p.name,
-            subtitle: `${p.department || 'Teammate'} · Off leaderboard`,
+            subtitle: 'Off leaderboard',
             isCurrentlyAdmin: p.isAdmin === true,
             isLegacyFullAccess: isLegacy,
             initialPermissions:
@@ -497,7 +495,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                     <span className="text-xs font-medium text-[#0f2942]">· Admin</span>
                   </div>
                   <p className="text-xs text-slate-500 truncate">
-                    {admin.role || 'Teammate'} · {getMemberPermissionSummary(admin)}
+                    {getMemberPermissionSummary(admin)}
                   </p>
                 </div>
                 {isPrimaryAdmin && (
@@ -524,7 +522,7 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                     <span className="text-xs font-medium text-[#0f2942]">· Admin</span>
                   </div>
                   <p className="text-xs text-slate-500 truncate">
-                    {admin.department || 'Teammate'} · Off leaderboard · {getProfilePermissionSummary(admin)}
+                    Off leaderboard · {getProfilePermissionSummary(admin)}
                   </p>
                 </div>
                 {isPrimaryAdmin && onToggleProfileAdmin && (
@@ -628,13 +626,18 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                           <span className="text-xs font-semibold text-[#c81e1e]">· You</span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 truncate">
-                        {member.role || 'Teammate'}
-                        {isDelegatedAdmin ? ` · ${getMemberPermissionSummary(member)}` : ''}
-                        {isPrimaryAdmin && !isRowPrimaryAdmin && !hasSignedInAccount
-                          ? ' · Must sign in before getting Admin'
-                          : ''}
-                      </p>
+                      {(isDelegatedAdmin || (isPrimaryAdmin && !isRowPrimaryAdmin && !hasSignedInAccount)) && (
+                        <p className="text-xs text-slate-500 truncate">
+                          {[
+                            isDelegatedAdmin ? getMemberPermissionSummary(member) : '',
+                            isPrimaryAdmin && !isRowPrimaryAdmin && !hasSignedInAccount
+                              ? 'Must sign in before getting Admin'
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 ml-auto">
@@ -760,11 +763,16 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                             <span className="text-xs font-semibold text-[#c81e1e]">· You</span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 truncate">
-                          {profile.department || 'Teammate'}
-                          {isProfileAdmin ? ` · ${getProfilePermissionSummary(profile)}` : ''}
-                          {profile.hasPassword === false ? ' · No password yet' : ''}
-                        </p>
+                        {(isProfileAdmin || profile.hasPassword === false) && (
+                          <p className="text-xs text-slate-500 truncate">
+                            {[
+                              isProfileAdmin ? getProfilePermissionSummary(profile) : '',
+                              profile.hasPassword === false ? 'No password yet' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 ml-auto">
@@ -1162,21 +1170,6 @@ export const TeamMembersView: React.FC<TeamMembersViewProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Rohan Mehta"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0f2942]/20 focus:border-[#0f2942]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="team-member-role" className="block text-xs font-medium text-slate-700 mb-1">
-                Desk or Role <span className="text-slate-400 font-normal">(optional)</span>
-              </label>
-              <input
-                id="team-member-role"
-                type="text"
-                maxLength={VALIDATION_LIMITS.MAX_ROLE_LEN}
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="e.g. Executive Search, Pharma & GCC Desk"
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0f2942]/20 focus:border-[#0f2942]"
               />
             </div>

@@ -57,17 +57,16 @@ function makeProfile(overrides: Partial<WorkspaceProfile>): WorkspaceProfile {
   };
 }
 
-test('DEFAULT_ADMIN_PERMISSIONS checks only Carry Forward and Leaderboard Scoring', () => {
+test('DEFAULT_ADMIN_PERMISSIONS checks only Leaderboard Scoring', () => {
   assert.deepEqual(DEFAULT_ADMIN_PERMISSIONS, {
-    carryForward: true,
     leaderboardScoring: true,
     insights: false,
     teamManagement: false,
     rulesAndSettings: false,
     deleteEntries: false,
   });
-  assert.equal(countGrantedPermissions(DEFAULT_ADMIN_PERMISSIONS), 2);
-  assert.equal(summarizeAdminPermissions(DEFAULT_ADMIN_PERMISSIONS), 'Carry Forward · Leaderboard');
+  assert.equal(countGrantedPermissions(DEFAULT_ADMIN_PERMISSIONS), 1);
+  assert.equal(summarizeAdminPermissions(DEFAULT_ADMIN_PERMISSIONS), 'Leaderboard');
 });
 
 test('Primary Admin always gets full access regardless of records', () => {
@@ -121,7 +120,6 @@ test('Legacy admins (isAdmin: true without adminPermissions map) keep full acces
 
 test('Explicit adminPermissions map is enforced strictly and overrides legacy fallback', () => {
   const custom = {
-    carryForward: true,
     leaderboardScoring: false,
     insights: true,
     teamManagement: false,
@@ -139,13 +137,13 @@ test('Explicit adminPermissions map is enforced strictly and overrides legacy fa
     [makeProfile({ isAdmin: true, adminPermissions: custom })] // explicit on profile
   );
   assert.deepEqual(perms, custom);
-  assert.equal(summarizeAdminPermissions(perms), 'Carry Forward · Insights');
+  assert.equal(summarizeAdminPermissions(perms), 'Insights');
 });
 
 test('resolveAccountAdminPermissions and normalizeAdminPermissions handle partial or empty maps safely', () => {
-  const normalized = normalizeAdminPermissions({ carryForward: true });
-  assert.equal(normalized.carryForward, true);
-  assert.equal(normalized.insights, false);
+  const normalized = normalizeAdminPermissions({ insights: true });
+  assert.equal(normalized.insights, true);
+  assert.equal(normalized.leaderboardScoring, false);
   assert.equal(normalized.deleteEntries, false);
 
   const nonAdmin = resolveAccountAdminPermissions({
@@ -173,7 +171,6 @@ test('demoStore persists custom adminPermissions across member and profile updat
     assert.ok(target, 'Expected a non-primary teammate in demo dataset');
 
     const custom = {
-      carryForward: true,
       leaderboardScoring: false,
       insights: true,
       teamManagement: true,

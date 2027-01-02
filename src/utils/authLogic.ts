@@ -60,6 +60,20 @@ export function getEmailTypoSuggestion(rawEmail: string): string | null {
   return null;
 }
 
+export const ALLOWED_EMAIL_DOMAINS = ['rkhrm.com', 'rkhrm.in'] as const;
+
+export const ALLOWED_EMAIL_ERROR =
+  'Only @rkhrm.com and @rkhrm.in email addresses can create an account.';
+
+export function isAllowedCompanyEmail(rawEmail: string): boolean {
+  const clean = rawEmail.trim().toLowerCase();
+  if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return false;
+  const atIdx = clean.lastIndexOf('@');
+  if (atIdx <= 0 || atIdx === clean.length - 1) return false;
+  const domain = clean.slice(atIdx + 1);
+  return (ALLOWED_EMAIL_DOMAINS as readonly string[]).includes(domain);
+}
+
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, '0'))

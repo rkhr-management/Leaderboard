@@ -64,7 +64,15 @@
           "format": "date-time"
         }
       },
-      "required": ["accountId", "name", "emailHash", "department", "joinedBoardIds", "createdAt", "updatedAt"]
+      "required": [
+        "accountId",
+        "name",
+        "emailHash",
+        "department",
+        "joinedBoardIds",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "WorkspaceProfile": {
       "title": "WorkspaceProfile",
@@ -96,16 +104,31 @@
         },
         "adminPermissions": {
           "type": "object",
-          "description": "Optional granular capability flags for delegated admins (carryForward, leaderboardScoring, insights, teamManagement, rulesAndSettings, deleteEntries). Missing map means legacy full access.",
+          "description": "Optional granular capability flags for delegated admins (leaderboardScoring, insights, teamManagement, rulesAndSettings, deleteEntries). Missing map means legacy full access.",
           "properties": {
-            "carryForward": { "type": "boolean" },
-            "leaderboardScoring": { "type": "boolean" },
-            "insights": { "type": "boolean" },
-            "teamManagement": { "type": "boolean" },
-            "rulesAndSettings": { "type": "boolean" },
-            "deleteEntries": { "type": "boolean" }
+            "leaderboardScoring": {
+              "type": "boolean"
+            },
+            "insights": {
+              "type": "boolean"
+            },
+            "teamManagement": {
+              "type": "boolean"
+            },
+            "rulesAndSettings": {
+              "type": "boolean"
+            },
+            "deleteEntries": {
+              "type": "boolean"
+            }
           },
-          "required": ["carryForward", "leaderboardScoring", "insights", "teamManagement", "rulesAndSettings", "deleteEntries"]
+          "required": [
+            "leaderboardScoring",
+            "insights",
+            "teamManagement",
+            "rulesAndSettings",
+            "deleteEntries"
+          ]
         },
         "isShared": {
           "type": "boolean"
@@ -119,7 +142,14 @@
           "format": "date-time"
         }
       },
-      "required": ["accountId", "name", "department", "isShared", "createdAt", "updatedAt"]
+      "required": [
+        "accountId",
+        "name",
+        "department",
+        "isShared",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "ScoreBoard": {
       "title": "ScoreBoard",
@@ -149,7 +179,10 @@
         },
         "scoringPolicy": {
           "type": "string",
-          "enum": ["cumulative", "stage_specific"],
+          "enum": [
+            "cumulative",
+            "stage_specific"
+          ],
           "description": "Defines whether multi-stage candidate milestones sum cumulatively or count only the highest achieved stage."
         },
         "dailyTarget": {
@@ -172,7 +205,10 @@
         },
         "status": {
           "type": "string",
-          "enum": ["active", "archived"]
+          "enum": [
+            "active",
+            "archived"
+          ]
         },
         "createdAt": {
           "type": "string",
@@ -183,7 +219,18 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "name", "description", "scoringNotes", "ownerId", "ownerName", "isShared", "status", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "name",
+        "description",
+        "scoringNotes",
+        "ownerId",
+        "ownerName",
+        "isShared",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "BoardMetric": {
       "title": "BoardMetric",
@@ -230,7 +277,17 @@
           "format": "date-time"
         }
       },
-      "required": ["boardId", "name", "defaultPoints", "multiplier", "description", "isShared", "createdByAccountId", "createdAt", "updatedAt"]
+      "required": [
+        "boardId",
+        "name",
+        "defaultPoints",
+        "multiplier",
+        "description",
+        "isShared",
+        "createdByAccountId",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "BoardMember": {
       "title": "BoardMember",
@@ -275,16 +332,31 @@
         },
         "adminPermissions": {
           "type": "object",
-          "description": "Optional granular capability flags for delegated admins (carryForward, leaderboardScoring, insights, teamManagement, rulesAndSettings, deleteEntries). Missing map means legacy full access.",
+          "description": "Optional granular capability flags for delegated admins (leaderboardScoring, insights, teamManagement, rulesAndSettings, deleteEntries). Missing map means legacy full access.",
           "properties": {
-            "carryForward": { "type": "boolean" },
-            "leaderboardScoring": { "type": "boolean" },
-            "insights": { "type": "boolean" },
-            "teamManagement": { "type": "boolean" },
-            "rulesAndSettings": { "type": "boolean" },
-            "deleteEntries": { "type": "boolean" }
+            "leaderboardScoring": {
+              "type": "boolean"
+            },
+            "insights": {
+              "type": "boolean"
+            },
+            "teamManagement": {
+              "type": "boolean"
+            },
+            "rulesAndSettings": {
+              "type": "boolean"
+            },
+            "deleteEntries": {
+              "type": "boolean"
+            }
           },
-          "required": ["carryForward", "leaderboardScoring", "insights", "teamManagement", "rulesAndSettings", "deleteEntries"]
+          "required": [
+            "leaderboardScoring",
+            "insights",
+            "teamManagement",
+            "rulesAndSettings",
+            "deleteEntries"
+          ]
         },
         "isShared": {
           "type": "boolean"
@@ -298,7 +370,17 @@
           "format": "date-time"
         }
       },
-      "required": ["boardId", "name", "role", "avatarColor", "addedByAccountId", "linkedAccountId", "isShared", "createdAt", "updatedAt"]
+      "required": [
+        "boardId",
+        "name",
+        "role",
+        "avatarColor",
+        "addedByAccountId",
+        "linkedAccountId",
+        "isShared",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "ScoreEntry": {
       "title": "ScoreEntry",
@@ -423,7 +505,11 @@
         },
         "status": {
           "type": "string",
-          "enum": ["pending", "approved", "dismissed"]
+          "enum": [
+            "pending",
+            "approved",
+            "dismissed"
+          ]
         },
         "resolvedByAccountId": {
           "type": "string",
@@ -442,377 +528,61 @@
           "format": "date-time"
         }
       },
-      "required": ["requestId", "accountId", "requesterName", "note", "status", "resolvedByAccountId", "isShared", "createdAt", "updatedAt"]
-    },
-    "CarryForwardSettings": {
-      "title": "CarryForwardSettings",
-      "description": "Board-wide target rules and preload flag for the Yearly CV Tracker & Carry Forward sheet.",
-      "type": "object",
-      "properties": {
-        "boardId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "fullDayTarget": {
-          "type": "number",
-          "description": "Default CV target for a full working day (0 to 1000, defaults to 6)."
-        },
-        "halfDayTarget": {
-          "type": "number",
-          "description": "Default CV target for a permanent or temporary half day (0 to 1000, defaults to 3)."
-        },
-        "leaveTarget": {
-          "type": "number",
-          "description": "Default CV target for a Leave (L) day (0 to 1000, defaults to 0)."
-        },
-        "trackingStartDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "seededDec2026": {
-          "type": "boolean"
-        },
-        "leaveCheckInEnabled": {
-          "type": "boolean",
-          "description": "Controls whether the returning-recruiter Welcome Back Leave Check-In popup is shown automatically (defaults to true when unset)."
-        },
-        "carryOverYearEnd": {
-          "type": "boolean",
-          "description": "Legacy compatibility flag present on pre-restore CarryForwardSettings documents."
-        },
-        "updatedByAccountId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "isShared": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["boardId", "fullDayTarget", "leaveTarget", "trackingStartDate", "seededDec2026", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
-    },
-    "CarryForwardMember": {
-      "title": "CarryForwardMember",
-      "description": "A recruiter column on the Carry Forward sheet with schedule mode and temporary half-day date ranges.",
-      "type": "object",
-      "properties": {
-        "columnId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "boardId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "matchKey": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "linkedAccountId": {
-          "type": "string",
-          "minLength": 0,
-          "maxLength": 128
-        },
-        "sortOrder": {
-          "type": "number"
-        },
-        "trackingStartDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "scheduleMode": {
-          "type": "string",
-          "enum": ["full", "half"]
-        },
-        "customDailyTarget": {
-          "type": "number",
-          "description": "Optional per-recruiter daily target override (-1 when using scheduleMode default)."
-        },
-        "tempHalfDayRanges": {
-          "type": "array",
-          "description": "Bounded list (max 30) of temporary half-day {startDate, endDate, note} ranges."
-        },
-        "updatedByAccountId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "isShared": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["columnId", "boardId", "displayName", "matchKey", "linkedAccountId", "sortOrder", "trackingStartDate", "scheduleMode", "customDailyTarget", "tempHalfDayRanges", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
-    },
-    "CarryForwardEntry": {
-      "title": "CarryForwardEntry",
-      "description": "A single day's CV entry or Leave record for a recruiter column on the Carry Forward sheet.",
-      "type": "object",
-      "properties": {
-        "entryId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "boardId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "dateKey": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "columnId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["logged", "leave"]
-        },
-        "dayMode": {
-          "type": "string",
-          "enum": ["auto", "full", "half"]
-        },
-        "doneCount": {
-          "type": "number"
-        },
-        "targetOverride": {
-          "type": "number"
-        },
-        "highlighted": {
-          "type": "boolean"
-        },
-        "source": {
-          "type": "string",
-          "enum": ["manual", "checkin", "seed", "admin"]
-        },
-        "note": {
-          "type": "string",
-          "minLength": 0,
-          "maxLength": 200
-        },
-        "updatedByAccountId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "isShared": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["entryId", "boardId", "dateKey", "columnId", "status", "dayMode", "doneCount", "targetOverride", "highlighted", "source", "note", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
-    },
-    "CarryForwardAlert": {
-      "title": "CarryForwardAlert",
-      "description": "Admin notification created when a recruiter self-reports Leave or catch-up CVs via the return-from-leave check-in.",
-      "type": "object",
-      "properties": {
-        "alertId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "boardId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "columnId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "memberName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "dateKey": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "reportedStatus": {
-          "type": "string",
-          "enum": ["leave", "half", "full"]
-        },
-        "doneCount": {
-          "type": "number"
-        },
-        "note": {
-          "type": "string",
-          "minLength": 0,
-          "maxLength": 200
-        },
-        "status": {
-          "type": "string",
-          "enum": ["unread", "read"]
-        },
-        "createdByAccountId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "isShared": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["alertId", "boardId", "columnId", "memberName", "dateKey", "reportedStatus", "doneCount", "note", "status", "createdByAccountId", "isShared", "createdAt", "updatedAt"]
-    },
-    "CarryForwardHoliday": {
-      "title": "CarryForwardHoliday",
-      "description": "Admin-marked custom company holiday date that sets team CV target to 0 and skips leave check-in prompts.",
-      "type": "object",
-      "properties": {
-        "dateKey": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "boardId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "label": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60
-        },
-        "updatedByAccountId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "isShared": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["dateKey", "boardId", "label", "updatedByAccountId", "isShared", "createdAt", "updatedAt"]
+      "required": [
+        "requestId",
+        "accountId",
+        "requesterName",
+        "note",
+        "status",
+        "resolvedByAccountId",
+        "isShared",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/accounts/{accountId}": {
-      "schema": { "$ref": "#/entities/Account" },
+      "schema": {
+        "$ref": "#/entities/Account"
+      },
       "description": "Email-hashed user account records (no plaintext email PII stored)."
     },
     "/workspaceProfiles/{accountId}": {
-      "schema": { "$ref": "#/entities/WorkspaceProfile" },
+      "schema": {
+        "$ref": "#/entities/WorkspaceProfile"
+      },
       "description": "Zero-PII directory of signed-in workspace accounts shown in Teammates & Boards."
     },
     "/passwordResetRequests/{requestId}": {
-      "schema": { "$ref": "#/entities/PasswordResetRequest" },
+      "schema": {
+        "$ref": "#/entities/PasswordResetRequest"
+      },
       "description": "Teammate forgot-password unlock requests reviewed by hello@rkhrm.com."
     },
     "/boards/{boardId}": {
-      "schema": { "$ref": "#/entities/ScoreBoard" },
+      "schema": {
+        "$ref": "#/entities/ScoreBoard"
+      },
       "description": "Publicly readable shareable team scoreboards."
     },
     "/boards/{boardId}/metrics/{metricId}": {
-      "schema": { "$ref": "#/entities/BoardMetric" },
+      "schema": {
+        "$ref": "#/entities/BoardMetric"
+      },
       "description": "Scoring categories and point mechanics for a board."
     },
     "/boards/{boardId}/members/{memberId}": {
-      "schema": { "$ref": "#/entities/BoardMember" },
+      "schema": {
+        "$ref": "#/entities/BoardMember"
+      },
       "description": "Participants on a board's leaderboard."
     },
     "/boards/{boardId}/entries/{entryId}": {
-      "schema": { "$ref": "#/entities/ScoreEntry" },
+      "schema": {
+        "$ref": "#/entities/ScoreEntry"
+      },
       "description": "Real-time score log entries for a board."
-    },
-    "/boards/{boardId}/carryForwardSettings/{settingId}": {
-      "schema": { "$ref": "#/entities/CarryForwardSettings" },
-      "description": "Admin-managed target rules (6/3/0) and December 2026 preload sentinel."
-    },
-    "/boards/{boardId}/carryForwardMembers/{columnId}": {
-      "schema": { "$ref": "#/entities/CarryForwardMember" },
-      "description": "Recruiter columns with permanent and temporary half-day schedules."
-    },
-    "/boards/{boardId}/carryForwardEntries/{entryId}": {
-      "schema": { "$ref": "#/entities/CarryForwardEntry" },
-      "description": "Daily CV submissions, leave flags, and single-day overrides."
-    },
-    "/boards/{boardId}/carryForwardAlerts/{alertId}": {
-      "schema": { "$ref": "#/entities/CarryForwardAlert" },
-      "description": "Self-reported return-from-leave notifications for admins."
-    },
-    "/boards/{boardId}/carryForwardHolidays/{dateKey}": {
-      "schema": { "$ref": "#/entities/CarryForwardHoliday" },
-      "description": "Admin-marked custom holiday dates that zero out targets and skip leave prompts."
     }
   }
 }

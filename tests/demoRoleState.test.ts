@@ -73,7 +73,7 @@ describe('demoRoleState helpers', () => {
     assert.equal(resolveTabAfterRoleSwitch('insights', 'recruiter'), 'leaderboard');
     assert.equal(resolveTabAfterRoleSwitch('insights', 'viewer'), 'leaderboard');
     assert.equal(resolveTabAfterRoleSwitch('insights', 'admin'), 'insights');
-    assert.equal(resolveTabAfterRoleSwitch('sheet', 'recruiter'), 'sheet');
+    assert.equal(resolveTabAfterRoleSwitch('activity', 'recruiter'), 'activity');
     assert.equal(resolveTabAfterRoleSwitch('badges', 'viewer'), 'badges');
     assert.equal(resolveTabAfterRoleSwitch('manage', 'viewer'), 'manage');
   });

@@ -170,7 +170,6 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
 
   const [showNewMember, setShowNewMember] = useState(isAdmin && members.length === 0);
   const [newMemberName, setNewMemberName] = useState('');
-  const [newMemberRole, setNewMemberRole] = useState('');
   const [addingMember, setAddingMember] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -354,10 +353,9 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
     setAddingMember(true);
     setErrorMsg(null);
     try {
-      const created = await onAddMember(cleanName, newMemberRole.trim());
+      const created = await onAddMember(cleanName, '');
       setSelectedMemberId(created.id);
       setNewMemberName('');
-      setNewMemberRole('');
       setShowNewMember(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to add teammate.');
@@ -790,9 +788,7 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
             </div>
           ) : !isAdmin ? (
             <div className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium">
-              {ownMember
-                ? `${ownMember.name}${ownMember.role ? ` — ${ownMember.role}` : ''}`
-                : 'Your Teammate Profile'}
+              {ownMember ? ownMember.name : 'Your Teammate Profile'}
             </div>
           ) : !showNewMember ? (
             <select
@@ -805,30 +801,19 @@ export const ScoreLoggerPanel: React.FC<ScoreLoggerPanelProps> = ({
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
-                  {m.role ? ` — ${m.role}` : ''}
                 </option>
               ))}
             </select>
           ) : (
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  maxLength={VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN}
-                  value={newMemberName}
-                  onChange={(e) => setNewMemberName(e.target.value)}
-                  placeholder="Teammate name *"
-                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                />
-                <input
-                  type="text"
-                  maxLength={VALIDATION_LIMITS.MAX_ROLE_LEN}
-                  value={newMemberRole}
-                  onChange={(e) => setNewMemberRole(e.target.value)}
-                  placeholder="Desk / Role (optional)"
-                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-                />
-              </div>
+              <input
+                type="text"
+                maxLength={VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN}
+                value={newMemberName}
+                onChange={(e) => setNewMemberName(e.target.value)}
+                placeholder="Teammate name *"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
+              />
               <div className="flex justify-end gap-2">
                 {members.length > 0 && (
                   <button

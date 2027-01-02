@@ -35,7 +35,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   onDeleteAccount,
 }) => {
   const [name, setName] = useState(session.name);
-  const [department, setDepartment] = useState(session.department);
   const [saving, setSaving] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -140,7 +139,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setSaving(true);
     setErrorMsg(null);
     try {
-      await onUpdateProfile({ name: name.trim(), department: department.trim() });
+      await onUpdateProfile({ name: name.trim(), department: session.department || '' });
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to update profile.');
@@ -342,21 +341,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               maxLength={VALIDATION_LIMITS.MAX_DISPLAY_NAME_LEN}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="acct-dept" className="block text-xs font-medium text-slate-700 mb-1">
-              Desk or Role
-            </label>
-            <input
-              id="acct-dept"
-              type="text"
-              maxLength={VALIDATION_LIMITS.MAX_DEPARTMENT_LEN}
-              value={department}
-              onChange={(e) => setDepartment(e.target.value)}
-              placeholder="Optional"
               className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F2942]"
             />
           </div>
